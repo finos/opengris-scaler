@@ -12,9 +12,11 @@ from multiprocessing.synchronize import Event as EventType
 from types import FrameType
 from typing import IO, Callable, Generator, List, Optional, Tuple, TypeVar, cast
 
+import psutil
 import tblib.pickling_support
 
 from scaler.config.common.security import SecurityConfig
+from scaler.config.constants import WORKER_PROCESSOR_NICE_INCREMENT, WORKER_PROCESSOR_NICE_VALUE_MAX
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
 from scaler.io.mixins import ConnectorRemoteType, NetworkBackend, SyncConnector, SyncObjectStorageConnector
@@ -52,6 +54,24 @@ RESULT_HAND_OFF_RETRY_DELAY_SECONDS = 1.0
 _current_processor: ContextVar[Optional["Processor"]] = ContextVar("_current_processor", default=None)
 
 _T = TypeVar("_T")
+
+
+def lower_processor_priority() -> None:
+    """Run this processor nicer than its worker agent, so that busy user code does not delay the agent's heartbeat."""
+    if sys.platform == "win32":
+        return  # Windows priority classes are strict, so below normal would starve tasks beside any busy process
+
+    try:
+        process = psutil.Process()
+        nice_value = min(process.nice() + WORKER_PROCESSOR_NICE_INCREMENT, WORKER_PROCESSOR_NICE_VALUE_MAX)
+        process.nice(nice_value)
+        if sys.platform == "linux":
+            # Linux keeps a nice value per thread: those started before this call, such as a BLAS pool, keep theirs.
+            for thread in process.threads():
+                with contextlib.suppress(ProcessLookupError):  # the thread ended since the list was taken
+                    os.setpriority(os.PRIO_PROCESS, thread.id, nice_value)
+    except (psutil.Error, OSError) as error:
+        logger.warning(f"Processor[{os.getpid()}] could not lower its scheduling priority: {error}")
 
 
 class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
@@ -135,6 +155,8 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         bootstrap_process(log_paths=tuple(logging_paths), logging_level=self._logging_level)
         tblib.pickling_support.install()
+
+        lower_processor_priority()
 
         self._backend = get_network_backend_from_env()
         assert self._backend is not None
