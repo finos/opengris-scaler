@@ -136,6 +136,9 @@ class UnitController(Looper, Reporter):
         self._shutting_down = True
         self._set_if_shut_down()
 
+    def is_shutting_down(self) -> bool:
+        return self._shutting_down
+
     def is_shut_down(self) -> bool:
         """True once shutdown has begun, no unit remains, and no provisioner call is in flight."""
         return self._shutting_down and not self._units and not self._tasks

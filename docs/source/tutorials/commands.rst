@@ -624,6 +624,10 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
      - With ``--parent-address``
      - ``None``
      - Identity of this worker manager on the parent link.
+   * - ``--ready-file``
+     - No
+     - ``None``
+     - Path of a file that holds the manager's pid while it is in service. See :doc:`worker_managers/baremetal_native`.
 
 Subcommand: ``symphony``
 ~~~~~~~~~~~~~~~~~~~~~~~~
