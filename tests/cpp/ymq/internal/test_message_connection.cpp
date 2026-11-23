@@ -455,6 +455,51 @@ TEST_F(YMQMessageConnectionTest, InvalidMagicString)
     ASSERT_FALSE(clientConnection.connected());
 }
 
+TEST_F(YMQMessageConnectionTest, IdentityMismatch)
+{
+    // Check a connection that expects another remote identity ends with IdentityMismatch, and reads nothing more
+
+    scaler::wrapper::uv::Loop loop = UV_EXIT_ON_ERROR(scaler::wrapper::uv::Loop::init());
+
+    scaler::wrapper::uv::TCPServer server = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPServer::init(loop));
+    const auto listenAddress              = scaler::ymq::Address::fromString("tcp://127.0.0.1:0").value();
+    UV_EXIT_ON_ERROR(server.bind(listenAddress.asTCP(), uv_tcp_flags(0)));
+
+    scaler::ymq::internal::MessageConnection serverConnection(
+        loop, "server-identity", std::nullopt, [](auto) {}, [](auto) {}, [](auto) {});
+
+    UV_EXIT_ON_ERROR(server.listen(16, [&](std::expected<void, scaler::wrapper::uv::Error>) {
+        scaler::wrapper::uv::TCPSocket serverSocket = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPSocket::init(loop));
+        UV_EXIT_ON_ERROR(server.accept(serverSocket));
+        serverConnection.connect(scaler::ymq::internal::Client(std::move(serverSocket)));
+    }));
+
+    bool mismatched = false;
+
+    scaler::wrapper::uv::TCPSocket clientSocket = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPSocket::init(loop));
+    scaler::ymq::internal::MessageConnection clientConnection(
+        loop,
+        "client-identity",
+        "another-identity",
+        [](auto) { FAIL() << "Unexpected identity callback"; },
+        [&](auto reason) {
+            ASSERT_EQ(reason, scaler::ymq::internal::MessageConnection::DisconnectReason::IdentityMismatch);
+            mismatched = true;
+        },
+        [](auto) { FAIL() << "Unexpected message callback"; });
+
+    UV_EXIT_ON_ERROR(clientSocket.connect(
+        UV_EXIT_ON_ERROR(server.getSockName()), [&](std::expected<void, scaler::wrapper::uv::Error>) {
+            clientConnection.connect(scaler::ymq::internal::Client(std::move(clientSocket)));
+        }));
+
+    while (!mismatched) {
+        loop.run(UV_RUN_ONCE);
+    }
+
+    ASSERT_FALSE(clientConnection.connected());
+}
+
 TEST_F(YMQMessageConnectionTest, ConnectionLostUnderInFlightSend)
 {
     // An abort fails a send in flight with ConnectionLost, not SocketStopRequested: nobody stopped the connection.

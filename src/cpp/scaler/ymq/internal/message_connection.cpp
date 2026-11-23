@@ -297,12 +297,12 @@ void MessageConnection::recvMessage() noexcept
             assert(connected());
 
             if (!established()) {
-                // First message received is the remote identity
+                // First message received is the remote identity. A mismatch resets this connection, and this callback.
                 onRemoteIdentity(std::move(messagePayload));
-            } else {
-                _onRecvMessageCallback(std::move(messagePayload));
+                return;
             }
 
+            _onRecvMessageCallback(std::move(messagePayload));
             recvMessage();  // next message
         });
     });
@@ -424,13 +424,15 @@ void MessageConnection::onRemoteIdentity(std::unique_ptr<Bytes> payload) noexcep
             ") does not match previously known identity (",
             *_remoteIdentity,
             ")");
-        onRemoteDisconnect(DisconnectReason::Aborted);
+        onRemoteDisconnect(DisconnectReason::IdentityMismatch);
         return;
     }
 
     _remoteIdentity = std::move(receivedIdentity);
     _state          = State::Established;
     _onRemoteIdentityCallback(*_remoteIdentity);
+
+    recvMessage();  // next message
 }
 
 void MessageConnection::onRemoteDisconnect(MessageConnection::DisconnectReason reason) noexcept
@@ -439,7 +441,7 @@ void MessageConnection::onRemoteDisconnect(MessageConnection::DisconnectReason r
 
     *_writeCancelError = Error::ErrorCode::ConnectionLost;
 
-    if (reason == DisconnectReason::Disconnected) {
+    if (reason == DisconnectReason::Disconnected || reason == DisconnectReason::IdentityMismatch) {
         shutdownClient();
     }
 

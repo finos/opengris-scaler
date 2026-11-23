@@ -1,5 +1,7 @@
 import asyncio
 import socket
+import subprocess
+import sys
 import unittest
 from unittest.mock import AsyncMock
 
@@ -11,8 +13,12 @@ from scaler.io.ymq import IOContext
 from scaler.io.ymq_async_connector import YMQAsyncConnector
 from scaler.io.ymq_async_object_storage_connector import YMQAsyncObjectStorageConnector
 from scaler.utility.network_util import OS_PICKED_PORT
+from tests.io import peer_identity_subject
 
 TIMEOUT_SECONDS = 0.5
+
+# The subject waits up to 30 s for the receive to fail, and exits at once when it grows too much.
+PEER_IDENTITY_SUBJECT_TIMEOUT_SECONDS = 60
 
 
 class TestConnect(unittest.IsolatedAsyncioTestCase):
@@ -40,6 +46,28 @@ class TestConnect(unittest.IsolatedAsyncioTestCase):
                 await connector.connect(self.address)
 
         self.assertFalse(connector.is_connected())
+
+
+@unittest.skipIf(sys.platform == "win32", "needs SIGSTOP to keep the peer from reading its socket")
+class TestPeerIdentity(unittest.TestCase):
+    def test_a_peer_back_under_another_identity_ends_the_connection(self) -> None:
+        """A peer that dies with unread bytes resets the link, and another process then listens at its address.
+
+        The pending receive fails with ConnectorSocketClosedByRemoteEnd.
+        The connector does not reconnect to the stranger in a loop.
+        The scenario runs in a subprocess, which ends itself if it grows past 512 MiB.
+        """
+        completed = subprocess.run(
+            [sys.executable, "-m", peer_identity_subject.SUBJECT_MODULE],
+            capture_output=True,
+            text=True,
+            timeout=PEER_IDENTITY_SUBJECT_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            completed.returncode,
+            peer_identity_subject.EXIT_CLOSED_BY_REMOTE_END,
+            f"stdout: {completed.stdout}\nstderr: {completed.stderr[-2000:]}",
+        )
 
 
 if __name__ == "__main__":
