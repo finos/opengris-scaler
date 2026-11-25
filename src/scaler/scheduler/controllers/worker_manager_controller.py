@@ -4,6 +4,10 @@ import time
 from types import MappingProxyType
 from typing import Dict, List, Mapping, Optional
 
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
+from opentelemetry.util.types import AttributeValue
+
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
@@ -22,8 +26,17 @@ from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.semantic_conventions import (
+    DESIRED_TASK_CONCURRENCY_ATTRIBUTE,
+    PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE,
+    SCHEDULER_SCALING_DECISION_SPAN,
+    WORKER_MANAGER_ID_ATTRIBUTE,
+)
+from scaler.utility.telemetry import empty_trace_context, inject_trace_context
 
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
 
 UINT16_MAX = 2**16 - 1
 
@@ -95,13 +108,36 @@ class WorkerManagerController(Looper, Reporter):
 
         commands = self._scaling_policy.get_scaling_commands(worker_manager_id=manager_id, cluster_state=cluster_state)
 
+        desired_total = _sum_desired_for_manager(commands, capabilities)
+        trace_context = self.__trace_scaling_decision(manager_id, holder.last_desired_total, desired_total)
         for command in commands:
+            command.traceContext = trace_context
             await self._send_command(source, command)
 
-        holder.last_desired_total = _sum_desired_for_manager(commands, capabilities)
+        holder.last_desired_total = desired_total
 
     async def routine(self):
         await self._clean_managers()
+
+    def __trace_scaling_decision(
+        self, worker_manager_id: WorkerManagerID, previous_total: int, desired_total: int
+    ) -> str:
+        """A span for a change of a manager's desired concurrency, which the manager's reconcile nests under.
+
+        Commands repeat on every manager heartbeat, so an unchanged desired concurrency starts no span.
+        """
+        if desired_total == previous_total:
+            return empty_trace_context()
+
+        attributes: Dict[str, AttributeValue] = {
+            WORKER_MANAGER_ID_ATTRIBUTE: worker_manager_id.decode(errors="replace"),
+            DESIRED_TASK_CONCURRENCY_ATTRIBUTE: desired_total,
+            PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE: previous_total,
+        }
+        with tracer.start_as_current_span(
+            SCHEDULER_SCALING_DECISION_SPAN, kind=SpanKind.PRODUCER, attributes=attributes
+        ):
+            return inject_trace_context()
 
     def get_status(self) -> ScalingManagerStatus:
         managed_workers = self.get_managed_workers()
