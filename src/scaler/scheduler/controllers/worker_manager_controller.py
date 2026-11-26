@@ -32,7 +32,7 @@ from scaler.utility.semantic_conventions import (
     SCHEDULER_SCALING_DECISION_SPAN,
     WORKER_MANAGER_ID_ATTRIBUTE,
 )
-from scaler.utility.telemetry import empty_trace_context, inject_trace_context
+from scaler.utility.telemetry import empty_trace_context, inject_trace_context, is_export_configured
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,9 @@ class WorkerManagerController(Looper, Reporter):
             holder.capabilities = capabilities
             holder.max_task_concurrency = heartbeat.maxTaskConcurrency
 
-        await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
+        await self._binder.send(
+            source, WorkerManagerHeartbeatEcho(forwardsTelemetry=is_export_configured()), detached=True
+        )
 
         cluster_state = self._build_cluster_state()
 
