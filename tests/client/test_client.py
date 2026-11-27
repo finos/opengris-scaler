@@ -471,6 +471,12 @@ class TestClientPreload(unittest.TestCase):
 
         self.assertIn("preload must be in 'module.sub:func(...)' format", str(cm.exception))
 
+    def test_parse_preload_spec_refuses_unpacked_keyword_arguments(self) -> None:
+        with self.assertRaises(PreloadSpecError) as cm:
+            _parse_preload_spec("tests.utility.utility:setup_global_value(**{'value': 'a'})")
+
+        self.assertIn("must be named", str(cm.exception))
+
     def test_execute_preload_error(self):
         # Test that execute_preload raises PreloadSpecError for non-callable targets
         with self.assertRaises(PreloadSpecError) as cm:

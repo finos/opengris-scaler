@@ -10,7 +10,6 @@ import inspect
 from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
-import psutil
 import ray._private.worker
 
 from scaler.client.client import Client
@@ -30,6 +29,7 @@ from scaler.config.defaults import (
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
     DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
+    DEFAULT_MAX_TASK_CONCURRENCY,
     DEFAULT_OBJECT_RETENTION_SECONDS,
     DEFAULT_PER_WORKER_QUEUE_SIZE,
     DEFAULT_TASK_TIMEOUT_SECONDS,
@@ -91,7 +91,7 @@ client: Optional[Client] = None
 def scaler_init(
     address: Optional[str] = None,
     *,
-    n_workers: Optional[int] = psutil.cpu_count(),
+    n_workers: int = DEFAULT_MAX_TASK_CONCURRENCY,
     object_storage_address: Optional[str] = None,
     monitor_address: Optional[str] = None,
     per_worker_capabilities: Optional[Dict[str, int]] = None,
@@ -355,6 +355,7 @@ class RayRemote(Generic[P, T]):
             or a list of RayObjectReferences if num_returns > 1.
         """
         ensure_init()
+        assert client is not None
 
         # Ray supports passing object references into other remote functions
         # so we must take special care to get their values
@@ -406,6 +407,7 @@ def put(obj: Any) -> ObjectReference:
         An ObjectReference that can be used to retrieve the object.
     """
     ensure_init()
+    assert client is not None
     return client.send_object(obj)
 
 

@@ -1,7 +1,7 @@
 import abc
 import hashlib
 import uuid
-from typing import Optional
+from typing import Optional, Self
 
 from scaler.config.mixins import ConfigType
 
@@ -119,8 +119,8 @@ class WorkerManagerID(Identifier, ConfigType):
     def __str__(self) -> str:
         return self.decode()
 
-    @staticmethod
-    def from_string(name: str) -> "WorkerManagerID":
-        if not name:
+    @classmethod
+    def from_string(cls, value: str) -> Self:
+        if not value:
             raise ValueError("worker manager ID cannot be empty")
-        return WorkerManagerID(name.encode())
+        return cls(value.encode())

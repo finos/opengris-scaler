@@ -2,7 +2,7 @@ import dataclasses
 import logging
 import time
 from types import MappingProxyType
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
@@ -45,9 +45,9 @@ class WorkerManagerController(Looper, Reporter):
         self._config_controller = config_controller
         self._scaling_policy = scaling_policy
 
-        self._binder: Optional[AsyncBinder] = None
-        self._task_controller: Optional[TaskController] = None
-        self._worker_controller: Optional[WorkerController] = None
+        self._binder: AsyncBinder
+        self._task_controller: TaskController
+        self._worker_controller: WorkerController
 
         self._managers: Dict[WorkerManagerID, _WorkerManagerHolder] = {}
         self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
