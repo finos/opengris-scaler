@@ -21,6 +21,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.utility.event_loop import register_event_loop, run_task_forever
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -149,6 +150,9 @@ class ORBWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return self._startup_timeout_seconds
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
 
 
 class ORBAWSEC2WorkerManager:

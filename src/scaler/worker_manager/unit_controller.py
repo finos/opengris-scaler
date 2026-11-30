@@ -261,7 +261,8 @@ class UnitController(Looper, Reporter):
         logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
         self._set_state(unit, UnitState.draining)
         if self._drain_timeout_seconds != DRAIN_TIMEOUT_NONE:
-            unit.drain_deadline = unit.state_since + self._drain_timeout_seconds
+            margin_seconds = self._provisioner.drain_deadline_margin_seconds()
+            unit.drain_deadline = unit.state_since + self._drain_timeout_seconds + margin_seconds
 
     def _dispatch_create(self) -> None:
         """Add a pending unit and create it in the background, unless the crash-loop backoff is active."""

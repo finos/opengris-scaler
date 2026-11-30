@@ -20,10 +20,6 @@ WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS = 1
 # a child worker manager that hears no echo from its parent for this long drains its fleet and exits
 WORKER_MANAGER_PARENT_TIMEOUT_SECONDS = 60
 
-# a child worker manager ends its drain this long before its parent's deadline, so the parent never destroys a
-# resource whose fleet is still draining in good order
-CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS = 30
-
 # seconds a worker manager waits before it creates a unit after losing one; doubles on each consecutive loss
 WORKER_MANAGER_RESTART_BACKOFF_SECONDS = 1
 

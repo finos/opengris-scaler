@@ -7,7 +7,11 @@ import boto3
 
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
-from scaler.worker_manager.cloud.child_command import child_link_arguments, format_capabilities
+from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
+    child_link_arguments,
+    format_capabilities,
+)
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
@@ -187,6 +191,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return self._startup_timeout_seconds
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
 
 
 class ECSWorkerManager:

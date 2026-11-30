@@ -69,13 +69,7 @@ class TestChildLinkArguments(unittest.TestCase):
         )
         return arguments.split("--drain-timeout-seconds ")[1]
 
-    def test_a_drain_without_a_deadline_or_without_a_drain_passes_to_the_child_unchanged(self):
-        self.assertEqual(self.__child_drain_timeout(DRAIN_TIMEOUT_NONE), str(DRAIN_TIMEOUT_NONE))
-        self.assertEqual(self.__child_drain_timeout(DRAIN_TIMEOUT_DESTROY_AT_ONCE), str(DRAIN_TIMEOUT_DESTROY_AT_ONCE))
-
-    def test_the_child_ends_its_drain_before_the_parent_deadline(self):
-        self.assertEqual(self.__child_drain_timeout(300), "270")
-
-    def test_a_short_parent_deadline_still_gives_the_child_a_drain(self):
-        """A child timeout of 0 would mean no drain at all, so a short parent timeout leaves the child at least 1s."""
-        self.assertEqual(self.__child_drain_timeout(20), "1")
+    def test_the_child_drains_with_the_parent_drain_timeout(self):
+        """The workers on a cloud resource get the configured drain timeout, whatever its value."""
+        for drain_timeout_seconds in (DRAIN_TIMEOUT_NONE, DRAIN_TIMEOUT_DESTROY_AT_ONCE, 20, 300):
+            self.assertEqual(self.__child_drain_timeout(drain_timeout_seconds), str(drain_timeout_seconds))

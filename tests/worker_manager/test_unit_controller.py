@@ -12,6 +12,7 @@ from tests.utility.utility import logging_test_name
 TASK_CONCURRENCY_PER_UNIT = 2
 RESTART_BACKOFF_SECONDS = 60
 DRAIN_TIMEOUT_SECONDS = 60
+DRAIN_DEADLINE_MARGIN_SECONDS = 31
 UNIT_TIMEOUT_SECONDS = 60
 STARTUP_TIMEOUT_SECONDS = 60
 
@@ -19,8 +20,9 @@ STARTUP_TIMEOUT_SECONDS = 60
 class _FakeProvisioner(UnitProvisioner):
     """Units that exist until destroyed; each create or destroy waits for its release event while held."""
 
-    def __init__(self, max_units: int = -1) -> None:
+    def __init__(self, max_units: int = -1, drain_deadline_margin_seconds: int = 0) -> None:
         self._max_units = max_units
+        self._drain_deadline_margin_seconds = drain_deadline_margin_seconds
         self.existing: Set[str] = set()
         self.created: List[str] = []
         self.destroyed: List[str] = []
@@ -63,6 +65,9 @@ class _FakeProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return STARTUP_TIMEOUT_SECONDS
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return self._drain_deadline_margin_seconds
 
 
 class TestUnitController(unittest.IsolatedAsyncioTestCase):
@@ -263,6 +268,17 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.controller._units[unit_id].drain_deadline = 0
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [unit_id])
+
+    async def test_a_drain_deadline_adds_the_provisioner_margin(self) -> None:
+        """A unit that ends its own fleet's drain gets the provisioner's margin past the drain timeout."""
+        self.provisioner = _FakeProvisioner(drain_deadline_margin_seconds=DRAIN_DEADLINE_MARGIN_SECONDS)
+        self.controller = self.__make_controller(self.provisioner)
+        (unit_id,) = await self.__active_units(1)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        unit = self.controller._units[unit_id]
+        self.assertEqual(unit.drain_deadline, unit.state_since + DRAIN_TIMEOUT_SECONDS + DRAIN_DEADLINE_MARGIN_SECONDS)
 
     async def test_a_drain_without_a_deadline_lasts_until_the_unit_finishes(self) -> None:
         self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=DRAIN_TIMEOUT_NONE)

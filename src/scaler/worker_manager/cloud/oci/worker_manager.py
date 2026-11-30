@@ -12,6 +12,7 @@ from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConf
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -65,6 +66,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return self._config.cloud_children_config.unit_startup_timeout_seconds
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
 
     async def _start_instance(self, unit_id: str) -> Optional[str]:
         config = self._config
