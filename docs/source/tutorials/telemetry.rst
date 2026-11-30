@@ -151,16 +151,16 @@ Each change of a worker manager's desired concurrency is one trace, with a span 
 .. code-block:: text
 
     scaler.scheduler.scaling_decision        the scaling policy changed a manager's desired task concurrency
-    └─ scaler.worker_manager.create_unit     the manager creates one unit, including its cloud API calls
+    └─ scaler.worker_manager.create_unit     from the manager creating one unit to the unit's first heartbeat
        ├─ scaler.worker.start                a native worker, from process start to its first heartbeat echo
-       └─ scaler.worker_manager.create_unit  the manager of a cloud unit, once the unit booted, starting a worker
+       └─ scaler.worker_manager.create_unit  the manager of a cloud unit, once the unit booted, starting its worker
           └─ scaler.worker.start
 
 - ``scaler.scheduler.scaling_decision`` carries ``scaler.worker_manager.id``, ``scaler.worker_manager.desired_task_concurrency``, and ``scaler.worker_manager.previous_task_concurrency``.
-- ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised.
+- ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised or the unit stopped before its first heartbeat.
 - ``scaler.worker.start`` ends with an error status when the worker exits before it reaches the scheduler.
 - A cloud worker manager starts each unit with ``TRACEPARENT`` and ``BAGGAGE`` set to the ``scaler.worker_manager.create_unit`` span that started it, and the unit's manager creates its workers under them.
-- The gap between the end of a cloud unit's ``create_unit`` span and the start of its manager's ``create_unit`` spans is the unit's boot time.
+- A cloud unit's ``create_unit`` span covers its cloud API calls, its boot, and its manager starting a worker; the time before its manager's ``create_unit`` span starts is the API calls and the boot.
 - Each call that destroys a unit is a ``scaler.worker_manager.destroy_unit`` span, carrying ``scaler.unit.id`` and ending with an error status when the call raised; a retried destroy gets another.
 - A unit shed to scale down is destroyed under the ``scaler.scheduler.scaling_decision`` that lowered the desired concurrency, after ``--scale-down-cooldown-seconds``.
 - A unit destroyed because it was lost, because it exited, or because its manager is stopping starts a trace of its own.

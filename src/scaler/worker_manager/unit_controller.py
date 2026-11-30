@@ -45,6 +45,8 @@ class Unit:
     last_heartbeat: Optional[float] = None  # time.monotonic(); None until the first heartbeat
     # the scaling decision a shed unit stops for, so its destroy nests under it; a lost unit's destroy starts a trace
     stop_context: Optional[Context] = None
+    # from the create call to the unit's first heartbeat, so it covers the unit's boot; None once ended
+    create_span: Optional[Span] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -225,22 +227,21 @@ class UnitController(Looper, Reporter):
         unit = Unit(unit_id=uuid.uuid4().hex, handle=None, state=UnitState.pending, state_since=time.monotonic())
         self._units[unit.unit_id] = unit
         logger.info(f"creating unit {unit.unit_id!r}")
-        span = tracer.start_span(
+        unit.create_span = tracer.start_span(
             WORKER_MANAGER_CREATE_UNIT_SPAN,
             context=self._desired_change_context,
             attributes={UNIT_ID_ATTRIBUTE: unit.unit_id},
         )
         # the task copies the current context, so create_unit runs under the span and passes it to the unit
-        with trace.use_span(span, end_on_exit=False):
-            self._start_task(
-                self._provisioner.create_unit(unit.unit_id), functools.partial(self._on_create_done, unit, span)
-            )
+        with trace.use_span(unit.create_span, end_on_exit=False):
+            self._start_task(self._provisioner.create_unit(unit.unit_id), functools.partial(self._on_create_done, unit))
 
-    def _on_create_done(self, unit: Unit, span: Span, task: asyncio.Task) -> None:
+    def _on_create_done(self, unit: Unit, task: asyncio.Task) -> None:
         error = _failure_of(task)
-        _end_span(span, error)
-
         if error is not None:
+            assert unit.create_span is not None, "a unit is pending until its create returns"
+            _end_span(unit.create_span, error)
+            unit.create_span = None
             logger.error(f"failed to create unit {unit.unit_id!r}: {error!r}")
             self._units.pop(unit.unit_id, None)
             self._on_unit_lost(unit)
@@ -305,6 +306,9 @@ class UnitController(Looper, Reporter):
         return least_loaded_first[:count]
 
     def _set_state(self, unit: Unit, state: UnitState) -> None:
+        if unit.state == UnitState.pending and state != UnitState.pending and unit.create_span is not None:
+            _end_create_span(unit.create_span, state)
+            unit.create_span = None
         unit.state = state
         unit.state_since = time.monotonic()
 
@@ -317,6 +321,13 @@ def _failure_of(task: asyncio.Task) -> Optional[BaseException]:
     if task.cancelled():
         return asyncio.CancelledError()
     return task.exception()
+
+
+def _end_create_span(span: Span, state: UnitState) -> None:
+    """End a unit's create span as it leaves pending: active means it reported, anything else that it never will."""
+    if state != UnitState.active:
+        span.set_status(Status(StatusCode.ERROR, f"unit {state.name} before its first heartbeat"))
+    span.end()
 
 
 def _end_span(span: Span, error: Optional[BaseException]) -> None:

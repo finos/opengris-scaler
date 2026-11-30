@@ -332,6 +332,36 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(succeeded.status.status_code, StatusCode.UNSET)
         self.assertEqual(failed.parent, succeeded.parent)
 
+    async def test_a_create_span_lasts_until_the_units_first_heartbeat(self) -> None:
+        exporter = self.__record_spans()
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__spans_named(exporter, "scaler.worker_manager.create_unit"), [])
+
+        self.__heartbeat_all(self.controller, self.provisioner)
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.UNSET)
+
+    async def test_a_failed_create_ends_its_span_with_the_error(self) -> None:
+        exporter = self.__record_spans()
+        self.provisioner.fail_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.ERROR)
+        self.assertEqual([event.name for event in create.events], ["exception"])
+
+    async def test_a_unit_that_never_reports_ends_its_create_span_with_an_error(self) -> None:
+        exporter = self.__record_spans()
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (unit_id,) = self.controller._units
+
+        self.controller.on_unit_disconnect(unit_id)
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.ERROR)
+
     async def test_a_slow_destroy_is_not_started_again(self) -> None:
         await self.__active_units(1)
 

@@ -261,6 +261,10 @@ def start_native_worker_manager(
     telemetry_relay: bool = True,
 ) -> multiprocessing.process.BaseProcess:
     """A native worker manager for one worker, in its own process, with the environment the caller set."""
+
+        # create_unit lasts until the unit reports, past the worker process starting, where its start span begins
+        self.assertLessEqual(create_unit.span.start_time_unix_nano, start.span.start_time_unix_nano)
+        self.assertGreater(create_unit.span.end_time_unix_nano, start.span.start_time_unix_nano)
     manager = NativeWorkerManager(
         NativeWorkerManagerConfig(
             worker_manager_config=WorkerManagerConfig(
