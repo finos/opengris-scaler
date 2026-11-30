@@ -7,7 +7,6 @@ from collections import deque
 from typing import Callable, Dict, Optional
 
 from scaler.config.common.security import SecurityConfig
-from scaler.config.constants import DRAIN_CHECK_INTERVAL_SECONDS
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
@@ -199,7 +198,9 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             security_config=self._security_config,
         )
         self._task_manager = TaskManager(
-            base_concurrency=self._base_concurrency, execution_backend=self._execution_backend
+            base_concurrency=self._base_concurrency,
+            execution_backend=self._execution_backend,
+            on_drained=self.__on_drained,
         )
         self._timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
@@ -282,10 +283,7 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
         logger.info(f"{self.identity!r}: draining: {reason}")
         self._task_manager.drain()
 
-    async def __quit_when_drained(self) -> None:
-        if not self._task_manager.is_draining() or not self._task_manager.is_idle():
-            return
-
+    def __on_drained(self) -> None:
         logger.info(f"{self.identity!r}: drained, quitting")
         self._task.cancel()
 
@@ -308,7 +306,6 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._timeout_manager.routine, 1),
             create_async_loop_routine(self._manager_timeout_manager.routine, 1),
-            create_async_loop_routine(self.__quit_when_drained, DRAIN_CHECK_INTERVAL_SECONDS),
             create_async_loop_routine(self._execution_backend.routine, 0),
             create_async_loop_routine(self._task_manager.routine, 0),
             create_async_loop_routine(self._task_manager.upload_results, 0),

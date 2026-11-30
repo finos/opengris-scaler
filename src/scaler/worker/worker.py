@@ -7,7 +7,6 @@ import uuid
 from typing import Callable, Dict, List, Optional, Tuple
 
 from scaler.config.common.security import SecurityConfig
-from scaler.config.constants import DRAIN_CHECK_INTERVAL_SECONDS
 from scaler.config.defaults import PROFILING_INTERVAL_SECONDS, WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io import ymq
@@ -228,7 +227,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         )
 
         self._profiling_manager = VanillaProfilingManager()
-        self._task_manager = VanillaTaskManager(task_timeout_seconds=self._task_timeout_seconds)
+        self._task_manager = VanillaTaskManager(
+            task_timeout_seconds=self._task_timeout_seconds, on_drained=self.__on_drained
+        )
         self._timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
         )
@@ -320,10 +321,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: draining: {reason}")
         self._task_manager.drain()
 
-    async def __quit_when_drained(self) -> None:
-        if not self._task_manager.is_draining() or not self._task_manager.is_idle():
-            return
-
+    def __on_drained(self) -> None:
         logger.info(f"{self.identity!r}: drained, quitting")
         self._task.cancel()
 
@@ -370,7 +368,6 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._timeout_manager.routine, 1),
             create_async_loop_routine(self._manager_timeout_manager.routine, 1),
-            create_async_loop_routine(self.__quit_when_drained, DRAIN_CHECK_INTERVAL_SECONDS),
             create_async_loop_routine(self._task_manager.routine, 0),
             create_async_loop_routine(self._profiling_manager.routine, PROFILING_INTERVAL_SECONDS),
         )

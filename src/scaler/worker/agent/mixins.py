@@ -57,11 +57,6 @@ class TaskManager(metaclass=abc.ABCMeta):
     def is_draining(self) -> bool:
         raise NotImplementedError()
 
-    @abc.abstractmethod
-    def is_idle(self) -> bool:
-        """no task queued or running"""
-        raise NotImplementedError()
-
 
 class ProcessorManager(metaclass=abc.ABCMeta):
     @abc.abstractmethod

@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 import cloudpickle
 
@@ -31,7 +31,9 @@ logger = logging.getLogger(__name__)
 class TaskManager(Looper, TaskManagerMixin):
     """The worker's side of the TaskActor: registration, serializers, result uploads, and the mixin entry points."""
 
-    def __init__(self, base_concurrency: int, execution_backend: ExecutionBackend) -> None:
+    def __init__(
+        self, base_concurrency: int, execution_backend: ExecutionBackend, on_drained: Callable[[], None]
+    ) -> None:
         self._execution_backend = execution_backend
         self._results: asyncio.Queue[Tuple[Task, asyncio.Future, ProfileResult]] = asyncio.Queue()
         self._actor = TaskActor(
@@ -39,6 +41,7 @@ class TaskManager(Looper, TaskManagerMixin):
             execution_backend=execution_backend,
             send_cancel_confirm=self._send_cancel_confirm,
             report_result=lambda task, future, profile_result: self._results.put_nowait((task, future, profile_result)),
+            on_drained=on_drained,
         )
 
         self._serializers: Dict[bytes, Serializer] = dict()
@@ -83,9 +86,6 @@ class TaskManager(Looper, TaskManagerMixin):
 
     def is_draining(self) -> bool:
         return self._actor.is_draining
-
-    def is_idle(self) -> bool:
-        return self._actor.is_idle
 
     def can_accept_task(self) -> bool:
         return self._actor.has_free_permit

@@ -80,6 +80,7 @@ class TaskActor:
         execution_backend: ExecutionBackend,
         send_cancel_confirm: CancelConfirmSender,
         report_result: ResultReporter,
+        on_drained: Callable[[], None],
     ) -> None:
         if isinstance(base_concurrency, int) and base_concurrency <= 0:
             raise ValueError(f"base_concurrency must be a positive integer, got {base_concurrency}")
@@ -88,6 +89,7 @@ class TaskActor:
         self._execution_backend = execution_backend
         self._send_cancel_confirm = send_cancel_confirm
         self._report_result = report_result
+        self._on_drained = on_drained
 
         self._events: asyncio.Queue[_Event] = asyncio.Queue()
         self._background_tasks: Set[asyncio.Task] = set()
@@ -110,14 +112,11 @@ class TaskActor:
 
     def drain(self) -> None:
         self._draining = True
+        self._notify_if_drained()
 
     @property
     def is_draining(self) -> bool:
         return self._draining
-
-    @property
-    def is_idle(self) -> bool:
-        return not self._task_id_to_entry
 
     @property
     def queued_task_count(self) -> int:
@@ -146,6 +145,13 @@ class TaskActor:
                 self._task_id_to_entry.pop(task_id)
             case _CancelDone(task_id, succeeded):
                 await self._handle_cancel_done(task_id, succeeded)
+
+        # after the handler, so a result or confirm it sends goes out before on_drained may stop the worker
+        self._notify_if_drained()
+
+    def _notify_if_drained(self) -> None:
+        if self._draining and not self._task_id_to_entry:
+            self._on_drained()
 
     def _handle_task_new(self, task: Task) -> None:
         if task.taskId in self._task_id_to_entry:

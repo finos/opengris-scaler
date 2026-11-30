@@ -7,9 +7,6 @@ READINESS_TIMEOUT_SECONDS = 30
 # seconds a combo process may take to exit past its drain deadline before it is terminated
 CLUSTER_SHUTDOWN_TIMEOUT_SECONDS = 10
 
-# how often a draining worker checks whether its last task finished
-DRAIN_CHECK_INTERVAL_SECONDS = 1
-
 # the monitor binds next to the scheduler unless configured otherwise
 DEFAULT_MONITOR_PORT_OFFSET = 2
 

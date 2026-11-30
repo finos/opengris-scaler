@@ -1,7 +1,7 @@
 import asyncio
 import dataclasses
 import enum
-from typing import Dict, Optional
+from typing import Callable, Dict, Optional
 
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType, TaskResult
@@ -114,8 +114,9 @@ class _TaskTable:
 
 
 class VanillaTaskManager(Looper, TaskManager):
-    def __init__(self, task_timeout_seconds: int):
+    def __init__(self, task_timeout_seconds: int, on_drained: Callable[[], None]):
         self._task_timeout_seconds = task_timeout_seconds
+        self._on_drained = on_drained
 
         self._tasks = _TaskTable()
 
@@ -149,6 +150,7 @@ class VanillaTaskManager(Looper, TaskManager):
             await self._processor_manager.on_cancel_task(task_id)
 
         await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.canceled)
+        self.__notify_if_drained()
 
     async def on_task_result(self, result: TaskResult):
         # A task can finish while it is being suspended, so the entry is running or suspended.
@@ -157,6 +159,7 @@ class VanillaTaskManager(Looper, TaskManager):
         self._tasks.remove(entry)
 
         await self._connector_external.send(result, detached=True)
+        self.__notify_if_drained()
 
     async def routine(self):
         await self.__processing_task()
@@ -166,12 +169,15 @@ class VanillaTaskManager(Looper, TaskManager):
 
     def drain(self) -> None:
         self._tasks.drain()
+        self.__notify_if_drained()
 
     def is_draining(self) -> bool:
         return self._tasks.is_draining()
 
-    def is_idle(self) -> bool:
-        return len(self._tasks) == 0
+    def __notify_if_drained(self) -> None:
+        # after the result or confirm is sent: on_drained may stop the worker
+        if self._tasks.is_draining() and len(self._tasks) == 0:
+            self._on_drained()
 
     async def __processing_task(self):
         await self._processor_manager.wait_until_can_accept_task()

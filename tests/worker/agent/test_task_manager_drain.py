@@ -41,8 +41,10 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
         processor_manager.on_suspend_task = AsyncMock(side_effect=self.__suspend)
         processor_manager.on_resume_task = AsyncMock(side_effect=self.resumed.append)
 
-        self.task_manager = VanillaTaskManager(task_timeout_seconds=TASK_TIMEOUT_SECONDS)
-        self.task_manager.register(connector=AsyncMock(), processor_manager=processor_manager)
+        self.on_drained = MagicMock()
+        self.connector = AsyncMock()
+        self.task_manager = VanillaTaskManager(task_timeout_seconds=TASK_TIMEOUT_SECONDS, on_drained=self.on_drained)
+        self.task_manager.register(connector=self.connector, processor_manager=processor_manager)
 
     def __start(self, task: Task) -> None:
         self.started.append(task.taskId)
@@ -82,11 +84,28 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
         routine = self.__start_routine()
         await asyncio.sleep(SETTLE_SECONDS)
         self.assertFalse(routine.done())
-        self.assertFalse(self.task_manager.is_idle())
+        self.on_drained.assert_not_called()
 
         await self.__cancel(waiting)
         self.assertEqual(self.started, [])
-        self.assertTrue(self.task_manager.is_idle())
+        self.on_drained.assert_called_once_with()
+
+    async def test_a_draining_worker_is_drained_once_its_last_result_is_sent(self) -> None:
+        """on_drained fires after the last task's result goes out, not before."""
+        running = _task("running")
+        await self.task_manager.on_task_new(running)
+        await self.__routine()
+        self.task_manager.drain()
+        self.on_drained.assert_not_called()
+
+        self.connector.send.side_effect = lambda *args, **kwargs: self.on_drained.assert_not_called()
+        await self.task_manager.on_task_result(MagicMock(taskId=running.taskId))
+        self.connector.send.assert_called_once()
+        self.on_drained.assert_called_once_with()
+
+    async def test_an_idle_worker_is_drained_at_once(self) -> None:
+        self.task_manager.drain()
+        self.on_drained.assert_called_once_with()
 
     async def test_a_serving_worker_starts_its_waiting_task(self) -> None:
         waiting = _task("waiting")
