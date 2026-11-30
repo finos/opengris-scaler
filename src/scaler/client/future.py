@@ -334,7 +334,7 @@ class ScalerFuture(concurrent.futures.Future):
             else:
                 remaining_seconds = deadline - time.monotonic()
                 if remaining_seconds <= 0:
-                    raise concurrent.futures.TimeoutError
+                    raise TimeoutError
 
             if sys.platform == "emscripten":
                 # The client agent runs on this very thread under Pyodide, so `Condition.wait()` would block the only
@@ -367,12 +367,12 @@ class ScalerFuture(concurrent.futures.Future):
             self.__jspi_wait_future_settled(self, timeout)
 
             if not self.done():
-                raise concurrent.futures.TimeoutError
+                raise TimeoutError
 
             return
 
         if not self._condition.wait(timeout):
-            raise concurrent.futures.TimeoutError
+            raise TimeoutError
 
     def _is_simple_task(self):
         return self._group_task_id is None and self._task_id is not None

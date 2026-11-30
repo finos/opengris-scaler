@@ -520,7 +520,7 @@ def wait(
 
             if num_returns is not None and len(done) == num_returns:
                 break
-    except concurrent.futures.TimeoutError:
+    except TimeoutError:
         pass
 
     return list(done), [ref for ref in refs if ref not in done]

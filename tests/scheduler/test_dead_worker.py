@@ -95,7 +95,7 @@ class TestDeadWorker(unittest.TestCase):
 
         try:
             self.assertEqual(outcome.result(timeout=CLIENT_TIMEOUT_SECONDS), 3)
-        except concurrent.futures.TimeoutError:
+        except TimeoutError:
             self.fail("a new client could not run a task: the scheduler is stuck sending to the dead worker")
 
     @staticmethod
