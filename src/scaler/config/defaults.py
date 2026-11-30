@@ -52,9 +52,6 @@ DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS = 10
 # to avoid flapping under intermittent load. 0 disables the cooldown.
 DEFAULT_WORKER_MANAGER_SCALE_DOWN_COOLDOWN_SECONDS = 30
 
-# drain_timeout_seconds 0 sheds a unit without a drain
-DRAIN_TIMEOUT_DESTROY_AT_ONCE = 0
-
 # seconds a unit may take to finish its running tasks once told to drain, before its worker manager destroys it
 DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS = NO_LIMIT
 

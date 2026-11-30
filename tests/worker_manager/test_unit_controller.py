@@ -3,7 +3,6 @@ import unittest
 from typing import Dict, List, Set
 
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
-from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.unit_controller import UnitController, UnitState
@@ -12,6 +11,7 @@ from tests.utility.utility import logging_test_name
 TASK_CONCURRENCY_PER_UNIT = 2
 RESTART_BACKOFF_SECONDS = 60
 DRAIN_TIMEOUT_SECONDS = 60
+ZERO_DRAIN_TIMEOUT_SECONDS = 0
 DRAIN_DEADLINE_MARGIN_SECONDS = 31
 UNIT_TIMEOUT_SECONDS = 60
 STARTUP_TIMEOUT_SECONDS = 60
@@ -296,14 +296,18 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [unit_id])
 
-    async def test_a_zero_drain_timeout_destroys_a_shed_unit_without_a_drain(self) -> None:
-        self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=DRAIN_TIMEOUT_DESTROY_AT_ONCE)
+    async def test_a_zero_drain_timeout_destroys_a_shed_unit_at_the_next_routine(self) -> None:
+        """A drain timeout of 0 is a deadline already passed: the unit is told to drain, then destroyed."""
+        self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=ZERO_DRAIN_TIMEOUT_SECONDS)
         busy, idle = await self.__active_units(2)
         self.controller.on_unit_heartbeat(busy, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
 
         self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
+        self.assertFalse(self.controller.is_unit_serving(idle))
+        self.assertEqual(self.provisioner.destroyed, [], "the unit hears its drain first")
 
+        await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [idle])
         self.assertEqual(self.__states(self.controller), {UnitState.active: 1})
         self.assertEqual(self.controller._consecutive_unit_losses, 0, "a shed unit is not a loss")

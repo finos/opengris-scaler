@@ -462,7 +462,7 @@ Arguments (shared by all subcommands)
    * - ``-drt``, ``--drain-timeout-seconds``
      - No
      - ``-1``
-     - Seconds a unit may take to finish its running tasks after it is told to drain, before it is destroyed by force. ``0`` destroys a shed unit without a drain; ``-1`` lets a drain run until the running tasks finish.
+     - Seconds a unit may take to finish its running tasks after it is told to drain, before it is destroyed by force. ``0`` ends a drain at once: the worker manager starts to destroy the unit within a second; ``-1`` lets a drain run until the running tasks finish.
    * - ``-uts``, ``--unit-timeout-seconds``
      - No
      - ``60``

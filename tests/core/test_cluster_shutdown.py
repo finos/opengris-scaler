@@ -6,7 +6,6 @@ from typing import List
 import psutil
 
 from scaler import Client, SchedulerClusterCombo
-from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
@@ -15,6 +14,7 @@ TASK_SECONDS = 2
 DISPATCH_SECONDS = 1  # long enough for the scheduler to queue the tasks on the worker
 LONG_TASK_SECONDS = 600  # a shutdown with a drain deadline, or without a drain, must not wait for it
 SHORT_DRAIN_TIMEOUT_SECONDS = 2
+ZERO_DRAIN_TIMEOUT_SECONDS = 0
 
 # Well under the worker death timeout and the manager drain timeout, 300s each by default: a worker that waits for
 # either has missed the scheduler's cancels.
@@ -105,7 +105,7 @@ class TestClusterShutdown(unittest.TestCase):
 
     def test_combo_shutdown_without_a_drain_drops_running_tasks(self) -> None:
         """With drain_timeout_seconds=0, SchedulerClusterCombo.shutdown() stops a busy cluster at once."""
-        self.__assert_prompt_clean_shutdown(DRAIN_TIMEOUT_DESTROY_AT_ONCE)
+        self.__assert_prompt_clean_shutdown(ZERO_DRAIN_TIMEOUT_SECONDS)
 
     def test_combo_shutdown_ends_a_drain_at_its_deadline(self) -> None:
         """A drain deadline bounds SchedulerClusterCombo.shutdown() when a task runs longer."""

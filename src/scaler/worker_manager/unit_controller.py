@@ -13,7 +13,6 @@ from scaler.config.constants import (
     WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS,
     WORKER_MANAGER_UNIT_STABLE_SECONDS,
 )
-from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
@@ -257,11 +256,6 @@ class UnitController(Looper, Reporter):
             self._shed(unit)
 
     def _shed(self, unit: Unit) -> None:
-        if self._drain_timeout_seconds == DRAIN_TIMEOUT_DESTROY_AT_ONCE:
-            logger.info(f"destroying unit {unit.unit_id!r} without a drain (assigned_tasks={unit.assigned_tasks})")
-            self._set_state(unit, UnitState.stopping)
-            return
-
         logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
         self._set_state(unit, UnitState.draining)
         if self._drain_timeout_seconds != NO_LIMIT:
