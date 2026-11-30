@@ -14,7 +14,7 @@ process where it crosses a ``noexcept`` frame, and leaves it hanging where it do
 
 These reproduce on CPython up to 3.13 only. 3.14 narrowed the window in which it refuses the GIL to a
 foreign thread, so the scenarios happen to survive it and the tests pass without proving anything.
-The CI test job pins 3.10, which is affected, so they still have teeth there; if that pin ever moves
+The CI test job pins 3.11, which is affected, so they still have teeth there; if that pin ever moves
 past 3.13, this file stops being a regression test.
 """
 
