@@ -8,8 +8,12 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from scaler.config.constants import WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS, WORKER_MANAGER_UNIT_STABLE_SECONDS
-from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE, DRAIN_TIMEOUT_NONE
+from scaler.config.constants import (
+    NO_LIMIT,
+    WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS,
+    WORKER_MANAGER_UNIT_STABLE_SECONDS,
+)
+from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
@@ -260,7 +264,7 @@ class UnitController(Looper, Reporter):
 
         logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
         self._set_state(unit, UnitState.draining)
-        if self._drain_timeout_seconds != DRAIN_TIMEOUT_NONE:
+        if self._drain_timeout_seconds != NO_LIMIT:
             margin_seconds = self._provisioner.drain_deadline_margin_seconds()
             unit.drain_deadline = unit.state_since + self._drain_timeout_seconds + margin_seconds
 

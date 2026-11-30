@@ -2,8 +2,8 @@ import asyncio
 import unittest
 from typing import Dict, List, Set
 
-from scaler.config.constants import WORKER_MANAGER_UNIT_STABLE_SECONDS
-from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE, DRAIN_TIMEOUT_NONE
+from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
+from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.unit_controller import UnitController, UnitState
@@ -281,7 +281,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(unit.drain_deadline, unit.state_since + DRAIN_TIMEOUT_SECONDS + DRAIN_DEADLINE_MARGIN_SECONDS)
 
     async def test_a_drain_without_a_deadline_lasts_until_the_unit_finishes(self) -> None:
-        self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=DRAIN_TIMEOUT_NONE)
+        self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=NO_LIMIT)
         (unit_id,) = await self.__active_units(1)
         self.controller.set_desired_task_concurrency(0)
         await self.__tick(self.controller)

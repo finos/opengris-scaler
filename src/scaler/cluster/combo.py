@@ -11,7 +11,7 @@ from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
-from scaler.config.constants import CLUSTER_SHUTDOWN_TIMEOUT_SECONDS
+from scaler.config.constants import CLUSTER_SHUTDOWN_TIMEOUT_SECONDS, NO_LIMIT
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -30,7 +30,6 @@ from scaler.config.defaults import (
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
-    DRAIN_TIMEOUT_NONE,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
@@ -230,7 +229,7 @@ class SchedulerClusterCombo:
 
     def __shutdown_timeout_seconds(self) -> Optional[float]:
         """How long each process may take to exit once asked to shut down: None waits for a drain with no deadline."""
-        if self._drain_timeout_seconds == DRAIN_TIMEOUT_NONE:
+        if self._drain_timeout_seconds == NO_LIMIT:
             return None
         return self._drain_timeout_seconds + CLUSTER_SHUTDOWN_TIMEOUT_SECONDS
 

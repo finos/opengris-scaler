@@ -4,7 +4,8 @@ import unittest
 from typing import Optional
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
-from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE, DRAIN_TIMEOUT_NONE
+from scaler.config.constants import NO_LIMIT
+from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import child_link_arguments, load_requirements_content
 
@@ -71,5 +72,5 @@ class TestChildLinkArguments(unittest.TestCase):
 
     def test_the_child_drains_with_the_parent_drain_timeout(self):
         """The workers on a cloud resource get the configured drain timeout, whatever its value."""
-        for drain_timeout_seconds in (DRAIN_TIMEOUT_NONE, DRAIN_TIMEOUT_DESTROY_AT_ONCE, 20, 300):
+        for drain_timeout_seconds in (NO_LIMIT, DRAIN_TIMEOUT_DESTROY_AT_ONCE, 20, 300):
             self.assertEqual(self.__child_drain_timeout(drain_timeout_seconds), str(drain_timeout_seconds))

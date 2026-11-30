@@ -3,6 +3,7 @@ from typing import Optional
 
 from scaler.config import defaults
 from scaler.config.config_class import ConfigClass
+from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.network_util import resolve_port_zero
@@ -101,7 +102,7 @@ class WorkerManagerConfig(ConfigClass):
             raise ValueError("max_task_concurrency must be -1 (no limit) or a non-negative integer.")
         if self.scale_down_cooldown_seconds < 0:
             raise ValueError("scale_down_cooldown_seconds must be a non-negative number.")
-        if self.drain_timeout_seconds < defaults.DRAIN_TIMEOUT_NONE:
+        if self.drain_timeout_seconds < NO_LIMIT:
             raise ValueError("drain_timeout_seconds must be -1 (no deadline), 0 (no drain), or a positive number.")
         if self.unit_timeout_seconds <= 0:
             raise ValueError("unit_timeout_seconds must be a positive number.")
