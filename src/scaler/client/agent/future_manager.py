@@ -1,8 +1,7 @@
 import logging
-import sys
 import threading
 from concurrent.futures import Future, InvalidStateError
-from typing import Dict, Optional
+from typing import Dict, Optional, assert_never
 
 from scaler.client.agent.mixins import FutureManager
 from scaler.client.future import ScalerFuture
@@ -11,11 +10,6 @@ from scaler.protocol.capnp import TaskCancelConfirm, TaskCancelConfirmType, Task
 from scaler.utility.exceptions import WorkerDiedError
 from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import retrieve_profiling_result_from_task_result
-
-if sys.version_info >= (3, 11):
-    from typing import assert_never
-else:
-    from typing_extensions import assert_never
 
 logger = logging.getLogger(__name__)
 

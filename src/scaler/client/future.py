@@ -2,7 +2,7 @@ import asyncio
 import concurrent.futures
 import sys
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, assert_never
 
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.mixins import Serializer
@@ -11,11 +11,6 @@ from scaler.protocol.capnp import Task, TaskCancel, TaskResultType
 from scaler.utility.event_list import EventList
 from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
-
-if sys.version_info >= (3, 11):
-    from typing import assert_never
-else:
-    from typing_extensions import assert_never
 
 
 class ScalerFuture(concurrent.futures.Future):

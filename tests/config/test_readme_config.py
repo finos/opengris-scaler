@@ -6,6 +6,7 @@ The TOML content is copied verbatim from the README.  Only positional arguments
 (addresses) are supplied on the command line, as the README commands show.
 """
 
+import tomllib
 import unittest
 from unittest.mock import mock_open, patch
 
@@ -66,11 +67,6 @@ class TestReadmeConfig(unittest.TestCase):
 
     def test_baremetal_native_section(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib
 
         toml_data = tomllib.loads(README_TOML.decode())
         entries = toml_data.get("worker_manager", [])

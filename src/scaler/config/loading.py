@@ -1,5 +1,6 @@
 import dataclasses
 import os
+import tomllib
 from typing import Any, Dict, List, Optional
 
 from scaler.config.type_utils import get_type_args, is_config_class
@@ -17,10 +18,6 @@ def _find_config_arg(argv: List[str]) -> Optional[str]:
 
 def _load_toml(config_path: str) -> Dict[str, Any]:
     """Parse a TOML file and return its full contents as a dict."""
-    try:
-        import tomllib  # Python 3.11+
-    except ImportError:
-        import tomli as tomllib
     with open(config_path, "rb") as f:
         return tomllib.load(f)
 
