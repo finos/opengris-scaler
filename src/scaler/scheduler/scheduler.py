@@ -207,7 +207,7 @@ class Scheduler:
             await self._client_manager.on_client_disconnect(ClientID(source), message)
             return
 
-        # the process that started the scheduler stops the cluster: protected mode guards only a client's shutdown
+        # UnitShutdown stops the cluster even in protected mode, which guards only a client's shutdown
         if isinstance(message, UnitShutdown):
             logger.info(f"{self.__class__.__name__}: {source!r} requested a shutdown")
             await self._worker_manager_controller.begin_shutdown()
