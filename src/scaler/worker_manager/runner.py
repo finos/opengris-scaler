@@ -235,7 +235,7 @@ class WorkerManagerRunner:
         assert self._unit_controller is not None
         # the scaling decision's context is current while the unit controller takes the new desired concurrency; a
         # unit's parent sends no decision, and the unit's own start, in the parent's create_unit, causes its commands
-        if command.traceContext:
+        if command.traceContext.traceparent:
             command_context = extract_trace_context(command.traceContext)
         else:
             command_context = process_start_context()

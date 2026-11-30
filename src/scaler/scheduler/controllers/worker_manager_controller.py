@@ -12,6 +12,7 @@ from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
     ScalingManagerStatus,
+    TraceContext,
     WorkerHeartbeat,
     WorkerManagerCommand,
     WorkerManagerHeartbeat,
@@ -123,7 +124,7 @@ class WorkerManagerController(Looper, Reporter):
 
     def __trace_scaling_decision(
         self, worker_manager_id: WorkerManagerID, previous_total: int, desired_total: int
-    ) -> str:
+    ) -> TraceContext:
         """A span for a change of a manager's desired concurrency, which the manager's reconcile nests under.
 
         Commands repeat on every manager heartbeat, so an unchanged desired concurrency starts no span.

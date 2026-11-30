@@ -31,6 +31,7 @@ from scaler.protocol.capnp import (
     TaskLog,
     TaskResult,
     TelemetryBatch,
+    TraceContext,
     WorkerDisconnectNotification,
     WorkerHeartbeatEcho,
 )
@@ -92,7 +93,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         worker_manager_id: WorkerManagerID,
         worker_manager_address: AddressConfig,
         unit_id: str,
-        trace_context: str,
+        trace_context: TraceContext,
         deterministic_worker_ids: bool = False,
         security_config: Optional[SecurityConfig] = None,
     ):

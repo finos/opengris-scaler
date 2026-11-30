@@ -5,7 +5,7 @@ from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 
-from scaler.protocol.capnp import TaskState
+from scaler.protocol.capnp import TaskState, TraceContext
 from scaler.scheduler.task.task_event import TaskEvent
 from scaler.scheduler.task.task_state_machine import TaskStateMachine
 from scaler.utility.identifiers import TaskID
@@ -49,7 +49,7 @@ class TaskStateManager:
         self._statistics: Dict[TaskState, int] = {state: 0 for state in self.TASK_STATES}
 
     def add_state_machine(
-        self, task_id: TaskID, trace_context: str, function_name: Callable[[], str]
+        self, task_id: TaskID, trace_context: TraceContext, function_name: Callable[[], str]
     ) -> TaskStateMachine:
         """Create new task state machine, the machine starts in the inactive state.
 
@@ -93,7 +93,7 @@ class TaskStateManager:
     def get_state_machine(self, task_id: TaskID) -> Optional[TaskStateMachine]:
         return self._task_id_to_state_machine.get(task_id, None)
 
-    def trace_context_field(self, task_id: TaskID) -> Dict[str, str]:
+    def trace_context_field(self, task_id: TaskID) -> Dict[str, TraceContext]:
         """The `traceContext` field a worker receives with the task, so its spans nest under the task span."""
         span_context = self._task_id_to_context.get(task_id)
         if span_context is None:

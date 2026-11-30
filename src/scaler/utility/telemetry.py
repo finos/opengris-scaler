@@ -26,16 +26,13 @@ from scaler.config.constants import (
     TRACESTATE_HEADER,
 )
 from scaler.io.mixins import AsyncConnector
+from scaler.protocol.capnp import TraceContext
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.logging.utility import LoggingLevel
 from scaler.utility.semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
 from scaler.utility.telemetry_relay import TelemetryRelayBuffer, TelemetryRelaySender
 
 logger = logging.getLogger(__name__)
-
-# Task.traceContext: the W3C headers in this order, joined by a newline, which no header value contains
-TRACE_CONTEXT_HEADERS = (TRACEPARENT_HEADER, TRACESTATE_HEADER, BAGGAGE_HEADER)
-TRACE_CONTEXT_SEPARATOR = "\n"
 
 # OpenTelemetry's environment variable carrier: a process started inside a trace finds its parent here
 HEADER_TO_ENVIRONMENT = {
@@ -80,31 +77,41 @@ def worker_manager_service(worker_manager_config: WorkerManagerConfig, unit_id: 
     return TelemetryService(ServiceName.WORKER_MANAGER, attributes, otlp_endpoint=worker_manager_config.otlp_endpoint)
 
 
-def empty_trace_context() -> str:
-    """A trace context with no span or baggage, as tests set it on a locally built message."""
-    return ""
+def empty_trace_context() -> TraceContext:
+    """A trace context with no span; a locally built message reads every field it sets, so all three are set."""
+    return TraceContext(traceparent="", tracestate="", baggage="")
 
 
-def inject_trace_context(context: Optional[Context] = None) -> str:
-    """The W3C headers of `context`, or of the current context, in one string; empty when there is nothing to carry."""
+def _carrier_to_trace_context(carrier: Dict[str, str]) -> TraceContext:
+    return TraceContext(
+        traceparent=carrier.get(TRACEPARENT_HEADER, ""),
+        tracestate=carrier.get(TRACESTATE_HEADER, ""),
+        baggage=carrier.get(BAGGAGE_HEADER, ""),
+    )
+
+
+def inject_trace_context(context: Optional[Context] = None) -> TraceContext:
+    """The W3C headers of `context`, or of the current context, all empty when there is nothing to carry."""
     carrier: Dict[str, str] = {}
     propagate.inject(carrier, context=context)
-    if not carrier:
-        return ""
-    return TRACE_CONTEXT_SEPARATOR.join(carrier.get(header, "") for header in TRACE_CONTEXT_HEADERS)
+    return _carrier_to_trace_context(carrier)
 
 
-def trace_context_field(context: Optional[Context] = None) -> Dict[str, str]:
+def trace_context_field(context: Optional[Context] = None) -> Dict[str, TraceContext]:
     """The `traceContext` field of an outgoing message: none when there is nothing to carry, which costs nothing."""
-    trace_context = inject_trace_context(context)
-    return {"traceContext": trace_context} if trace_context else {}
+    carrier: Dict[str, str] = {}
+    propagate.inject(carrier, context=context)
+    return {"traceContext": _carrier_to_trace_context(carrier)} if carrier else {}
 
 
-def extract_trace_context(trace_context: str) -> Context:
-    if not trace_context:
-        return Context()
-    values = trace_context.split(TRACE_CONTEXT_SEPARATOR)
-    return propagate.extract({header: value for header, value in zip(TRACE_CONTEXT_HEADERS, values) if value})
+def extract_trace_context(trace_context: TraceContext) -> Context:
+    """The context a `TraceContext` carries; a message sent without one decodes to all three headers empty."""
+    headers = {
+        TRACEPARENT_HEADER: trace_context.traceparent,
+        TRACESTATE_HEADER: trace_context.tracestate,
+        BAGGAGE_HEADER: trace_context.baggage,
+    }
+    return propagate.extract({header: value for header, value in headers.items() if value})
 
 
 def otel_environment() -> Dict[str, str]:

@@ -52,6 +52,11 @@ class TaskCapability(CapnpStruct):
     @staticmethod
     def new_msg(name: str, value: int) -> "TaskCapability": ...
 
+class TraceContext(CapnpStruct):
+    traceparent: str
+    tracestate: str
+    baggage: str
+
 class ObjectMetadata(CapnpStruct):
     class ObjectContentType(IntEnum):
         serializer = 0
@@ -167,7 +172,7 @@ class Task(BaseMessage):
     funcObjectId: ScalerObjectID
     functionArgs: Any
     capabilities: Any
-    traceContext: str
+    traceContext: TraceContext
 
     class Argument(CapnpStruct):
         type: Any
@@ -259,7 +264,7 @@ class WorkerManagerHeartbeatEcho(BaseMessage):
 
 class WorkerManagerCommand(BaseMessage):
     setDesiredTaskConcurrencyRequests: Any
-    traceContext: str
+    traceContext: TraceContext
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int

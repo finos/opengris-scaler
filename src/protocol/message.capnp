@@ -13,7 +13,7 @@ struct Task {
     funcObjectId @3 :Data;
     functionArgs @4 :List(Argument);
     capabilities @5 :List(CommonType.TaskCapability);
-    traceContext @6 :Text;  # W3C traceparent, tracestate, and baggage, joined by newlines; unset when there is none
+    traceContext @6 :CommonType.TraceContext;
 
     struct Argument {
         type @0 :ArgumentType;
@@ -117,7 +117,7 @@ struct WorkerManagerCommand {
     }
 
     setDesiredTaskConcurrencyRequests @0 :List(DesiredTaskConcurrencyRequest);
-    traceContext @1 :Text;  # the scaling decision that changed the desired concurrency, as Task.traceContext
+    traceContext @1 :CommonType.TraceContext;  # the scaling decision that changed the desired concurrency, if any
 }
 
 struct ObjectInstruction {
