@@ -349,6 +349,59 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.controller.is_shut_down())
         self.assertEqual(len(self.provisioner.created), 2)
 
+    async def test_shutdown_destroys_units_that_never_sent_a_heartbeat(self) -> None:
+        """A shutdown destroys a created unit without a heartbeat at once, not after its startup timeout."""
+        self.controller.set_desired_task_concurrency(2 * TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__states(self.controller), {UnitState.pending: 2})
+
+        self.controller.begin_shutdown()
+        await self.__tick(self.controller)
+        self.assertEqual(sorted(self.provisioner.destroyed), sorted(self.provisioner.created))
+        self.assertTrue(self.controller.is_shut_down())
+
+    async def test_shutdown_destroys_a_unit_whose_create_was_in_flight(self) -> None:
+        """A create that returns during a shutdown is destroyed without waiting for a heartbeat."""
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+
+        self.controller.begin_shutdown()
+        self.provisioner.release_creates()
+        await self.__tick(self.controller)
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, self.provisioner.created)
+        self.assertTrue(self.controller.is_shut_down())
+
+    async def test_a_unit_destroyed_for_a_shutdown_is_never_served_when_it_boots(self) -> None:
+        """A heartbeat from a unit whose destroy is in flight leaves it out of service, so it is told to shut down."""
+        self.provisioner.hold_destroys = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        self.controller.begin_shutdown()
+        await self.__tick(self.controller)
+
+        (unit_id,) = self.provisioner.created
+        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=0)
+        self.assertEqual(self.__states(self.controller), {UnitState.destroying: 1})
+        self.assertFalse(self.controller.is_unit_serving(unit_id))
+
+    async def test_shutdown_drains_a_unit_whose_heartbeat_beat_its_create(self) -> None:
+        """A pending unit that sent a heartbeat may hold tasks, so a shutdown drains it."""
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (unit_id,) = self.provisioner.create_releases
+        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
+
+        self.controller.begin_shutdown()
+        self.provisioner.release_creates()
+        await self.__tick(self.controller)
+        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__states(self.controller), {UnitState.draining: 1})
+        self.assertEqual(self.provisioner.destroyed, [])
+
     async def test_scale_down_waits_for_the_cooldown(self) -> None:
         controller = self.__make_controller(self.provisioner, scale_down_cooldown_seconds=60)
         controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
