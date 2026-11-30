@@ -3,6 +3,7 @@ import logging
 import multiprocessing
 import pathlib
 import sys
+import time
 import uuid
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -133,6 +134,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._unit_id = unit_id
         self._trace_context = trace_context  # the reconcile that started this worker, which its start span nests under
         self._start_span: Optional[Span] = None  # from process start to the first heartbeat echo
+        self._process_start_time_ns: Optional[int] = None  # set by start(), in the parent process
 
         self._backend: Optional[NetworkBackend] = None
         self._connector_external: Optional[AsyncConnector] = None
@@ -222,6 +224,11 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         if self._connector_storage is not None:
             self._connector_storage.destroy()
 
+    def start(self) -> None:
+        # the start span opens in the child after imports and setup, so it takes its start time from here
+        self._process_start_time_ns = time.time_ns()
+        super().start()
+
     def __initialize(self):
         bootstrap_process(
             telemetry_service=TelemetryService(
@@ -241,6 +248,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             WORKER_START_SPAN,
             context=extract_trace_context(self._trace_context),
             attributes={WORKER_ID_ATTRIBUTE: self._ident.decode()},
+            start_time=self._process_start_time_ns,
         )
 
         self._backend = get_network_backend_from_env(io_threads=self._io_threads)
