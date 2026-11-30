@@ -240,7 +240,7 @@ class SchedulerClusterCombo:
             return False
 
         try:
-            self._connector_scheduler.send(UnitShutdown(force=False))
+            self._connector_scheduler.send(UnitShutdown())
         except YMQException as e:
             logger.warning(f"{self.__get_prefix()} cannot reach the scheduler, terminating the cluster: {e!r}")
             return False

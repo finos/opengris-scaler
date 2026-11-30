@@ -191,22 +191,22 @@ class WorkerManagerRunner:
             if e.code != ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd:
                 raise
             logger.warning(f"{self._ident!r}: the parent closed the link, draining the fleet")
-            await self._begin_shutdown(force=False)
+            await self._begin_shutdown()
 
     def _on_parent_timeout(self) -> None:
         logger.warning(f"{self._ident!r}: no heartbeat echo from the parent, draining the fleet")
-        self._unit_controller.begin_shutdown(force=False)
+        self._unit_controller.begin_shutdown()
 
-    async def _begin_shutdown(self, force: bool) -> None:
+    async def _begin_shutdown(self) -> None:
         """Drain the fleet, telling each reachable unit at once rather than on its next heartbeat."""
-        self._unit_controller.begin_shutdown(force)
+        self._unit_controller.begin_shutdown()
         await self._unit_controller.routine()
 
         for unit_id in self._unit_controller.get_connected_unit_ids():
             if self._unit_controller.is_unit_serving(unit_id):
                 continue
 
-            await self._binder_children.send(unit_id.encode(), self._unit_shutdown(), detached=True)
+            await self._binder_children.send(unit_id.encode(), UnitShutdown(), detached=True)
 
     async def _quit_when_shut_down(self) -> None:
         await self._unit_controller.wait_until_shut_down()
@@ -232,7 +232,7 @@ class WorkerManagerRunner:
             elif isinstance(message, WorkerManagerHeartbeatEcho):
                 self._parent_timeout_manager.update_last_seen_time()
             elif isinstance(message, UnitShutdown):
-                await self._begin_shutdown(force=message.force)
+                await self._begin_shutdown()
             else:
                 logger.warning(f"Unknown action: received unrecognized message type {type(message).__name__!r}")
         except Exception:
@@ -256,7 +256,7 @@ class WorkerManagerRunner:
             )
             await self._binder_children.send(source, WorkerHeartbeatEcho(), detached=True)
             if not self._unit_controller.is_unit_serving(unit_id):
-                await self._binder_children.send(source, self._unit_shutdown(), detached=True)
+                await self._binder_children.send(source, UnitShutdown(), detached=True)
             return
 
         if isinstance(message, WorkerManagerHeartbeat):
@@ -272,12 +272,9 @@ class WorkerManagerRunner:
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
 
-    def _unit_shutdown(self) -> UnitShutdown:
-        return UnitShutdown(force=self._unit_controller.is_force_shutdown())
-
     def _instruction_for(self, unit_id: str) -> BaseMessage:
         if not self._unit_controller.is_unit_serving(unit_id):
-            return self._unit_shutdown()
+            return UnitShutdown()
 
         return WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[

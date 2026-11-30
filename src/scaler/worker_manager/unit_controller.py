@@ -70,7 +70,6 @@ class UnitController(Looper, Reporter):
         self._drain_timeout_seconds = drain_timeout_seconds
         self._restart_backoff_seconds = restart_backoff_seconds
         self._shutting_down = False
-        self._force_shutdown = False  # set only with _shutting_down: the units drop their running tasks
 
         self._desired_task_concurrency = 0
         self._units: Dict[str, Unit] = {}  # in creation order
@@ -126,19 +125,14 @@ class UnitController(Looper, Reporter):
         unit = self._units.get(unit_id)
         return unit is not None and unit.state in (UnitState.pending, UnitState.active)
 
-    def begin_shutdown(self, force: bool) -> None:
-        """Drain every unit, create no more, and ignore new desired counts. With force, the units drop their running
-        tasks. A forced call turns a drain into a forced shutdown; any other repeated call does nothing."""
-        if self._shutting_down and (self._force_shutdown or not force):
+    def begin_shutdown(self) -> None:
+        """Drain every unit, create no more, and ignore new desired counts. A repeated call does nothing."""
+        if self._shutting_down:
             return
 
-        logger.info(f"shutting down{' by force' if force else ''}: draining {len(self._units)} unit(s)")
+        logger.info(f"shutting down: draining {len(self._units)} unit(s)")
         self._shutting_down = True
-        self._force_shutdown = force
         self._set_if_shut_down()
-
-    def is_force_shutdown(self) -> bool:
-        return self._force_shutdown
 
     def is_shut_down(self) -> bool:
         """True once shutdown has begun, no unit remains, and no provisioner call is in flight."""

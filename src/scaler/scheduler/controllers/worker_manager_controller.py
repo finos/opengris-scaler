@@ -53,7 +53,6 @@ class WorkerManagerController(Looper, Reporter):
         self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
 
         self._shutting_down = False
-        self._force_shutdown = False  # set only with _shutting_down: the workers drop their running tasks
 
     def register(self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController):
         self._binder = binder
@@ -98,7 +97,7 @@ class WorkerManagerController(Looper, Reporter):
 
         if self._shutting_down:
             # Every heartbeat, not once: a manager that connects during the shutdown must drain too.
-            await self._binder.send(source, UnitShutdown(force=self._force_shutdown), detached=True)
+            await self._binder.send(source, UnitShutdown(), detached=True)
             return
 
         cluster_state = self._build_cluster_state()
@@ -110,15 +109,14 @@ class WorkerManagerController(Looper, Reporter):
 
         holder.last_desired_total = _sum_desired_for_manager(commands, capabilities)
 
-    async def begin_shutdown(self, force: bool) -> None:
-        """Drain every worker manager, then quit. With force, the workers drop their running tasks. The scheduler
-        stays up to cancel the queued tasks of draining workers, and owns no worker's lifecycle."""
+    async def begin_shutdown(self) -> None:
+        """Drain every worker manager, then quit. The scheduler stays up to cancel the queued tasks of draining
+        workers, and owns no worker's lifecycle."""
         self._shutting_down = True
-        self._force_shutdown = self._force_shutdown or force
 
         # At once rather than on each manager's next heartbeat, which keeps repeating it.
         for source in self._source_to_manager:
-            await self._binder.send(source, UnitShutdown(force=self._force_shutdown), detached=True)
+            await self._binder.send(source, UnitShutdown(), detached=True)
 
     async def on_disconnect_notification(self, source: bytes) -> None:
         holder = self._source_to_manager.get(source)

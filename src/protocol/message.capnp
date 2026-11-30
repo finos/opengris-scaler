@@ -135,9 +135,8 @@ struct WorkerDisconnectNotification {
 }
 
 # Parent -> unit (owner -> scheduler, scheduler -> worker manager, worker manager -> worker or child manager): finish
-# the running tasks, take no new one, then exit. With force, drop the running tasks.
+# the running tasks, take no new one, then exit.
 struct UnitShutdown {
-    force @0 :Bool;
 }
 
 # Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.

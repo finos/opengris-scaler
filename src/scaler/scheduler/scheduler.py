@@ -209,8 +209,8 @@ class Scheduler:
 
         # the process that started the scheduler stops the cluster: protected mode guards only a client's shutdown
         if isinstance(message, UnitShutdown):
-            logger.info(f"{self.__class__.__name__}: {source!r} requested a shutdown, force={message.force}")
-            await self._worker_manager_controller.begin_shutdown(force=message.force)
+            logger.info(f"{self.__class__.__name__}: {source!r} requested a shutdown")
+            await self._worker_manager_controller.begin_shutdown()
             return
 
         # =====================================================================================

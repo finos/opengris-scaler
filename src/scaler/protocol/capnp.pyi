@@ -274,10 +274,7 @@ class ObjectInstruction(BaseMessage):
         clear = 2
 
 class WorkerDisconnectNotification(BaseMessage): ...
-
-class UnitShutdown(BaseMessage):
-    force: bool
-
+class UnitShutdown(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class ClientDisconnect(BaseMessage):

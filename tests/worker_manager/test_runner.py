@@ -181,8 +181,8 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(echo_call.args[0], b"unit-1")
         self.assertIsInstance(echo_call.args[1], WorkerHeartbeatEcho)
 
-    async def test_a_forced_shutdown_tells_each_connected_unit_at_once(self) -> None:
-        """A forced UnitShutdown from the parent reaches every unit that sent a heartbeat, before its next one."""
+    async def test_a_shutdown_tells_each_connected_unit_at_once(self) -> None:
+        """A UnitShutdown from the parent reaches every unit that sent a heartbeat, before its next one."""
         unit_ids = ["unit-a", "unit-b"]
         for unit_id in unit_ids:
             self.runner._unit_controller._units[unit_id] = Unit(
@@ -192,13 +192,12 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         binder = AsyncMock()
         self.runner._binder_children = binder
 
-        await self.runner._on_receive_parent(UnitShutdown(force=True))
+        await self.runner._on_receive_parent(UnitShutdown())
 
         sent = {call.args[0]: call.args[1] for call in binder.send.call_args_list}
         self.assertEqual(set(sent), {unit_id.encode() for unit_id in unit_ids})
         for message in sent.values():
             self.assertIsInstance(message, UnitShutdown)
-            self.assertTrue(message.force)
 
 
 class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
