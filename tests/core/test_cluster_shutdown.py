@@ -1,6 +1,9 @@
 import threading
 import time
 import unittest
+from typing import List
+
+import psutil
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import DRAIN_TIMEOUT_DESTROY_AT_ONCE
@@ -22,6 +25,22 @@ def noop_sleep(seconds: float) -> float:
     # a Python function: Python 3.10 cannot read the signature of the builtin time.sleep, which submit needs
     time.sleep(seconds)
     return seconds
+
+
+def _worker_processes(manager_pid: int) -> List[psutil.Process]:
+    """The manager's child processes, but the multiprocessing resource tracker."""
+    try:
+        children = psutil.Process(manager_pid).children()
+    except psutil.NoSuchProcess:
+        return []
+    return [child for child in children if not _is_resource_tracker(child)]
+
+
+def _is_resource_tracker(process: psutil.Process) -> bool:
+    try:
+        return "resource_tracker" in " ".join(process.cmdline())
+    except (psutil.NoSuchProcess, psutil.ZombieProcess):  # a worker that just exited
+        return False
 
 
 class TestClusterShutdown(unittest.TestCase):
@@ -48,12 +67,14 @@ class TestClusterShutdown(unittest.TestCase):
 
             manager_process = cluster._worker_manager_process
             scheduler_process = cluster._scheduler
+            self.assertTrue(_worker_processes(manager_process.pid), "the fleet must still be draining here")
 
             deadline = time.monotonic() + SHUTDOWN_DEADLINE_SECONDS
-            while manager_process.is_alive() and time.monotonic() < deadline:
-                self.assertTrue(scheduler_process.is_alive(), "the scheduler exited before its worker manager")
+            while _worker_processes(manager_process.pid) and time.monotonic() < deadline:
+                self.assertTrue(scheduler_process.is_alive(), "the scheduler exited before the fleet")
                 time.sleep(0.1)
 
+            manager_process.join(SHUTDOWN_DEADLINE_SECONDS)
             self.assertFalse(
                 manager_process.is_alive(), f"the worker manager did not exit in {SHUTDOWN_DEADLINE_SECONDS}s"
             )
