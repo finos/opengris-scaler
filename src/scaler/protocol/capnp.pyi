@@ -1,9 +1,8 @@
 from enum import IntEnum
 from typing import Any, ClassVar
 
-from scaler.utility.identifiers import ClientID
+from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
-from scaler.utility.identifiers import TaskID, WorkerID
 
 class CapnpStruct:
     def __init__(self, **kwargs: Any) -> None: ...
@@ -41,6 +40,7 @@ class TaskState(IntEnum):
     failedWorkerDied = 6
     canceled = 7
     canceledNotFound = 8
+    failedSchedulerFault = 9
 
 class WorkerState(IntEnum):
     connected = 0
@@ -60,6 +60,7 @@ class ObjectMetadata(CapnpStruct):
     objectIds: Any
     objectTypes: Any
     objectNames: Any
+    objectSizes: Any
 
     @staticmethod
     def new_msg(object_ids: Any, object_types: Any = ..., object_names: Any = ...) -> "ObjectMetadata": ...
@@ -76,14 +77,28 @@ class Resource(CapnpStruct):
     rss: int
 
 class ObjectManagerStatus(CapnpStruct):
+    class ObjectStorageStatus(CapnpStruct):
+        objectCount: int
+        uniqueCount: int
+        totalBytes: int
+        pendingRequests: int
+        pendingObjects: int
+        oldestPendingSeconds: int
+
     numberOfObjects: int
+    storage: ObjectStorageStatus
 
 class ClientManagerStatus(CapnpStruct):
-    class Pair(CapnpStruct):
-        client: ClientID
+    class ClientStatus(CapnpStruct):
+        clientId: ClientID
         numTask: int
+        resource: Resource
+        latencyMicroseconds: int
+        lastSeenSeconds: int
+        connectedSeconds: int
+        hostname: str
 
-    clientToNumOfTask: Any
+    clients: Any
 
 class TaskManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
@@ -98,6 +113,8 @@ class ProcessorStatus(CapnpStruct):
     hasTask: bool
     suspended: bool
     resource: Resource
+    currentTaskId: bytes
+    taskAgeSeconds: int
 
 class WorkerStatus(CapnpStruct):
     workerId: WorkerID
@@ -108,23 +125,26 @@ class WorkerStatus(CapnpStruct):
     sent: int
     queued: int
     suspended: int
-    lagUS: int
-    lastS: int
+    lagMicroseconds: int
+    lastSeenSeconds: int
     itl: str
     processorStatuses: Any
+    hostname: str
+    netSentBytes: int
+    netRecvBytes: int
 
 class WorkerManagerStatus(CapnpStruct):
     workers: Any
 
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
-        workerManagerID: bytes
+        workerManagerID: WorkerManagerID
         workerIDs: Any
 
     class WorkerManagerDetail(CapnpStruct):
-        workerManagerID: bytes
+        workerManagerID: WorkerManagerID
         identity: str
-        lastSeenS: int
+        lastSeenSeconds: int
         maxTaskConcurrency: int
         capabilities: str
         pendingWorkers: int
@@ -199,7 +219,8 @@ class GraphTask(BaseMessage):
 
 class ClientHeartbeat(BaseMessage):
     resource: Resource
-    latencyUS: int
+    latencyMicroseconds: int
+    hostname: str
 
 class ClientHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
@@ -209,12 +230,16 @@ class WorkerHeartbeat(BaseMessage):
     rssFree: int
     queueSize: int
     queuedTasks: int
-    latencyUS: int
+    latencyMicroseconds: int
     taskLock: bool
     processors: Any
     capabilities: Any
-    workerManagerID: bytes
+    workerManagerID: WorkerManagerID
     memLimit: int
+    hostname: str
+    netSentBytes: int
+    netRecvBytes: int
+    draining: bool
 
 class WorkerHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
@@ -222,7 +247,11 @@ class WorkerHeartbeatEcho(BaseMessage):
 class WorkerManagerHeartbeat(BaseMessage):
     maxTaskConcurrency: int
     capabilities: Any
-    workerManagerID: bytes
+    workerManagerID: WorkerManagerID
+    activeTaskConcurrency: int
+    assignedTasks: int
+    activeUnits: int
+    pendingUnits: int
 
 class WorkerManagerHeartbeatEcho(BaseMessage): ...
 
@@ -256,7 +285,18 @@ class ClientShutdownResponse(BaseMessage):
     accepted: bool
 
 class StateClient(BaseMessage): ...
-class StateObject(BaseMessage): ...
+
+class StateObject(BaseMessage):
+    class ObjectDetail(CapnpStruct):
+        objectId: ObjectID
+        name: bytes
+        objectType: ObjectMetadata.ObjectContentType
+        size: int
+        creator: ClientID
+        taskCount: int
+
+    objects: Any
+    totalObjects: int
 
 class StateBalanceAdvice(BaseMessage):
     workerId: WorkerID
@@ -284,6 +324,9 @@ class StateTask(BaseMessage):
     worker: WorkerID
     capabilities: Any
     metadata: bytes
+    objectBytes: int
+    client: ClientID
+    event: str
 
 class StateGraphTask(BaseMessage):
     graphTaskId: TaskID

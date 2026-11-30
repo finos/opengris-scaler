@@ -25,6 +25,7 @@ enum TaskState {
     failedWorkerDied @6;
     canceled @7;
     canceledNotFound @8;
+    failedSchedulerFault @9;  # a scheduler transition action raised, the client is sent a failed result
 }
 
 enum WorkerState {
@@ -41,6 +42,7 @@ struct ObjectMetadata {
     objectIds @0 :List(Data);
     objectTypes @1 :List(ObjectContentType);
     objectNames @2 :List(Data);
+    objectSizes @3 :List(UInt64);  # payload bytes per object, so the monitor can show what a task moves
 
     enum ObjectContentType {
         serializer @0;

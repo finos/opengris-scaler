@@ -9,12 +9,14 @@ from scaler.protocol.capnp import Task, TaskCancelConfirmType, TaskResult, TaskR
 from scaler.scheduler.controllers import task_controller
 from scaler.scheduler.task.task_state_machine import TERMINAL_TASK_STATES
 from scaler.utility.exceptions import SchedulerError
-from scaler.utility.identifiers import TaskID
+from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.serialization import deserialize_failure
 from tests.scheduler.controllers.task_state_graph_harness import (
     CLIENT_ID,
+    FUNCTION_OBJECT_ID,
     LIVE_TASK_STATES,
+    NO_WORKER,
     REJECTED,
     REPLACEMENT_WORKER_ID,
     SCENARIOS,
@@ -43,6 +45,11 @@ SNAPSHOT_HEADER = (
 
 SOURCE_COLUMN_WIDTH = 17
 SCENARIO_COLUMN_WIDTH = 38
+
+# asyncio.wait_for on Python 3.10 drops a cancel landing 1 to 3 loop iterations into the event
+LOOP_ITERATIONS_BEFORE_THE_CANCEL = 6
+
+SHORT_TIMEOUT_SECONDS = 0.01
 
 
 def format_snapshot_line(source_name: str, scenario_name: str, target_name: str) -> str:
@@ -110,7 +117,9 @@ class TestTaskStateGraph(unittest.IsolatedAsyncioTestCase):
                     reachable.add(target_name)
                     pending.append(target_name)
 
-        self.assertEqual(reachable, {state.name for state in TaskState})
+        # failedSchedulerFault is not an edge of the graph: it is committed by the router's except path, which no
+        # (state, event) pair can drive, so it is reachable from every live state rather than from a listed target
+        self.assertEqual(reachable, {state.name for state in TaskState} - {TaskState.failedSchedulerFault.name})
 
     def test_every_live_state_reaches_a_terminal_state(self):
         edges = self.__snapshot_edges()
@@ -155,6 +164,55 @@ class TestTaskStateGraph(unittest.IsolatedAsyncioTestCase):
         return edges
 
 
+class TestTaskStateMonitoring(unittest.IsolatedAsyncioTestCase):
+    """The monitor hears every transition, so a surface built on it can show a task's whole trail."""
+
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+
+    async def test_every_transition_reaches_the_monitor_once_with_its_event(self):
+        for source in LIVE_TASK_STATES:
+            for scenario in SCENARIOS:
+                with self.subTest(source=source.name, scenario=scenario.name):
+                    harness = TaskControllerHarness()
+                    target_name = await drive(harness, source, scenario)
+
+                    expected = [] if target_name == REJECTED else [(target_name, type(scenario.event).__name__)]
+                    transitions = [(state.name, event) for state, event in harness.monitored_transitions()]
+                    self.assertEqual(transitions, expected)
+
+    async def test_a_refused_balance_cancel_tells_the_monitor_the_task_runs_again(self):
+        harness = TaskControllerHarness()
+        await harness.enter_state(TaskState.balanceCanceling)
+
+        await harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.cancelFailed)
+        )
+
+        self.assertEqual(harness.monitored_transitions(), [(TaskState.running, "CancelConfirmFailed")])
+
+    async def test_a_new_task_without_a_worker_reports_the_state_it_starts_in_without_an_event(self):
+        harness = TaskControllerHarness()
+        harness.set_capacity_available(False)
+
+        await harness.controller.on_task_new(make_task())
+
+        self.assertEqual(harness.monitored_transitions(), [(TaskState.inactive, "")])
+
+    async def test_a_faulted_task_is_reported_as_a_scheduler_fault_even_when_its_client_is_gone(self):
+        harness = TaskControllerHarness()
+        await harness.enter_state(TaskState.canceling)
+        harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
+        harness.client_controller.on_task_finish.return_value = None
+
+        await harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
+
+        self.assertEqual(harness.monitored_transitions(), [(TaskState.failedSchedulerFault, "CancelConfirmCanceled")])
+
+
 class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
     """The defects that moving the actions onto the transitions resolves."""
 
@@ -184,35 +242,73 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
 
         self.harness.worker_controller.on_task_done.assert_not_awaited()
 
-    async def test_balance_cancel_confirm_not_found_strands_the_task(self):
-        """The restructure preserves this hole, it does not fix it.
+    async def test_balance_cancel_confirm_not_found_reschedules_the_task(self):
+        """The worker answers that it does not hold the task, so the balance move cannot complete.
 
-        The recovery is a behavior change that needs its own review, so the arm returns None and the task keeps the
-        dead end it has on main. Replace this test when the follow-up decides between terminating and rescheduling.
+        The client never asked for this cancel, so the task must not be terminated. The scheduler still maps the task
+        to that worker, so the stale mapping is released and the task is placed again, which is what a balance cancel
+        confirmed as canceled already does.
         """
 
         state_machine = await self.harness.enter_state(TaskState.balanceCanceling)
+        self.harness.set_capacity_available(True)
 
         await self.harness.controller.on_task_cancel_confirm(
-            make_task_cancel_confirm(TaskCancelConfirmType.cancelNotFound)
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.cancelNotFound)
         )
 
-        self.assertEqual(state_machine.current_state(), TaskState.balanceCanceling)
-        self.assertIsNotNone(self.harness.get_state_machine())
-        self.harness.worker_controller.on_task_done.assert_not_awaited()
-        self.assertEqual(len(self.harness.messages_sent_to(CLIENT_ID)), 0)
+        self.assertEqual(state_machine.current_state(), TaskState.running)
+        self.harness.worker_controller.on_task_done.assert_awaited_once_with(TASK_ID)
+        self.assertEqual(len(self.harness.messages_sent_to(REPLACEMENT_WORKER_ID)), 1)
+        self.assertEqual(self.harness.messages_sent_to(CLIENT_ID), [], "the client asked for nothing")
 
-    async def test_balance_cancel_without_a_worker_strands_the_task(self):
-        """The same preserved hole, reached from the scheduler side instead of from a worker message."""
+    async def test_balance_cancel_confirm_not_found_queues_the_task_when_no_worker_is_free(self):
+        state_machine = await self.harness.enter_state(TaskState.balanceCanceling)
+        self.harness.set_capacity_available(False)
+
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.cancelNotFound)
+        )
+
+        self.assertEqual(state_machine.current_state(), TaskState.inactive)
+        self.assertEqual(list(self.harness.controller._unassigned), [TASK_ID])
+        self.assertEqual(self.harness.messages_sent_to(REPLACEMENT_WORKER_ID), [])
+
+    async def test_balance_cancel_without_a_worker_is_dropped(self):
+        """The same staleness, reached from the scheduler side instead of from a worker message.
+
+        No worker holds the task, so no cancel leaves the scheduler and no confirm can ever arrive. The task must not
+        be placed again here: the mapping is gone because the worker departed, and that worker's WorkerDisconnected
+        event is already queued for this task, so a dispatch here would be followed by a second one. The balance move
+        is dropped and the task stays running until the queued event reroutes it.
+        """
 
         state_machine = await self.harness.enter_state(TaskState.running)
         self.harness.set_worker_holds_task(False)
+        self.harness.set_capacity_available(True)
 
         await self.harness.controller.on_task_balance_cancel(TASK_ID)
 
-        self.assertEqual(state_machine.current_state(), TaskState.balanceCanceling)
+        self.assertEqual(state_machine.current_state(), TaskState.running)
         self.assertIsNotNone(self.harness.get_state_machine())
-        self.assertEqual(len(self.harness.messages_sent_to(CLIENT_ID)), 0)
+        self.assertEqual(self.harness.messages_sent_to(REPLACEMENT_WORKER_ID), [], "the task must not be placed twice")
+        self.assertEqual(self.harness.messages_sent_to(CLIENT_ID), [])
+
+        # the cancel was never sent because the worker controller has no mapping, so there is nothing to release
+        self.harness.worker_controller.on_task_done.assert_not_awaited()
+
+    async def test_a_disconnect_after_a_dropped_balance_cancel_reroutes_the_task(self):
+        """The queued event the dropped balance cancel defers to, placing the task exactly once."""
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+        self.harness.set_worker_holds_task(False)
+        self.harness.set_capacity_available(True)
+
+        await self.harness.controller.on_task_balance_cancel(TASK_ID)
+        await self.harness.controller.on_worker_disconnect(TASK_ID, WORKER_ID)
+
+        self.assertEqual(state_machine.current_state(), TaskState.running)
+        self.assertEqual(len(self.harness.messages_sent_to(REPLACEMENT_WORKER_ID)), 1)
 
     async def test_a_repeated_balance_cancel_is_refused_without_an_error(self):
         """A saturated worker is slow to confirm, so the balancer can re-advise a move that is still in flight.
@@ -235,7 +331,9 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         state_machine = await self.harness.enter_state(TaskState.balanceCanceling)
         self.harness.set_capacity_available(True)
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         self.assertEqual(state_machine.current_state(), TaskState.running)
         self.harness.worker_controller.on_task_done.assert_awaited_once_with(TASK_ID)
@@ -245,7 +343,9 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         state_machine = await self.harness.enter_state(TaskState.balanceCanceling)
         self.harness.set_capacity_available(False)
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         self.assertEqual(state_machine.current_state(), TaskState.inactive)
         self.assertEqual(self.harness.messages_sent_to(REPLACEMENT_WORKER_ID), [])
@@ -256,7 +356,7 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         state_machine = await self.harness.enter_state(TaskState.canceling)
 
         await self.harness.controller.on_task_cancel_confirm(
-            make_task_cancel_confirm(TaskCancelConfirmType.cancelFailed)
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.cancelFailed)
         )
 
         self.assertEqual(state_machine.current_state(), TaskState.running)
@@ -305,11 +405,118 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
                 harness = TaskControllerHarness()
                 state_machine = await harness.enter_state(TaskState.running)
 
-                await harness.controller.on_task_result(make_task_result(result_type))
+                await harness.controller.on_task_result(WORKER_ID, make_task_result(result_type))
 
                 self.assertEqual(state_machine.current_state(), expected)
                 self.assertIsNone(harness.get_state_machine())
                 self.assertEqual(len(harness.task_results_sent_to(CLIENT_ID)), 1)
+
+    async def test_a_result_from_a_worker_that_no_longer_holds_the_task_is_dropped(self):
+        """A worker declared dead by the heartbeat timeout can still be alive and still be running the task.
+
+        Its late result is for a task that the scheduler already handed to another worker. Answering the client
+        with it reports an outcome for a task that is still running, and releases the capacity of the worker that
+        holds it now.
+        """
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+
+        self.harness.set_capacity_available(True)
+        await self.harness.controller.on_worker_disconnect(TASK_ID, WORKER_ID)
+        self.assertEqual(state_machine.current_state(), TaskState.running)
+
+        self.harness.reset_recorded_calls()
+        self.harness.worker_controller.get_worker_by_task_id.return_value = REPLACEMENT_WORKER_ID
+
+        with self.assertLogs("scaler.scheduler.controllers.task_controller", level="WARNING") as logs:
+            await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertTrue(any("dropping TaskResultReceived" in line for line in logs.output))
+        self.assertEqual(state_machine.current_state(), TaskState.running)
+        self.assertIsNotNone(self.harness.get_state_machine(), "the task still runs on the replacement worker")
+        self.assertEqual(self.harness.task_results_sent_to(CLIENT_ID), [])
+        self.harness.worker_controller.on_task_done.assert_not_awaited()
+
+    async def test_the_worker_that_holds_the_task_after_a_reroute_reports_its_result(self):
+        """The check must only refuse the previous holder, the replacement worker still answers for the task."""
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+
+        self.harness.set_capacity_available(True)
+        await self.harness.controller.on_worker_disconnect(TASK_ID, WORKER_ID)
+
+        self.harness.reset_recorded_calls()
+        self.harness.worker_controller.get_worker_by_task_id.return_value = REPLACEMENT_WORKER_ID
+
+        await self.harness.controller.on_task_result(REPLACEMENT_WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertEqual(state_machine.current_state(), TaskState.success)
+        self.assertEqual(len(self.harness.task_results_sent_to(CLIENT_ID)), 1)
+
+    async def test_a_cancel_confirm_from_a_worker_that_no_longer_holds_the_task_is_dropped(self):
+        """The same stale worker also answers cancels, and its confirm must not end a cancel it knows nothing of."""
+
+        state_machine = await self.harness.enter_state(TaskState.canceling)
+        self.harness.worker_controller.get_worker_by_task_id.return_value = REPLACEMENT_WORKER_ID
+
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
+
+        self.assertEqual(state_machine.current_state(), TaskState.canceling)
+        self.assertEqual(self.harness.cancel_confirms_sent_to(CLIENT_ID), [])
+        self.harness.worker_controller.on_task_done.assert_not_awaited()
+
+    async def test_a_result_for_a_task_that_is_back_in_the_queue_is_dropped(self):
+        """A reroute that finds no free worker queues the task, so the previous holder owns nothing to report on.
+
+        The guard passes this on, because an unheld task does not prove the sender is stale. It is the state
+        machine that refuses it: inactive accepts no worker-reported event.
+        """
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+
+        self.harness.set_capacity_available(False)
+        await self.harness.controller.on_worker_disconnect(TASK_ID, WORKER_ID)
+        self.assertEqual(state_machine.current_state(), TaskState.inactive)
+
+        self.harness.reset_recorded_calls()
+        self.harness.worker_controller.get_worker_by_task_id.return_value = NO_WORKER
+
+        await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertEqual(state_machine.current_state(), TaskState.inactive)
+        self.assertEqual(self.harness.task_results_sent_to(CLIENT_ID), [])
+
+    async def test_a_result_from_the_holder_survives_an_assignment_cleared_by_a_worker_timeout(self):
+        """An unheld task must not be read as proof that the sender is stale.
+
+        ``remove_worker`` drops the assignments of every task a dead worker held, and it runs from the heartbeat
+        timer without this machine's lock, before the ``WorkerDisconnected`` it raises reaches the router. A
+        result that arrives in that window is from the rightful holder, and dropping it would discard a finished
+        task and re-run it on the worker the reroute picks next.
+        """
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+        self.harness.worker_controller.get_worker_by_task_id.return_value = NO_WORKER
+
+        await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertEqual(state_machine.current_state(), TaskState.success)
+        self.assertEqual(len(self.harness.task_results_sent_to(CLIENT_ID)), 1)
+
+    async def test_a_cancel_confirm_from_the_holder_survives_an_assignment_cleared_by_a_worker_timeout(self):
+        """The same window closes a cancel: the worker did cancel the task before the scheduler gave up on it."""
+
+        state_machine = await self.harness.enter_state(TaskState.canceling)
+        self.harness.worker_controller.get_worker_by_task_id.return_value = NO_WORKER
+
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
+
+        self.assertEqual(state_machine.current_state(), TaskState.canceled)
+        self.assertEqual(len(self.harness.cancel_confirms_sent_to(CLIENT_ID)), 1)
 
     async def test_a_duplicate_worker_disconnect_is_ignored(self):
         """Racing duplicates are normal, the second one must not reroute the task a second time."""
@@ -328,12 +535,12 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
     async def test_the_monitor_reports_the_state_that_the_task_lands_in(self):
         await self.harness.enter_state(TaskState.running)
 
-        await self.harness.controller.on_task_result(make_task_result(TaskResultType.success))
+        await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
 
         self.assertEqual(self.harness.monitored_task_states(), [TaskState.success])
 
     async def test_an_event_for_an_unknown_task_is_dropped(self):
-        await self.harness.controller.on_task_result(make_task_result(TaskResultType.success))
+        await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
 
         self.harness.binder.send.assert_not_awaited()
 
@@ -345,7 +552,7 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
 
         with unittest.mock.patch.object(task_controller.logger, "exception") as logged:
             await self.harness.controller.on_task_cancel_confirm(
-                make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+                WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
             )
 
         # swallowing without a trace is the failure mode this guards: the task dies and nothing says why
@@ -357,7 +564,9 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         await self.harness.enter_state(TaskState.canceling)
         self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         self.assertIsNone(self.harness.get_state_machine(), "a faulted task must not stay live")
 
@@ -369,6 +578,18 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         payload = self.harness.connector_storage.set_object.await_args.args[1]
         self.assertIsInstance(deserialize_failure(payload), SchedulerError)
 
+    async def test_a_faulted_task_is_reported_to_the_monitor_as_a_scheduler_fault(self):
+        """The client sees an ordinary failure, the monitor must see that the scheduler is the one that failed."""
+
+        await self.harness.enter_state(TaskState.canceling)
+        self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
+
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
+
+        self.assertEqual(self.harness.monitored_task_states(), [TaskState.failedSchedulerFault])
+
     async def test_a_faulted_teardown_still_does_not_escape_the_router(self):
         """The teardown runs from the router's except, so its own failure must not propagate either."""
 
@@ -376,7 +597,9 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
         self.harness.connector_storage.set_object.side_effect = RuntimeError("object storage is down")
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         self.assertIsNone(self.harness.get_state_machine(), "the machine is dropped even when the teardown fails")
 
@@ -389,7 +612,9 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         self.harness.set_capacity_available(False)
         self.harness.binder_monitor.send.side_effect = RuntimeError("the monitor is down")
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         self.assertEqual(list(self.harness.controller._unassigned), [], "a faulted task must leave no id queued")
 
@@ -404,11 +629,14 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         await self.harness.enter_state(TaskState.canceling)
         self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         statistics = self.harness.controller._task_state_manager.get_statistics()
         self.assertEqual(statistics[TaskState.canceling], 0, "the source state must not leak a count")
-        self.assertEqual(statistics[TaskState.failed], 1, "the task is counted where the client was told it landed")
+        self.assertEqual(statistics[TaskState.failedSchedulerFault], 1, "the fault is counted as the scheduler's own")
+        self.assertEqual(statistics[TaskState.failed], 0, "a fault must not be counted as a task that raised")
 
 
 class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
@@ -442,7 +670,9 @@ class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
 
         self.harness.binder.send.side_effect = blocking_send
 
-        first = asyncio.create_task(self.harness.controller.on_task_result(make_task_result(TaskResultType.success)))
+        first = asyncio.create_task(
+            self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+        )
         await in_send.wait()
 
         # a heartbeat timeout fires for the same task while its result is still being sent
@@ -470,7 +700,9 @@ class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
 
         self.harness.binder.send.side_effect = blocking_send
 
-        first = asyncio.create_task(self.harness.controller.on_task_result(make_task_result(TaskResultType.success)))
+        first = asyncio.create_task(
+            self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+        )
         await in_send.wait()
 
         second = asyncio.create_task(self.harness.controller.on_task_cancel(CLIENT_ID, make_task_cancel()))
@@ -508,7 +740,9 @@ class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
 
         self.harness.worker_controller.on_task_done.side_effect = fail_the_first_release
 
-        first = asyncio.create_task(self.harness.controller.on_task_result(make_task_result(TaskResultType.success)))
+        first = asyncio.create_task(
+            self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+        )
         await in_action.wait()
 
         second = asyncio.create_task(self.harness.controller.on_task_cancel(CLIENT_ID, make_task_cancel()))
@@ -531,9 +765,48 @@ class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
         state_machine = await self.harness.enter_state(TaskState.canceling)
         self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
 
-        await self.harness.controller.on_task_cancel_confirm(make_task_cancel_confirm(TaskCancelConfirmType.canceled))
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
 
         self.assertFalse(state_machine.lock.locked(), "the lock must not survive a faulted transition")
+
+    async def test_a_cancel_landing_as_the_lock_is_taken_stops_the_event(self):
+        """A dropped cancel lets the event go on, and the scheduler routine that dispatched it then never stops."""
+
+        for iterations in range(LOOP_ITERATIONS_BEFORE_THE_CANCEL):
+            with self.subTest(iterations=iterations):
+                harness = TaskControllerHarness()
+                state_machine = await harness.enter_state(TaskState.running)
+
+                event = asyncio.create_task(
+                    harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+                )
+                for _ in range(iterations):
+                    await asyncio.sleep(0)
+
+                accepted = event.cancel()
+                await asyncio.gather(event, return_exceptions=True)
+
+                self.assertEqual(event.cancelled(), accepted, "a cancel the event accepted must end it")
+                self.assertFalse(state_machine.lock.locked(), "a cancelled event must not strand the lock")
+
+    async def test_an_event_that_waits_out_the_lock_timeout_is_dropped(self):
+        """A transition stuck holding the lock must not block the routine that dispatched the next event forever."""
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+        await state_machine.lock.acquire()
+
+        with unittest.mock.patch.object(task_controller, "LOCK_ACQUIRE_TIMEOUT_SECONDS", SHORT_TIMEOUT_SECONDS):
+            with self.assertLogs("scaler.scheduler.controllers.task_controller", level="ERROR") as logs:
+                await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertTrue(any("lock not acquired" in line for line in logs.output), "the drop must name its cause")
+        self.assertEqual(state_machine.current_state(), TaskState.running, "the dropped event must not transition")
+
+        state_machine.lock.release()
+        await asyncio.sleep(0)  # a waiter still queued would take the lock in this iteration
+        self.assertFalse(state_machine.lock.locked(), "the timed-out event must not take the lock later")
 
 
 class TestTaskControllerStatistics(unittest.IsolatedAsyncioTestCase):
@@ -550,11 +823,61 @@ class TestTaskControllerStatistics(unittest.IsolatedAsyncioTestCase):
     async def test_a_finished_task_leaves_no_state_behind(self):
         harness = TaskControllerHarness()
         await harness.controller.on_task_new(make_task())
-        await harness.controller.on_task_result(make_task_result(TaskResultType.success))
+        await harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
 
         self.assertIsNone(harness.get_state_machine())
         self.assertNotIn(TASK_ID, harness.controller._task_id_to_task)
         self.assertEqual(list(harness.controller._unassigned), [])
+
+
+class TestObjectTaskCounts(unittest.IsolatedAsyncioTestCase):
+    """The object report reads these counts, so they follow the tasks that name each object."""
+
+    ARGUMENT_OBJECT_ID = ObjectID(b"argument-object-id-padded-to-32b")
+    UNUSED_OBJECT_ID = ObjectID(b"an-object-no-task-names-padded32")
+
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+        self.harness = TaskControllerHarness()
+
+    async def test_a_task_counts_against_its_function_and_its_arguments(self):
+        await self.harness.controller.on_task_new(make_task(argument_object_ids=[self.ARGUMENT_OBJECT_ID]))
+
+        self.assertEqual(self.harness.controller.get_task_count(FUNCTION_OBJECT_ID), 1)
+        self.assertEqual(self.harness.controller.get_task_count(self.ARGUMENT_OBJECT_ID), 1)
+        self.assertEqual(self.harness.controller.get_task_count(self.UNUSED_OBJECT_ID), 0)
+
+    async def test_an_object_two_tasks_name_counts_twice(self):
+        for task_id in (TaskID(b"first-task"), TaskID(b"second-task")):
+            await self.harness.controller.on_task_new(make_task(task_id, argument_object_ids=[self.ARGUMENT_OBJECT_ID]))
+
+        self.assertEqual(self.harness.controller.get_task_count(self.ARGUMENT_OBJECT_ID), 2)
+
+    async def test_an_object_named_twice_by_one_task_counts_once(self):
+        arguments = [self.ARGUMENT_OBJECT_ID, self.ARGUMENT_OBJECT_ID]
+
+        await self.harness.controller.on_task_new(make_task(argument_object_ids=arguments))
+
+        self.assertEqual(self.harness.controller.get_task_count(self.ARGUMENT_OBJECT_ID), 1)
+
+    async def test_a_task_that_reaches_a_terminal_state_stops_counting(self):
+        await self.harness.enter_state(TaskState.running)
+
+        await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertEqual(self.harness.controller.get_task_count(FUNCTION_OBJECT_ID), 0)
+        self.assertEqual(self.harness.controller._object_task_counts, {})
+
+    async def test_a_faulted_task_stops_counting(self):
+        await self.harness.enter_state(TaskState.canceling)
+        self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
+
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
+
+        self.assertEqual(self.harness.controller._object_task_counts, {})
 
 
 if __name__ == "__main__":

@@ -68,8 +68,7 @@ sections as separate processes.
 - ``[object_storage_server]`` starts the object storage server.
 - ``[[worker_manager]]`` starts one worker manager per table entry.
 - ``object_storage_address`` is required in ``[scheduler]`` and points to the object storage server.
-- ``advertised_object_storage_address`` is optional and lets scheduler advertise a
-  different public object storage endpoint to clients/workers.
+- ``advertised_object_storage_address`` is optional, see :ref:`object-storage-addresses`.
 
 .. code-block:: bash
 
@@ -106,7 +105,6 @@ Scaler examples
             type = "baremetal_native"
             scheduler_address = "tcp://127.0.0.1:6378"
             worker_manager_id = "wm-native"
-            mode = "dynamic"
             max_task_concurrency = 8
             event_loop = "builtin"
             io_threads = 2
@@ -159,6 +157,33 @@ Scaler arguments
 
 If no recognized sections are present, ``scaler`` exits with an error.
 
+Port 0
+~~~~~~
+
+A section can bind port 0, and the OS picks a free port at bind time.
+
+- A connecting address that names port 0 connects to the section in the same file that binds it.
+- The connecting fields are ``object_storage_address`` in ``[scheduler]``, ``scheduler_address`` and ``object_storage_address`` in ``[[worker_manager]]``, and ``monitor_address`` in ``[gui]``.
+- Before starting a section, ``scaler`` replaces port 0 in its connecting addresses with the port the other section bound, and leaves the host as written.
+- Such an address cannot name ``0.0.0.0``, which means "every interface" only when binding: name ``127.0.0.1`` or another host.
+- ``scaler`` exits with an error, before starting any section, when such an address names ``0.0.0.0`` or no section in the file binds it.
+- An advertised address that names port 0 keeps its host and takes the port of the address it stands in for: ``advertised_object_storage_address`` takes the port of ``object_storage_address``, and ``worker_scheduler_address`` that of ``scheduler_address``.
+
+.. code-block:: toml
+
+    [object_storage_server]
+    bind_address = "tcp://127.0.0.1:0"
+
+    [scheduler]
+    bind_address = "tcp://127.0.0.1:0"
+    object_storage_address = "tcp://127.0.0.1:0"
+
+    [[worker_manager]]
+    type = "baremetal_native"
+    scheduler_address = "tcp://127.0.0.1:0"
+    worker_manager_id = "wm-native"
+    max_task_concurrency = 8
+
 
 .. _cmd-scaler-scheduler:
 
@@ -190,7 +215,7 @@ Scheduler examples
             # advertised_object_storage_address = "tcp://203.0.113.10:6379"
             monitor_address = "tcp://127.0.0.1:6380"
             policy_engine_type = "simple"
-            policy_content = "allocate=even_load; scaling=no"
+            policy_content = "allocate=even_load; scaling=static"
             logging_level = "INFO"
 
         Run command:
@@ -208,7 +233,7 @@ Scheduler examples
                 --advertised-object-storage-address tcp://203.0.113.10:6379 \
                 --monitor-address tcp://127.0.0.1:6380 \
                 --policy-engine-type simple \
-                --policy-content "allocate=even_load; scaling=no" \
+                --policy-content "allocate=even_load; scaling=static" \
                 --logging-level INFO
 
 Scheduler arguments
@@ -232,11 +257,11 @@ Scheduler arguments
    * - ``-aosa``, ``--advertised-object-storage-address``
      - No
      - Same as ``object_storage_address``
-     - Public object storage address advertised to clients/workers.
+     - Public object storage address advertised to clients/workers. On port 0, they dial the port of ``object_storage_address``.
    * - ``-ma``, ``--monitor-address``
      - No
      - Auto from bind address
-     - Monitor endpoint, defaults to ``bind_address.port + 2``.
+     - Monitor endpoint, defaults to ``bind_address.port + 2``, or port 0 when the scheduler binds port 0.
    * - ``-p``, ``--protected``
      - No
      - ``False``
@@ -277,6 +302,12 @@ Scheduler arguments
      - No
      - ``1``
      - Interval between status reports the scheduler publishes to monitors (``scaler_top``/``scaler_gui``).
+   * - ``-orl``, ``--object-report-limit``
+     - No
+     - ``500``
+     - Biggest objects each status report carries, which is how many the web GUI can page through. They
+       are taken by size class, so the smallest size in the list is reached part way, and everything at
+       least twice that size is listed. Each one costs the report about 240 bytes.
 
 .. list-table:: Policy options
    :header-rows: 1
@@ -338,6 +369,30 @@ When ``--protected`` is enabled, client shutdown requests cannot stop the schedu
 
     scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --protected
 
+.. _object-storage-addresses:
+
+Object storage addresses
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each participant connects to the object storage server on the address configured for it. These differ
+when a load balancer fronts the server.
+
+- ``[scheduler] object_storage_address``: the address the scheduler connects on.
+- ``[scheduler] advertised_object_storage_address``: the address clients outside the cluster connect on.
+- ``[[worker_manager]] object_storage_address``: the address its workers connect on, otherwise the advertised address.
+- ``Client(object_storage_address=...)``: the address one client connects on, otherwise the advertised address.
+- A client opened inside a worker connects on its worker's address, unless it is given either address.
+
+.. code-block:: toml
+
+    [scheduler]
+    object_storage_address = "tcp://scaler-object-storage:6379"
+    advertised_object_storage_address = "tcp://scaler.example.com:6379"
+
+    [[worker_manager]]
+    type = "baremetal_native"
+    object_storage_address = "tcp://scaler-object-storage:6379"
+
 Event loop selection
 ^^^^^^^^^^^^^^^^^^^^
 
@@ -391,7 +446,7 @@ Arguments (shared by all subcommands)
    * - ``-wsa``, ``--worker-scheduler-address``
      - No
      - Same as ``scheduler_address``
-     - Scheduler address advertised to spawned workers; use this when workers need a different/public endpoint.
+     - Scheduler address advertised to spawned workers; use this when workers need a different/public endpoint. On port 0, workers dial the port of ``scheduler_address``.
    * - ``-wmi``, ``--worker-manager-id``
      - Yes
      - -
@@ -404,6 +459,24 @@ Arguments (shared by all subcommands)
      - No
      - ``os.cpu_count() - 1``
      - Max workers/jobs (``-1`` means no limit where supported).
+   * - ``-uts``, ``--unit-timeout-seconds``
+     - No
+     - ``60``
+     - Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it.
+   * - ``-usts``, ``--unit-startup-timeout-seconds``
+     - No
+     - ``600``
+     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: seconds a unit may take to send its first heartbeat before the worker manager counts it as lost.
+   * - ``-ca``, ``--children-address``
+     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``
+     - ``127.0.0.1`` on port 0
+     - Address the worker manager binds for its units to dial. Must be reachable from provisioned resources.
+       On port 0, the units dial the port the OS picked.
+   * - ``-aca``, ``--advertised-children-address``
+     - No
+     - ``--children-address``
+     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: address the units dial, when they reach the worker
+       manager through NAT (e.g. an EC2 public IP). On port 0, the units dial the port ``--children-address`` bound.
    * - ``-pwc``, ``--per-worker-capabilities``
      - No
      - Empty
@@ -486,12 +559,12 @@ Death timeout
 
 .. code-block:: bash
 
-    scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 --worker-manager-id wm-fixed --mode fixed --max-task-concurrency 10 -dts 300
+    scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 --worker-manager-id wm-native --max-task-concurrency 10 -dts 300
 
 Subcommand: ``baremetal_native``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Local-process worker manager (dynamic auto-scaling or fixed pre-spawned workers).
+Local-process worker manager: runs as many worker processes as the scheduler asks for.
 
 .. code-block:: bash
 
@@ -507,7 +580,6 @@ Local-process worker manager (dynamic auto-scaling or fixed pre-spawned workers)
             type = "baremetal_native"
             scheduler_address = "tcp://127.0.0.1:6378"
             worker_manager_id = "wm-native"
-            mode = "dynamic"
             max_task_concurrency = 8
 
         Run command:
@@ -522,7 +594,6 @@ Local-process worker manager (dynamic auto-scaling or fixed pre-spawned workers)
 
             scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 \
                 --worker-manager-id wm-native \
-                --mode dynamic \
                 --max-task-concurrency 8
 
 .. list-table::
@@ -532,18 +603,23 @@ Local-process worker manager (dynamic auto-scaling or fixed pre-spawned workers)
      - Required
      - Default
      - Description
-   * - ``--mode``
-     - No
-     - ``DYNAMIC``
-     - ``DYNAMIC`` or ``FIXED`` native worker manager mode.
    * - ``--worker-type``
      - No
-     - Auto
+     - ``NAT``
      - Worker ID prefix override.
    * - ``-n``, ``--num-of-workers``
      - No
      - -
      - Backward-compatible alias for ``--max-task-concurrency``.
+   * - ``-pa``, ``--parent-address``
+     - No
+     - ``None``
+     - Parent worker manager to take the desired task concurrency from, instead of the scheduler. Set by a cloud
+       worker manager in its child's command, together with ``--unit-id``.
+   * - ``--unit-id``
+     - With ``--parent-address``
+     - ``None``
+     - Identity of this worker manager on the parent link.
 
 Subcommand: ``symphony``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1024,8 +1100,9 @@ UI arguments
      - Interval between updates the web GUI pushes to connected browsers.
    * - ``-tl``, ``--task-log-max-size``
      - No
-     - ``500``
-     - Maximum completed tasks kept and shown in the task log.
+     - ``50000``
+     - Completed tasks and task-log events the GUI keeps. It pages through them server-side, so this
+       bounds memory rather than what you can browse.
    * - ``-sri``, ``--status-report-interval-seconds``
      - No
      - ``1``

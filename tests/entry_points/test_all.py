@@ -226,13 +226,6 @@ class TestScalerAllConfigShape(unittest.TestCase):
         config = self._parse(self._native_base(task_timeout_seconds=300))
         self.assertEqual(config.worker_managers[0].worker_config.task_timeout_seconds, 300)
 
-    def test_mode_value_based_string(self) -> None:
-        """mode = "fixed" (value-based, lowercase) should work the same as for scaler_worker_manager."""
-        from scaler.config.section.native_worker_manager import NativeWorkerManagerMode
-
-        config = self._parse(self._native_base(mode="fixed"))
-        self.assertEqual(config.worker_managers[0].mode, NativeWorkerManagerMode.FIXED)
-
     def test_orb_aws_ec2_worker_manager_parsed_from_toml(self) -> None:
         from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 
@@ -241,6 +234,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
                 "type": "orb_aws_ec2",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-orb",
+                "children_address": "tcp://203.0.113.10:6390",
                 "image_id": "ami-0528819f94f4f5fa5",
                 "aws_region": "us-east-1",
             }
@@ -255,6 +249,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
                 "type": "orb_aws_ec2",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-orb",
+                "children_address": "tcp://203.0.113.10:6390",
                 "image_id": "ami-0528819f94f4f5fa5",
                 "instance_type": "t3.medium",
                 "aws_region": "eu-west-1",
@@ -276,6 +271,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
                     "type": "orb_aws_ec2",
                     "scheduler_address": "tcp://127.0.0.1:6378",
                     "worker_manager_id": "wm-orb",
+                    "children_address": "tcp://203.0.113.10:6390",
                     "image_id": "ami-0528819f94f4f5fa5",
                     "aws_region": "us-east-1",
                 },
@@ -314,6 +310,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
                 "type": "oci_raw",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-oci-raw",
+                "children_address": "tcp://203.0.113.10:6390",
                 "compartment_id": "ocid1.compartment.oc1..example",
                 "availability_domain": "AD-1",
                 "subnet_id": "ocid1.subnet.oc1.phx.example",
@@ -336,9 +333,11 @@ class TestRunWorkerManager(unittest.TestCase):
         from scaler.config.common.worker_manager import WorkerManagerConfig
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
         from scaler.config.types.address import AddressConfig
+        from scaler.utility.identifiers import WorkerManagerID
 
         wmc = WorkerManagerConfig(
-            scheduler_address=AddressConfig.from_string("tcp://localhost:6378"), worker_manager_id="wm-test"
+            scheduler_address=AddressConfig.from_string("tcp://localhost:6378"),
+            worker_manager_id=WorkerManagerID.from_string("wm-test"),
         )
         return NativeWorkerManagerConfig(
             worker_manager_config=wmc,
@@ -354,7 +353,7 @@ class TestRunWorkerManager(unittest.TestCase):
         with (
             patch("scaler.entry_points.scaler.register_event_loop") as mock_reg,
             patch("scaler.entry_points.scaler.bootstrap_process"),
-            patch("scaler.worker_manager_adapter.baremetal.native.NativeWorkerManager") as mock_nm,
+            patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager") as mock_nm,
         ):
             mock_nm.return_value.run.return_value = None
             _run_worker_manager(config)
@@ -369,7 +368,7 @@ class TestRunWorkerManager(unittest.TestCase):
         with (
             patch("scaler.entry_points.scaler.bootstrap_process") as mock_log,
             patch("scaler.entry_points.scaler.register_event_loop"),
-            patch("scaler.worker_manager_adapter.baremetal.native.NativeWorkerManager") as mock_nm,
+            patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager") as mock_nm,
         ):
             mock_nm.return_value.run.return_value = None
             _run_worker_manager(config)
@@ -384,9 +383,12 @@ class TestRunWorkerManager(unittest.TestCase):
         from scaler.config.common.worker_manager import WorkerManagerConfig
         from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
         from scaler.config.types.address import AddressConfig
+        from scaler.utility.identifiers import WorkerManagerID
 
         wmc = WorkerManagerConfig(
-            scheduler_address=AddressConfig.from_string("tcp://localhost:6378"), worker_manager_id="wm-test"
+            scheduler_address=AddressConfig.from_string("tcp://localhost:6378"),
+            worker_manager_id=WorkerManagerID.from_string("wm-test"),
+            children_address=AddressConfig.from_string("tcp://203.0.113.10:6390"),
         )
         return ORBAWSEC2WorkerManagerConfig(
             worker_manager_config=wmc,
@@ -404,7 +406,7 @@ class TestRunWorkerManager(unittest.TestCase):
         with (
             patch("scaler.entry_points.scaler.bootstrap_process"),
             patch("scaler.entry_points.scaler.register_event_loop"),
-            patch("scaler.worker_manager_adapter.orb_aws_ec2.worker_manager.ORBAWSEC2WorkerManager") as mock_orb,
+            patch("scaler.worker_manager.cloud.orb_aws_ec2.worker_manager.ORBAWSEC2WorkerManager") as mock_orb,
         ):
             mock_orb.return_value.run.return_value = None
             _run_worker_manager(config)
@@ -420,7 +422,7 @@ class TestRunWorkerManager(unittest.TestCase):
         with (
             patch("scaler.entry_points.scaler.register_event_loop") as mock_reg,
             patch("scaler.entry_points.scaler.bootstrap_process"),
-            patch("scaler.worker_manager_adapter.orb_aws_ec2.worker_manager.ORBAWSEC2WorkerManager") as mock_orb,
+            patch("scaler.worker_manager.cloud.orb_aws_ec2.worker_manager.ORBAWSEC2WorkerManager") as mock_orb,
         ):
             mock_orb.return_value.run.return_value = None
             _run_worker_manager(config)

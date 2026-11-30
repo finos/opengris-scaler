@@ -116,6 +116,10 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         """Returns the scheduler address this processor's worker is connected to."""
         return self._scheduler_address
 
+    def object_storage_address(self) -> AddressConfig:
+        """Returns the object storage address this processor connects to."""
+        return self._object_storage_address
+
     def current_task(self) -> Optional[Task]:
         return self._current_task
 
@@ -224,6 +228,9 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         except ymq.SocketStopRequestedError as e:
             self.__log_exit("agent connector stop requested", exception=e)
+
+        except ymq.ConnectionLostError as e:
+            self.__log_exit("agent connector lost its connection", exception=e)
 
         except ObjectStorageException as e:
             # Never swallow this silently: a storage error mid-task orphans the task (no result is ever
@@ -420,7 +427,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         while True:
             try:
                 return step()
-            except (ymq.SocketStopRequestedError, ObjectStorageException) as e:
+            except (ymq.ConnectionLostError, ObjectStorageException) as e:
                 if self._interrupted or attempt >= RESULT_HAND_OFF_MAX_ATTEMPTS:
                     raise
 

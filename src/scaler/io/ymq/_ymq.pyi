@@ -12,6 +12,9 @@ except ImportError:
 DEFAULT_MAX_RETRY_TIMES: int
 DEFAULT_INIT_RETRY_DELAY: int
 
+MAGIC_STRING: bytes
+"""The bytes every YMQ connection starts with, before any framed message."""
+
 class Bytes(Buffer):
     data: bytes | None
     """Data of the Bytes object"""
@@ -166,6 +169,7 @@ class ErrorCode(IntEnum):
     ConnectorSocketClosedByRemoteEnd = 4
     SocketStopRequested = 5
     SysCallError = 6
+    ConnectionLost = 7
 
     def explanation(self) -> str: ...
 
@@ -186,3 +190,4 @@ class RemoteEndDisconnectedOnSocketWithoutGuaranteedDeliveryError(YMQException):
 class ConnectorSocketClosedByRemoteEndError(YMQException): ...
 class SocketStopRequestedError(YMQException): ...
 class SysCallError(YMQException): ...
+class ConnectionLostError(YMQException): ...

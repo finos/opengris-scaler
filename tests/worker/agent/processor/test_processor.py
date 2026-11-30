@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import scaler.worker.agent.processor.processor as processor_module
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
-from scaler.io.ymq import SocketStopRequestedError
+from scaler.io.ymq import ConnectionLostError, SocketStopRequestedError
 from scaler.protocol.capnp import Task, TaskResultType
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
@@ -55,7 +55,7 @@ class ProcessorLogExitTest(unittest.TestCase):
 
     def __log_exit(self, reason: str, exception: Optional[BaseException] = None) -> logging.LogRecord:
         with self.assertLogs(_LOGGER_NAME, level=logging.DEBUG) as captured:
-            self.processor._Processor__log_exit(reason, exception=exception)  # type: ignore[attr-defined]
+            self.processor._Processor__log_exit(reason, exception=exception)
 
         self.assertEqual(len(captured.records), 1)
         return captured.records[0]
@@ -74,7 +74,7 @@ class ProcessorLogExitTest(unittest.TestCase):
 
         self.assertEqual(record.levelno, logging.ERROR)
         self.assertIsNotNone(record.exc_info)
-        self.assertIs(record.exc_info[1], exception)  # type: ignore[index]
+        self.assertIs(record.exc_info[1], exception)
 
     def test_in_flight_task_is_named_when_an_exception_is_present(self) -> None:
         # A storage failure mid-result has to name the task it orphaned, which needs _current_task still set.
@@ -119,7 +119,7 @@ class ProcessorLogExitTest(unittest.TestCase):
 
         self.assertFalse(self.processor._interrupted)
 
-        self.processor._Processor__interrupt()  # type: ignore[attr-defined]
+        self.processor._Processor__interrupt()
 
         self.assertTrue(self.processor._interrupted)
         self.processor._connector_agent.destroy.assert_called_once()
@@ -144,7 +144,7 @@ class ProcessorSendResultTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def __send_result(self) -> None:
-        self.processor._Processor__send_result(  # type: ignore[attr-defined]
+        self.processor._Processor__send_result(
             self.task.source, self.task.taskId, TaskResultType.success, b"result-bytes"
         )
 
@@ -181,13 +181,13 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def __send_result(self) -> None:
-        self.processor._Processor__send_result(  # type: ignore[attr-defined]
+        self.processor._Processor__send_result(
             self.task.source, self.task.taskId, TaskResultType.success, b"result-bytes"
         )
 
     @staticmethod
-    def __canceled_send() -> SocketStopRequestedError:
-        return SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "connection aborted mid-write")
+    def __canceled_send() -> ConnectionLostError:
+        return ConnectionLostError(ymq.ErrorCode.ConnectionLost, "connection aborted mid-write")
 
     def test_a_dropped_storage_write_is_retried_until_it_lands(self) -> None:
         storage: Any = self.processor._connector_storage
@@ -245,6 +245,17 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
         self.assertEqual(storage.set_object.call_count, 1)
         self.sleep.assert_not_called()
 
+    def test_a_stopped_agent_connector_is_not_retried(self) -> None:
+        # Only a lost connection comes back: a socket that stopped stays stopped, so a retry can only fail again.
+        agent: Any = self.processor._connector_agent
+        agent.send.side_effect = SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "socket shut down")
+
+        with self.assertRaises(SocketStopRequestedError):
+            self.__send_result()
+
+        self.assertEqual(agent.send.call_count, 1)
+        self.sleep.assert_not_called()
+
     def test_backoff_grows_between_attempts(self) -> None:
         storage: Any = self.processor._connector_storage
         storage.set_object.side_effect = [self.__canceled_send(), self.__canceled_send(), None]
@@ -279,7 +290,7 @@ class ProcessorRunForeverTest(unittest.TestCase):
 
         with self.assertLogs(_LOGGER_NAME, level=logging.DEBUG):
             with self.assertRaises(SystemExit) as context:
-                self.processor._Processor__run_forever()  # type: ignore[attr-defined]
+                self.processor._Processor__run_forever()
 
         self.assertEqual(context.exception.code, 3)
 
@@ -288,7 +299,7 @@ class ProcessorRunForeverTest(unittest.TestCase):
         agent.receive.side_effect = ObjectStorageException("storage went away")
 
         with self.assertLogs(_LOGGER_NAME, level=logging.DEBUG) as captured:
-            self.processor._Processor__run_forever()  # type: ignore[attr-defined]
+            self.processor._Processor__run_forever()
 
         self.assertEqual(captured.records[0].levelno, logging.ERROR)
 

@@ -4,6 +4,8 @@ import unittest
 from typing import Optional
 from unittest.mock import mock_open, patch
 
+from scaler.config import defaults
+from scaler.config.common.cloud_children import CloudChildrenConfig
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.python_worker_environment import PythonWorkerEnvironmentConfig
 from scaler.config.common.worker import WorkerConfig
@@ -11,6 +13,7 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
+from scaler.utility.identifiers import WorkerManagerID
 
 
 @dataclasses.dataclass
@@ -81,11 +84,13 @@ class TestWorkerManagerSubcommands(unittest.TestCase):
     @patch("sys.argv", ["prog", "foo", "--value", "5"])
     @patch(
         "builtins.open",
-        mock_open(read_data=b"""
+        mock_open(
+            read_data=b"""
             [foo_section]
             value = 99
             name = "from_toml"
-            """),
+            """
+        ),
     )
     def test_cli_overrides_toml(self) -> None:
         with patch("sys.argv", ["prog", "--config", "cfg.toml", "foo", "--value", "5"]):
@@ -98,10 +103,12 @@ class TestWorkerManagerSubcommands(unittest.TestCase):
 
     @patch(
         "builtins.open",
-        mock_open(read_data=b"""
+        mock_open(
+            read_data=b"""
             [foo_section]
             value = 77
-            """),
+            """
+        ),
     )
     def test_config_after_subcommand(self) -> None:
         """--config appearing after the sub-command name must still be loaded."""
@@ -112,10 +119,12 @@ class TestWorkerManagerSubcommands(unittest.TestCase):
 
     @patch(
         "builtins.open",
-        mock_open(read_data=b"""
+        mock_open(
+            read_data=b"""
             [foo_section]
             value = 55
-            """),
+            """
+        ),
     )
     def test_config_before_subcommand(self) -> None:
         """--config appearing before the sub-command name must still be loaded."""
@@ -257,11 +266,44 @@ class TestWorkerManagerConfigFields(unittest.TestCase):
         self.assertEqual(config.worker_config.io_threads, WorkerConfig().io_threads)
         self.assertEqual(config.worker_config.event_loop, WorkerConfig().event_loop)
 
+    def test_native_rejects_advertised_children_address(self) -> None:
+        """Only cloud worker managers write a start command, so a native one refuses the flag instead of ignoring it."""
+        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+
+        argv = [
+            "--worker-manager-id",
+            "wm-test",
+            "tcp://127.0.0.1:6378",
+            "--advertised-children-address",
+            "tcp://1.2.3.4:1",
+        ]
+        with self.assertRaises(SystemExit):
+            NativeWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+    def test_native_parent_link_parsed(self) -> None:
+        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+
+        argv = ["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "--parent-address", "tcp://1.2.3.4:1"]
+        config = NativeWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=[*argv, "--unit-id", "unit-1"]
+        )
+        self.assertEqual(str(config.parent_address), "tcp://1.2.3.4:1")
+        self.assertEqual(config.unit_id, "unit-1")
+
+    def test_native_parent_address_without_unit_id_raises(self) -> None:
+        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+
+        argv = ["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "--parent-address", "tcp://1.2.3.4:1"]
+        with self.assertRaisesRegex(ValueError, "parent_address and unit_id"):
+            NativeWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
 
 _ORB_AWS_EC2_IMAGE_ARGV = [
     "tcp://127.0.0.1:6378",
     "--worker-manager-id",
     "wm-test",
+    "--children-address",
+    "tcp://203.0.113.10:6390",
     "--aws-region",
     "us-east-1",
     "--image-id",
@@ -271,6 +313,8 @@ _ORB_AWS_EC2_AUTO_ARGV = [
     "tcp://127.0.0.1:6378",
     "--worker-manager-id",
     "wm-test",
+    "--children-address",
+    "tcp://203.0.113.10:6390",
     "--aws-region",
     "us-east-1",
     "--python-version",
@@ -492,6 +536,8 @@ _OCI_RAW_BASE_ARGV = [
     "tcp://127.0.0.1:6378",
     "--worker-manager-id",
     "wm-test",
+    "--children-address",
+    "tcp://203.0.113.10:6390",
     "--compartment-id",
     "ocid1.compartment.oc1..example",
     "--availability-domain",
@@ -667,6 +713,13 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
         with self.assertRaises(ValueError):
             OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
+    def test_missing_children_address_raises(self) -> None:
+        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+
+        argv = [arg for arg in _OCI_RAW_BASE_ARGV if arg not in ("--children-address", "tcp://203.0.113.10:6390")]
+        with self.assertRaisesRegex(ValueError, "children_address"):
+            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
     def test_missing_requirements_txt_raises(self) -> None:
         from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
 
@@ -703,6 +756,7 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "type": "oci_raw",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
+            "children_address": "tcp://203.0.113.10:6390",
             "compartment_id": "ocid1.compartment.oc1..example",
             "availability_domain": "AD-1",
             "subnet_id": "ocid1.subnet.oc1.phx.example",
@@ -723,6 +777,7 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "type": "oci_raw",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
+            "children_address": "tcp://203.0.113.10:6390",
             "compartment_id": "ocid1.compartment.oc1..example",
             "availability_domain": "AD-1",
             "subnet_id": "ocid1.subnet.oc1.phx.example",
@@ -742,7 +797,7 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             patch("sys.argv", ["scaler_worker_manager", "oci_raw", *_OCI_RAW_BASE_ARGV]),
             patch("scaler.entry_points.worker_manager.bootstrap_process"),
             patch("scaler.entry_points.worker_manager.register_event_loop"),
-            patch("scaler.worker_manager_adapter.oci_raw.worker_manager.OCIRawWorkerManager") as mock_mgr,
+            patch("scaler.worker_manager.cloud.oci.worker_manager.OCIInstancesWorkerManager") as mock_mgr,
         ):
             mock_mgr.return_value.run.return_value = None
             from scaler.entry_points.worker_manager import main
@@ -777,6 +832,35 @@ class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
         self.assertEqual(config.python_worker_environment.python_version, "3.13")
         self.assertEqual(config.python_worker_environment.requirements_txt, "opengris-scaler>=1.26.6")
 
+    def test_orb_aws_ec2_advertised_children_address_parsed(self) -> None:
+        from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
+
+        config = ORBAWSEC2WorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager",
+            {},
+            argv=[*_ORB_AWS_EC2_IMAGE_ARGV, "--advertised-children-address", "tcp://1.2.3.4:1"],
+        )
+        self.assertEqual(str(config.cloud_children_config.advertised_children_address), "tcp://1.2.3.4:1")
+
+    def test_orb_aws_ec2_unit_startup_timeout_parsed(self) -> None:
+        config = ORBAWSEC2WorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=[*_ORB_AWS_EC2_IMAGE_ARGV, "--unit-startup-timeout-seconds", "1800"]
+        )
+        self.assertEqual(config.cloud_children_config.unit_startup_timeout_seconds, 1800)
+
+    def test_unit_startup_timeout_must_be_positive(self) -> None:
+        with self.assertRaises(ValueError):
+            CloudChildrenConfig(unit_startup_timeout_seconds=0)
+
+    def test_orb_aws_ec2_rejects_parent_address(self) -> None:
+        """Only a native worker manager runs as a child, so a cloud one refuses the flag instead of ignoring it."""
+        from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
+
+        with self.assertRaises(SystemExit):
+            ORBAWSEC2WorkerManagerConfig.parse_with_section(
+                "scaler_worker_manager", {}, argv=[*_ORB_AWS_EC2_IMAGE_ARGV, "--parent-address", "tcp://1.2.3.4:1"]
+            )
+
     def test_orb_aws_ec2_defaults(self) -> None:
         from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 
@@ -784,6 +868,7 @@ class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
             "scaler_worker_manager", {}, argv=_ORB_AWS_EC2_IMAGE_ARGV
         )
         self.assertEqual(config.instance_type, "t2.micro")
+        self.assertEqual(config.network_backend, defaults.SCALER_NETWORK_BACKEND)
 
     def test_orb_aws_ec2_missing_aws_region_raises(self) -> None:
         from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
@@ -797,6 +882,13 @@ class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
         ]
         with self.assertRaises(SystemExit):
             ORBAWSEC2WorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv_without_region)
+
+    def test_orb_aws_ec2_missing_children_address_raises(self) -> None:
+        from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
+
+        argv = [arg for arg in _ORB_AWS_EC2_IMAGE_ARGV if arg not in ("--children-address", "tcp://203.0.113.10:6390")]
+        with self.assertRaisesRegex(ValueError, "children_address"):
+            ORBAWSEC2WorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_orb_aws_ec2_instance_type_and_region_from_cli(self) -> None:
         from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
@@ -908,6 +1000,7 @@ class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
             "type": "orb_aws_ec2",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
+            "children_address": "tcp://203.0.113.10:6390",
             "aws_region": "us-east-1",
             "image_id": "ami-0528819f94f4f5fa5",
             "instance_tags": "Name=my-worker,Env=prod",
@@ -934,6 +1027,9 @@ class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
             )
 
 
+ORB_CHILDREN_ADDRESS = "tcp://203.0.113.10:6390"
+
+
 def _make_orb_config(
     *,
     image_id: Optional[str] = None,
@@ -942,7 +1038,9 @@ def _make_orb_config(
     aws_region: str = "us-east-1",
 ):
     wmc = WorkerManagerConfig(
-        scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:6378"), worker_manager_id="wm-test"
+        scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:6378"),
+        worker_manager_id=WorkerManagerID.from_string("wm-test"),
+        children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS),
     )
     return ORBAWSEC2WorkerManagerConfig(
         worker_manager_config=wmc,
@@ -960,27 +1058,33 @@ class TestORBAWSEC2CreateUserData(unittest.TestCase):
     """Tests for ORBAWSEC2WorkerManager._create_user_data covering the two environment modes."""
 
     def _make_worker_manager(self, **kwargs):
-        from scaler.worker_manager_adapter.orb_aws_ec2.worker_manager import ORBAWSEC2WorkerManager
+        from scaler.worker_manager.cloud.orb_aws_ec2.worker_manager import ORBAWSEC2WorkerManager
 
         return ORBAWSEC2WorkerManager(_make_orb_config(**kwargs))
 
     def test_image_id_mode_skips_install(self) -> None:
         worker_manager = self._make_worker_manager(image_id="ami-abc123")
-        script = worker_manager._create_user_data()
+        script = worker_manager._create_user_data(
+            "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        )
         self.assertNotIn("dnf", script)
         self.assertNotIn("pip install", script)
         self.assertNotIn("venv", script)
 
     def test_auto_install_mode_installs_python(self) -> None:
         worker_manager = self._make_worker_manager(python_version="3.13", requirements_txt="opengris-scaler>=1.26.6")
-        script = worker_manager._create_user_data()
+        script = worker_manager._create_user_data(
+            "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        )
         self.assertIn("--python 3.13", script)
 
     def test_auto_install_mode_embeds_literal_requirements(self) -> None:
         worker_manager = self._make_worker_manager(
             python_version="3.13", requirements_txt="opengris-scaler>=1.26.6\nboto3"
         )
-        script = worker_manager._create_user_data()
+        script = worker_manager._create_user_data(
+            "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        )
         self.assertIn("opengris-scaler>=1.26.6", script)
         self.assertIn("boto3", script)
         self.assertIn("pip install -r /tmp/requirements.txt", script)
@@ -996,7 +1100,9 @@ class TestORBAWSEC2CreateUserData(unittest.TestCase):
             worker_manager = self._make_worker_manager(
                 python_version="3.13", requirements_txt="/path/to/requirements.txt"
             )
-            script = worker_manager._create_user_data()
+            script = worker_manager._create_user_data(
+                "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+            )
 
         self.assertIn("opengris-scaler>=1.26.6", script)
         self.assertIn("numpy", script)
@@ -1004,12 +1110,26 @@ class TestORBAWSEC2CreateUserData(unittest.TestCase):
 
     def test_image_id_mode_launches_worker_manager(self) -> None:
         worker_manager = self._make_worker_manager(image_id="ami-abc123")
-        script = worker_manager._create_user_data()
+        script = worker_manager._create_user_data(
+            "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        )
         self.assertIn("scaler_worker_manager baremetal_native", script)
+
+    def test_child_manager_dials_this_manager_as_its_unit(self) -> None:
+        worker_manager = self._make_worker_manager(image_id="ami-abc123")
+        script = worker_manager._create_user_data(
+            "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        )
+        self.assertIn("--parent-address tcp://203.0.113.10:6390", script)
+        self.assertIn("--unit-id unit-1", script)
+        self.assertIn("--max-task-concurrency 4", script)
+        self.assertNotIn("--mode", script)
 
     def test_auto_install_mode_launches_worker_manager(self) -> None:
         worker_manager = self._make_worker_manager(python_version="3.13", requirements_txt="opengris-scaler>=1.26.6")
-        script = worker_manager._create_user_data()
+        script = worker_manager._create_user_data(
+            "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        )
         self.assertIn("scaler_worker_manager baremetal_native", script)
 
 
@@ -1069,7 +1189,7 @@ worker_manager_id = "wm-2"
             patch("sys.argv", ["scaler_worker_manager", "oci_hpc", *_OCI_HPC_BASE_ARGV]),
             patch("scaler.entry_points.worker_manager.bootstrap_process"),
             patch("scaler.entry_points.worker_manager.register_event_loop"),
-            patch("scaler.worker_manager_adapter.oci_hpc.worker_manager.OCIHPCWorkerManager") as mock_mgr,
+            patch("scaler.worker_manager.proxy.oci.worker_manager.OCIJobsWorkerManager") as mock_mgr,
         ):
             mock_mgr.return_value.run.return_value = None
             from scaler.entry_points.worker_manager import main
@@ -1122,6 +1242,19 @@ class TestWorkerSchedulerAddress(unittest.TestCase):
             "scaler_worker_manager",
             {},
             argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-wsa", "tcp://203.0.113.5:6378"],
+        )
+        self.assertEqual(
+            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+        )
+
+    def test_worker_scheduler_address_port_zero_takes_the_scheduler_port(self) -> None:
+        """A worker scheduler address naming port 0 keeps its host and takes the scheduler address's port."""
+        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+
+        config = NativeWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager",
+            {},
+            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-wsa", "tcp://203.0.113.5:0"],
         )
         self.assertEqual(
             repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"

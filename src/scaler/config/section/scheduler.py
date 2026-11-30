@@ -47,9 +47,8 @@ class SchedulerConfig(ConfigClass):
         default=None,
         metadata=dict(
             short="-ma",
-            help="specify monitoring address, if not specified, the monitoring address is scheduler address with port "
-            "number plus 2, e.g.: if scheduler address is tcp://localhost:2345, then monitoring address is "
-            "tcp://localhost:2347",
+            help="monitor address to bind; defaults to the scheduler port + 2, e.g. tcp://localhost:2347 for "
+            "tcp://localhost:2345, or port 0 when the scheduler binds port 0",
         ),
     )
     status_report_interval_seconds: int = dataclasses.field(
@@ -59,6 +58,15 @@ class SchedulerConfig(ConfigClass):
             help="number of seconds between scheduler status reports to the monitors (scaler_top / scaler_gui). "
             "Each report serializes every worker and processor, so raise this to cut monitoring overhead when "
             "running thousands of workers or tasks.",
+        ),
+    )
+    object_report_limit: int = dataclasses.field(
+        default=defaults.OBJECT_REPORT_LIMIT,
+        metadata=dict(
+            short="-orl",
+            help="how many of the biggest objects each status report carries, which is how many the web GUI "
+            "can page through. They are taken by size class, so the smallest size in the list is reached "
+            "part way. Each one costs the report about 240 bytes.",
         ),
     )
     protected: bool = dataclasses.field(

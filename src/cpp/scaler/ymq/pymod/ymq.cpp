@@ -116,6 +116,7 @@ int YMQ_createErrorCodeEnum(PyObject* pyModule, YMQState* state)
         {"ConnectorSocketClosedByRemoteEnd", (int)ErrorCode::ConnectorSocketClosedByRemoteEnd},
         {"SocketStopRequested", (int)ErrorCode::SocketStopRequested},
         {"SysCallError", (int)ErrorCode::SysCallError},
+        {"ConnectionLost", (int)ErrorCode::ConnectionLost},
     };
 
     if (YMQ_createIntEnum(pyModule, &state->PyErrorCodeType, "ErrorCode", errorCodeValues) < 0)
@@ -160,6 +161,7 @@ int YMQ_createExceptions(PyObject* pyModule, YMQState* state)
         {ErrorCode::ConnectorSocketClosedByRemoteEnd, "ConnectorSocketClosedByRemoteEndError"},
         {ErrorCode::SocketStopRequested, "SocketStopRequestedError"},
         {ErrorCode::SysCallError, "SysCallError"},
+        {ErrorCode::ConnectionLost, "ConnectionLostError"},
     };
 
     static PyType_Slot slots[] = {{0, nullptr}};
@@ -299,6 +301,14 @@ static int YMQ_exec(PyObject* pyModule)
         return -1;
 
     if (PyModule_AddIntConstant(pyModule, "DEFAULT_INIT_RETRY_DELAY", defaultClientInitRetryDelay.count()) < 0)
+        return -1;
+
+    OwnedPyObject pyMagicString =
+        PyBytes_FromStringAndSize(reinterpret_cast<const char*>(magicString.data()), magicString.size());
+    if (!pyMagicString)
+        return -1;
+
+    if (PyModule_AddObjectRef(pyModule, "MAGIC_STRING", pyMagicString.get()) < 0)
         return -1;
 
     PyObject* exceptionBases = PyTuple_Pack(1, PyExc_Exception);

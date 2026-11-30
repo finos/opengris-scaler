@@ -20,8 +20,9 @@ from scaler.protocol.capnp import (
 )
 from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import PolicyController, TaskController, WorkerController
-from scaler.utility.identifiers import ClientID, TaskID, WorkerID
+from scaler.scheduler.controllers.mixins import TaskController, WorkerController
+from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
+from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,7 @@ UINT16_MAX = 2**16 - 1
 
 
 class VanillaWorkerController(WorkerController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController, policy_controller: PolicyController) -> None:
+    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
         self._config_controller = config_controller
 
         self._binder: Optional[AsyncBinder] = None
@@ -39,9 +40,9 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         self._task_controller: Optional[TaskController] = None
 
         self._worker_alive_since: Dict[WorkerID, Tuple[float, WorkerHeartbeat]] = dict()
-        self._worker_to_manager: Dict[WorkerID, bytes] = dict()
-        self._manager_to_workers: Dict[bytes, Set[WorkerID]] = dict()
-        self._policy_controller = policy_controller
+        self._worker_to_manager: Dict[WorkerID, WorkerManagerID] = dict()
+        self._manager_to_workers: Dict[WorkerManagerID, Set[WorkerID]] = dict()
+        self._allocation_policy = allocation_policy
 
     def register(self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskController) -> None:
         self._binder = binder
@@ -49,17 +50,17 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         self._task_controller = task_controller
 
     def acquire_worker(self, task: Task) -> WorkerID:
-        return self._policy_controller.assign_task(task)
+        return self._allocation_policy.assign_task(task)
 
     async def on_task_cancel(self, task_cancel: TaskCancel) -> WorkerID:
-        worker = self._policy_controller.get_worker_by_task_id(task_cancel.taskId)
+        worker = self._allocation_policy.get_worker_by_task_id(task_cancel.taskId)
         if not worker.is_valid():
             logger.error(f"cannot find task_id={task_cancel.taskId.hex()} in task workers")
 
         return worker
 
     async def on_task_done(self, task_id: TaskID) -> WorkerID:
-        worker = self._policy_controller.remove_task(task_id)
+        worker = self._allocation_policy.remove_task(task_id)
         if not worker.is_valid():
             logger.error(f"Cannot find task in worker queue: task_id={task_id.hex()}")
 
@@ -67,7 +68,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
 
     async def on_heartbeat(self, worker_id: WorkerID, info: WorkerHeartbeat) -> None:
         info.capabilities = capabilities_to_dict(info.capabilities)
-        if self._policy_controller.add_worker(worker_id, info.capabilities, info.queueSize):
+        if self._allocation_policy.add_worker(worker_id, info.capabilities, info.queueSize):
             logger.info(f"worker {worker_id!r} connected")
             await self._binder_monitor.send(
                 StateWorker(
@@ -84,6 +85,9 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
 
         self._worker_alive_since[worker_id] = (time.time(), info)
 
+        if info.draining:
+            await self.__drain_worker(worker_id)
+
         object_storage_address = self._config_controller.get_config("advertised_object_storage_address")
         await self._binder.send(
             worker_id,
@@ -98,7 +102,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         )
 
     async def on_client_shutdown(self, client_id: ClientID) -> None:
-        for worker in self._policy_controller.get_worker_ids():
+        for worker in self._allocation_policy.get_worker_ids():
             await self.__shutdown_worker(worker)
 
     async def on_disconnect_notification(self, worker_id: WorkerID, notification: WorkerDisconnectNotification) -> None:
@@ -110,7 +114,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         await self.__clean_workers()
 
     def get_status(self) -> WorkerManagerStatus:
-        worker_to_task_numbers = self._policy_controller.statistics()
+        worker_to_task_numbers = self._allocation_policy.statistics()
         return WorkerManagerStatus(
             workers=[
                 self.__worker_status_from_heartbeat(worker, worker_to_task_numbers[worker], last, info)
@@ -124,7 +128,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
     ) -> WorkerStatus:
         current_processor = next((p for p in info.processors if not p.suspended), None)
         suspended = min(len([p for p in info.processors if p.suspended]), UINT8_MAX)
-        last_s = min(int(time.time() - last), UINT16_MAX)
+        last_seen_seconds = min(int(time.time() - last), UINT16_MAX)
 
         if current_processor:
             debug_info = f"{int(current_processor.initialized)}{int(current_processor.hasTask)}{int(info.taskLock)}"
@@ -140,8 +144,8 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             sent=worker_task_numbers["sent"],
             queued=info.queuedTasks,
             suspended=suspended,
-            lagUS=info.latencyUS,
-            lastS=last_s,
+            lagMicroseconds=info.latencyMicroseconds,
+            lastSeenSeconds=last_seen_seconds,
             itl=debug_info,
             processorStatuses=[
                 ProcessorStatus(
@@ -150,21 +154,26 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
                     hasTask=p.hasTask,
                     suspended=p.suspended,
                     resource=Resource(cpu=p.resource.cpu, rss=p.resource.rss),
+                    currentTaskId=bytes(p.currentTaskId),
+                    taskAgeSeconds=p.taskAgeSeconds,
                 )
                 for p in info.processors
             ],
+            hostname=info.hostname,
+            netSentBytes=info.netSentBytes,
+            netRecvBytes=info.netRecvBytes,
         )
 
     def has_available_worker(self) -> bool:
-        return self._policy_controller.has_available_worker()
+        return self._allocation_policy.has_available_worker()
 
     def get_worker_by_task_id(self, task_id: TaskID) -> WorkerID:
-        return self._policy_controller.get_worker_by_task_id(task_id)
+        return self._allocation_policy.get_worker_by_task_id(task_id)
 
     def get_worker_ids(self) -> Set[WorkerID]:
-        return self._policy_controller.get_worker_ids()
+        return self._allocation_policy.get_worker_ids()
 
-    def get_workers_by_manager_id(self, manager_id: bytes) -> List[WorkerID]:
+    def get_workers_by_manager_id(self, manager_id: WorkerManagerID) -> List[WorkerID]:
         return list(self._manager_to_workers.get(manager_id, set()))
 
     async def __clean_workers(self) -> None:
@@ -207,7 +216,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             StateWorker(workerId=worker_id, state=WorkerState.disconnected, capabilities=[])
         )
 
-        task_ids = self._policy_controller.remove_worker(worker_id)
+        task_ids = self._allocation_policy.remove_worker(worker_id)
         if not task_ids:
             logger.info(f"{worker_id!r} disconnected ({reason})")
             return
@@ -215,6 +224,17 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         logger.warning(f"{worker_id!r} disconnected ({reason}): rerouting/failing {len(task_ids)} task(s)")
         for task_id in task_ids:
             await self._task_controller.on_worker_disconnect(task_id, worker_id)
+
+    async def __drain_worker(self, worker_id: WorkerID) -> None:
+        # The worker refuses to give up the task it runs, so only its queued tasks move.
+        # The policy returns the tasks on the first draining heartbeat only, so later heartbeats take back nothing.
+        task_ids = self._allocation_policy.drain_worker(worker_id)
+        if not task_ids:
+            return
+
+        logger.info(f"{worker_id!r} is draining: taking back {len(task_ids)} task(s)")
+        for task_id in task_ids:
+            await self._task_controller.on_task_balance_cancel(task_id)
 
     async def __shutdown_worker(self, worker_id: WorkerID) -> None:
         await self._binder.send(

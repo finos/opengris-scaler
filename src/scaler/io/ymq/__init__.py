@@ -8,10 +8,12 @@ __all__ = [
     "ConnectorSocket",
     "ErrorCode",
     "IOContext",
+    "MAGIC_STRING",
     "Message",
     "TLSConfig",
     # Exception types
     "YMQException",
+    "ConnectionLostError",
     "ConnectorSocketClosedByRemoteEndError",
     "InvalidAddressFormatError",
     "InvalidPortFormatError",
@@ -26,10 +28,12 @@ __all__ = [
 # ...) is unaffected.
 if sys.platform == "emscripten":
     from scaler.io.ymq._ymq_wasm import (  # noqa: F401
+        MAGIC_STRING,
         Address,
         AddressType,
         BinderSocket,
         Bytes,
+        ConnectionLostError,
         ConnectorSocket,
         ConnectorSocketClosedByRemoteEndError,
         ErrorCode,
@@ -45,9 +49,11 @@ if sys.platform == "emscripten":
     )
 else:
     from scaler.io.ymq._ymq import (  # Exception types
+        MAGIC_STRING,
         Address,
         AddressType,
         Bytes,
+        ConnectionLostError,
         ConnectorSocketClosedByRemoteEndError,
         ErrorCode,
         InvalidAddressFormatError,

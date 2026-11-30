@@ -1,10 +1,11 @@
+import multiprocessing
 import os
 import signal
 import sys
 import time
 import unittest
-from multiprocessing import Process
 from typing import Dict, Optional
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from scaler import Client
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
@@ -12,6 +13,7 @@ from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
+from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -26,19 +28,24 @@ from scaler.config.defaults import (
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
+    TASKS_PER_WORKER,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.worker import WorkerCapabilities
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerHeartbeat
-from scaler.protocol.helpers import capabilities_to_dict
-from scaler.scheduler.controllers.policies.simple_policy.scaling.capability_scaling import CapabilityScalingPolicy
-from scaler.scheduler.controllers.policies.simple_policy.scaling.vanilla import VanillaScalingPolicy
-from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
+from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerManagerHeartbeat
+from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
+from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
+from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
+from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
+from scaler.scheduler.policies.scaling.utility import build_cluster_state, build_set_desired_command
+from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
+from scaler.scheduler.policies.scaling.waterfall import WaterfallRule, WaterfallScalingPolicy
+from scaler.scheduler.policies.utility import create_scaling_policy
+from scaler.scheduler.types import WorkerManagerInfo
+from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.network_util import get_available_tcp_port
-from scaler.utility.snapshot import InformationSnapshot
 from tests.utility.utility import logging_test_name
 
 
@@ -47,8 +54,9 @@ class TestScaling(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
 
-        self.scheduler_address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
-        self.object_storage_address = AddressConfig.from_string(f"tcp://127.0.0.1:{get_available_tcp_port()}")
+        # port 0: each process binds a port the OS picks and reports it from wait_until_ready
+        self.scheduler_address = "tcp://127.0.0.1:0"
+        self.object_storage_address = AddressConfig.from_string("tcp://127.0.0.1:0")
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -57,7 +65,7 @@ class TestScaling(unittest.TestCase):
         "for delivering SIGINT to a multiprocessing.spawn child (Python's os.kill on Windows maps SIGINT "
         "to TerminateProcess, and CTRL_C_EVENT requires CREATE_NEW_PROCESS_GROUP), so any scaled-down "
         "worker is killed without notice and the scheduler waits ~60s for heartbeat timeout. The scaling "
-        "policy logic itself is covered by TestVanillaScalingPolicy below.",
+        "policy logic itself is covered by test_vanilla_scaling.py.",
     )
     def test_scaling_basic(self):
         object_storage = ObjectStorageServerProcess(
@@ -68,11 +76,11 @@ class TestScaling(unittest.TestCase):
             logging_level="INFO",
         )
         object_storage.start()
-        object_storage.wait_until_ready()
+        object_storage_address = object_storage.wait_until_ready()
 
         scheduler = SchedulerProcess(
             bind_address=AddressConfig.from_string(self.scheduler_address),
-            object_storage_address=self.object_storage_address,
+            object_storage_address=object_storage_address,
             advertised_object_storage_address=None,
             monitor_address=None,
             policy=PolicyConfig(policy_content="allocate=even_load; scaling=vanilla"),
@@ -90,11 +98,14 @@ class TestScaling(unittest.TestCase):
             logging_level="INFO",
         )
         scheduler.start()
+        scheduler_address = repr(scheduler.wait_until_ready().bind_address)
 
-        manager_process = Process(target=_run_native_worker_manager, args=(self.scheduler_address,))
+        manager_process = multiprocessing.get_context("spawn").Process(
+            target=_run_native_worker_manager, args=(scheduler_address,)
+        )
         manager_process.start()
 
-        with Client(self.scheduler_address) as client:
+        with Client(scheduler_address) as client:
             client.map(time.sleep, [0.1] * 100)
 
         os.kill(scheduler.pid, signal.SIGINT)
@@ -109,7 +120,7 @@ class TestScaling(unittest.TestCase):
     @unittest.skipIf(
         sys.platform == "win32",
         "See test_scaling_basic: declarative scale-down has no graceful path on Windows. "
-        "Capability policy logic is covered by TestCapabilityScalingPolicy below.",
+        "Capability policy logic is covered by test_capability_scaling.py.",
     )
     def test_capability_scaling_basic(self):
         """Test that capability scaling starts workers with the correct capabilities."""
@@ -121,11 +132,11 @@ class TestScaling(unittest.TestCase):
             logging_level="INFO",
         )
         object_storage.start()
-        object_storage.wait_until_ready()
+        object_storage_address = object_storage.wait_until_ready()
 
         scheduler = SchedulerProcess(
             bind_address=AddressConfig.from_string(self.scheduler_address),
-            object_storage_address=self.object_storage_address,
+            object_storage_address=object_storage_address,
             advertised_object_storage_address=None,
             monitor_address=None,
             io_threads=DEFAULT_IO_THREADS,
@@ -143,11 +154,14 @@ class TestScaling(unittest.TestCase):
             logging_level="INFO",
         )
         scheduler.start()
+        scheduler_address = repr(scheduler.wait_until_ready().bind_address)
 
-        manager_process = Process(target=_run_native_worker_manager, args=(self.scheduler_address,))
+        manager_process = multiprocessing.get_context("spawn").Process(
+            target=_run_native_worker_manager, args=(scheduler_address,)
+        )
         manager_process.start()
 
-        with Client(self.scheduler_address) as client:
+        with Client(scheduler_address) as client:
             # Submit tasks without capabilities (should work like vanilla)
             client.map(time.sleep, [0.1] * 50)
 
@@ -161,91 +175,53 @@ class TestScaling(unittest.TestCase):
         manager_process.join()
 
 
-class TestVanillaScalingPolicy(unittest.TestCase):
-    """Unit tests for VanillaScalingPolicy declarative emission."""
+class TestScalingStringParsing(unittest.TestCase):
+    def test_a_colon_without_an_argument_is_refused(self):
+        """`name:` is a missing argument, not the bare name."""
+        for scaling in ["static:", "vanilla:", "capability:"]:
+            with self.subTest(scaling=scaling):
+                with self.assertRaises(ValueError):
+                    create_scaling_policy(scaling)
 
-    def setUp(self):
-        setup_logger()
-        self.policy = VanillaScalingPolicy()
+    def test_only_ascii_digits_are_counts(self):
+        """Unicode digits are refused with the parser's message, not converted or crashed on in `int()`."""
+        for scaling in ["static:\u00b2", "static:\u0663", "static[a:\u00b2]", "vanilla[a:\u0663]"]:
+            with self.subTest(scaling=scaling):
+                with self.assertRaisesRegex(ValueError, "is not a non-negative task concurrency"):
+                    create_scaling_policy(scaling)
 
-    def _single_request(self, snapshot, heartbeat, managed):
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, managed, {})
-        self.assertEqual(len(commands), 1)
-        requests = list(commands[0].setDesiredTaskConcurrencyRequests)
-        self.assertEqual(len(requests), 1)
-        return requests[0]
+    def test_whitespace_around_separators_is_ignored(self):
+        """Spaces around the name, the argument, and the entries parse the same as none."""
+        static = create_scaling_policy(" static : 4 ")
+        assert isinstance(static, StaticScalingPolicy)
+        self.assertEqual(static._task_concurrency, 4)
 
-    def test_idle_emits_desired_zero(self):
-        """Empty state: ratio computes desired=0 -> policy unconditionally emits setDesired(0)."""
-        snapshot = InformationSnapshot(tasks={}, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
+        vanilla = create_scaling_policy("vanilla [native:8]")
+        assert isinstance(vanilla, VanillaScalingPolicy)
+        self.assertEqual(vanilla._bounds, {WorkerManagerID(b"native"): WorkerManagerBounds(8, 0)})
 
-        request = self._single_request(snapshot, heartbeat, [])
+    def test_an_argument_with_entries_is_refused_as_such(self):
+        with self.assertRaisesRegex(ValueError, "an argument or entries, not both"):
+            create_scaling_policy("static:2[native:4]")
 
-        self.assertEqual(request.taskConcurrency, 0)
+    def test_an_unknown_name_lists_the_known_ones(self):
+        with self.assertRaisesRegex(ValueError, "expected one of static, vanilla, capability"):
+            create_scaling_policy("nope")
 
-    def test_tasks_with_no_workers_targets_one(self):
-        """Tasks present but no workers: desired = 1 to bootstrap."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
-        snapshot = InformationSnapshot(tasks=tasks, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
+    def test_unclosed_entries_report_the_expected_shape(self):
+        """A missing `]` is a malformed string, whatever the policy takes."""
+        for scaling in ["capability[x", "static[native:4"]:
+            with self.subTest(scaling=scaling):
+                with self.assertRaisesRegex(
+                    ValueError, "scaling must be 'name', 'name:argument', or 'name\\[entries\\]'"
+                ):
+                    create_scaling_policy(scaling)
 
-        request = self._single_request(snapshot, heartbeat, [])
-
-        self.assertEqual(request.taskConcurrency, 1)
-
-    def test_high_task_ratio_targets_current_plus_one(self):
-        """Task/worker ratio above upper threshold scales by +1 toward equilibrium."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(20)}
-        managed = [WorkerID(b"w0")]
-        workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=5) for wid in managed}
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=10)
-
-        request = self._single_request(snapshot, heartbeat, managed)
-
-        self.assertEqual(request.taskConcurrency, 2)
-
-    def test_no_tasks_with_workers_targets_zero(self):
-        """No tasks but managers exist: desired drains to 0."""
-        workers = {
-            WorkerID(b"w0"): _create_mock_worker_heartbeat({}, queued_tasks=0),
-            WorkerID(b"w1"): _create_mock_worker_heartbeat({}, queued_tasks=1),
-            WorkerID(b"w2"): _create_mock_worker_heartbeat({}, queued_tasks=2),
-        }
-        managed = list(workers.keys())
-        snapshot = InformationSnapshot(tasks={}, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
-
-        request = self._single_request(snapshot, heartbeat, managed)
-
-        self.assertEqual(request.taskConcurrency, 0)
-
-    def test_few_tasks_with_many_workers_targets_min_keep(self):
-        """Low task ratio shrinks toward ceil(tasks / upper_task_ratio) min_keep."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=i) for i in range(10)}
-        managed = list(workers.keys())
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
-
-        request = self._single_request(snapshot, heartbeat, managed)
-
-        # ceil(5 / 10) = 1 minimum to keep
-        self.assertEqual(request.taskConcurrency, 1)
-
-    def test_max_concurrency_clamps_then_emits(self):
-        """Ratio asks for current+1 but cap clamps to current -> emits setDesired(current)."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(50)}
-        managed = [WorkerID(b"w0"), WorkerID(b"w1")]
-        workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=20) for wid in managed}
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=2)
-
-        request = self._single_request(snapshot, heartbeat, managed)
-
-        # Ratio would say desired=3, cap clamps to 2; emits setDesired(2).
-        self.assertEqual(request.taskConcurrency, 2)
+    def test_a_worker_manager_id_with_a_bracket_is_refused(self):
+        for scaling in ["static[[native:4]", "vanilla[[native:8]", "static[nat]ive:4]"]:
+            with self.subTest(scaling=scaling):
+                with self.assertRaises(ValueError):
+                    create_scaling_policy(scaling)
 
 
 class TestAtCapacityEmission(unittest.TestCase):
@@ -258,14 +234,20 @@ class TestAtCapacityEmission(unittest.TestCase):
 
     def test_vanilla_at_cap_emits_current(self):
         """Vanilla: ratio asks for current+1, cap clamps to current -> emits setDesired(current)."""
-        policy = VanillaScalingPolicy()
+        manager_id = WorkerManagerID(b"mgr")
+        policy = VanillaScalingPolicy({})
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(100)}
         managed = [WorkerID(f"w{i}".encode()) for i in range(10)]
         workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=10) for wid in managed}
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=10)
+        manager_infos = {
+            manager_id: WorkerManagerInfo(
+                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities={}
+            )
+        }
 
-        commands = policy.get_scaling_commands(snapshot, heartbeat, managed, {})
+        commands = policy.get_scaling_commands(
+            worker_manager_id=manager_id, cluster_state=build_cluster_state(tasks, workers, manager_infos)
+        )
 
         self.assertEqual(len(commands), 1)
         requests = list(commands[0].setDesiredTaskConcurrencyRequests)
@@ -273,14 +255,20 @@ class TestAtCapacityEmission(unittest.TestCase):
 
     def test_vanilla_changes_emit(self):
         """Vanilla: when ratio's desired differs from current connected, emit."""
-        policy = VanillaScalingPolicy()
+        manager_id = WorkerManagerID(b"mgr")
+        policy = VanillaScalingPolicy({})
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(100)}
         managed = [WorkerID(b"w0")]
         workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=10) for wid in managed}
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=10)
+        manager_infos = {
+            manager_id: WorkerManagerInfo(
+                manager_id=manager_id, max_task_concurrency=10, worker_count=1, capabilities={}
+            )
+        }
 
-        commands = policy.get_scaling_commands(snapshot, heartbeat, managed, {})
+        commands = policy.get_scaling_commands(
+            worker_manager_id=manager_id, cluster_state=build_cluster_state(tasks, workers, manager_infos)
+        )
 
         self.assertEqual(len(commands), 1)
         requests = list(commands[0].setDesiredTaskConcurrencyRequests)
@@ -288,17 +276,22 @@ class TestAtCapacityEmission(unittest.TestCase):
 
     def test_capability_at_cap_emits_current(self):
         """Capability: ratio's per-capset desired equals current connected -> emits setDesired(current)."""
+        manager_id = WorkerManagerID(b"mgr")
         policy = CapabilityScalingPolicy()
         # ceil(50/5) = 10 desired for gpu capset; clamp at cap=10; emits setDesired(10).
         tasks = {}
         for _ in range(50):
             tid = TaskID.generate_task_id()
             tasks[tid] = _create_mock_task(tid, {"gpu": 1})
-        managed = [WorkerID(f"w{i}".encode()) for i in range(10)]
-        snapshot = InformationSnapshot(tasks=tasks, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=10, capabilities={"gpu": -1})
+        manager_infos = {
+            manager_id: WorkerManagerInfo(
+                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities={"gpu": -1}
+            )
+        }
 
-        commands = policy.get_scaling_commands(snapshot, heartbeat, managed, {})
+        commands = policy.get_scaling_commands(
+            worker_manager_id=manager_id, cluster_state=build_cluster_state(tasks, {}, manager_infos)
+        )
 
         self.assertEqual(len(commands), 1)
         requests = list(commands[0].setDesiredTaskConcurrencyRequests)
@@ -308,12 +301,19 @@ class TestAtCapacityEmission(unittest.TestCase):
     def test_capability_unservable_capset_emits(self):
         """Capability: a request whose capabilities aren't a subset of the manager's caps
         is still forwarded -- the policy emits the capset command regardless of serviceability."""
+        manager_id = WorkerManagerID(b"mgr")
         policy = CapabilityScalingPolicy()
         task_id = TaskID.generate_task_id()
-        snapshot = InformationSnapshot(tasks={task_id: _create_mock_task(task_id, {"gpu": 1})}, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={})
+        manager_infos = {
+            manager_id: WorkerManagerInfo(
+                manager_id=manager_id, max_task_concurrency=10, worker_count=0, capabilities={}
+            )
+        }
 
-        commands = policy.get_scaling_commands(snapshot, heartbeat, [], {})
+        commands = policy.get_scaling_commands(
+            worker_manager_id=manager_id,
+            cluster_state=build_cluster_state({task_id: _create_mock_task(task_id, {"gpu": 1})}, {}, manager_infos),
+        )
 
         self.assertEqual(len(commands), 1)
         requests = list(commands[0].setDesiredTaskConcurrencyRequests)
@@ -322,269 +322,140 @@ class TestAtCapacityEmission(unittest.TestCase):
 
     def test_waterfall_at_cap_emits_current(self):
         """Waterfall: when the manager is full per the priority chain, it still emits setDesired(current)."""
-        from scaler.scheduler.controllers.policies.simple_policy.scaling.types import WorkerManagerSnapshot
-        from scaler.scheduler.controllers.policies.waterfall_v1.scaling.types import WaterfallRule
-        from scaler.scheduler.controllers.policies.waterfall_v1.scaling.waterfall import WaterfallScalingPolicy
-
-        rules = [WaterfallRule(priority=1, worker_manager_id=b"mgr", max_task_concurrency=10)]
+        manager_id = WorkerManagerID(b"mgr")
+        rules = [WaterfallRule(priority=1, worker_manager_id=manager_id, max_task_concurrency=10)]
         policy = WaterfallScalingPolicy(rules)
         # ceil(100/10) = 10; cap=10; desired=10 -> emits setDesired(10).
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(100)}
-        managed = [WorkerID(f"w{i}".encode()) for i in range(10)]
-        snapshot = InformationSnapshot(tasks=tasks, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=10)
-        manager_snapshots = {
-            b"mgr": WorkerManagerSnapshot(
-                worker_manager_id=b"mgr", max_task_concurrency=10, worker_count=10, last_seen_s=0.0, capabilities={}
+        manager_infos = {
+            manager_id: WorkerManagerInfo(
+                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities={}
             )
         }
 
-        commands = policy.get_scaling_commands(snapshot, heartbeat, managed, manager_snapshots)
+        commands = policy.get_scaling_commands(
+            worker_manager_id=manager_id, cluster_state=build_cluster_state(tasks, {}, manager_infos)
+        )
 
         self.assertEqual(len(commands), 1)
         requests = list(commands[0].setDesiredTaskConcurrencyRequests)
         self.assertEqual(requests[0].taskConcurrency, 10)
 
 
-class TestCapabilityScalingPolicy(unittest.TestCase):
-    """Unit tests for CapabilityScalingPolicy declarative emission."""
-
-    def setUp(self):
-        setup_logger()
-        self.policy = CapabilityScalingPolicy()
-
-    def _commands(self, snapshot, heartbeat, managed):
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, managed, {})
-        self.assertEqual(len(commands), 1)
-        return commands[0]
-
-    def test_no_tasks_emits_empty_requests(self):
-        """No tasks: per-capset list is empty -> emits a command with no capset requests."""
-        snapshot = InformationSnapshot(tasks={}, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
-
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, [], {})
-
-        self.assertEqual(len(commands), 1)
-        requests = list(commands[0].setDesiredTaskConcurrencyRequests)
-        self.assertEqual(len(requests), 0)
-
-    def test_one_capset_targets_at_least_one_worker(self):
-        """A single capset with one task targets one worker for that capset."""
-        task_id = TaskID.generate_task_id()
-        snapshot = InformationSnapshot(tasks={task_id: _create_mock_task(task_id, {"gpu": 1})}, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={"gpu": -1})
-
-        command = self._commands(snapshot, heartbeat, [])
-
-        requests = list(command.setDesiredTaskConcurrencyRequests)
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(capabilities_to_dict(requests[0].capabilities), {"gpu": 1})
-        self.assertEqual(requests[0].taskConcurrency, 1)
-
-    def test_two_capsets_get_separate_requests(self):
-        """Two capsets with tasks each: declarative has one request per capset."""
-        gpu_id = TaskID.generate_task_id()
-        tpu_id = TaskID.generate_task_id()
-        tasks = {gpu_id: _create_mock_task(gpu_id, {"gpu": 1}), tpu_id: _create_mock_task(tpu_id, {"tpu": 1})}
-        snapshot = InformationSnapshot(tasks=tasks, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={"gpu": -1, "tpu": -1})
-
-        command = self._commands(snapshot, heartbeat, [])
-
-        requests = list(command.setDesiredTaskConcurrencyRequests)
-        caps_in_requests = {frozenset(capabilities_to_dict(r.capabilities).keys()) for r in requests}
-        self.assertEqual(len(requests), 2)
-        self.assertIn(frozenset({"gpu"}), caps_in_requests)
-        self.assertIn(frozenset({"tpu"}), caps_in_requests)
-
-    def test_high_task_count_scales_per_capset(self):
-        """Many tasks for one capset: desired = ceil(task_count / upper_task_ratio)."""
-        tasks = {}
-        for _ in range(20):
-            tid = TaskID.generate_task_id()
-            tasks[tid] = _create_mock_task(tid, {"gpu": 1})
-        snapshot = InformationSnapshot(tasks=tasks, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={"gpu": -1})
-
-        command = self._commands(snapshot, heartbeat, [])
-
-        requests = list(command.setDesiredTaskConcurrencyRequests)
-        self.assertEqual(len(requests), 1)
-        # ceil(20 / 5) = 4
-        self.assertEqual(requests[0].taskConcurrency, 4)
-
-    def test_max_concurrency_clamps_per_capset(self):
-        """Per-capset desired clamped by manager's maxTaskConcurrency."""
-        tasks = {}
-        for _ in range(50):
-            tid = TaskID.generate_task_id()
-            tasks[tid] = _create_mock_task(tid, {"gpu": 1})
-        snapshot = InformationSnapshot(tasks=tasks, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", max_task_concurrency=3, capabilities={"gpu": -1})
-
-        command = self._commands(snapshot, heartbeat, [])
-
-        requests = list(command.setDesiredTaskConcurrencyRequests)
-        self.assertEqual(requests[0].taskConcurrency, 3)
-
-    def test_capability_desired_omits_empty_capset(self):
-        """A capability set with zero observed tasks must not appear in the emitted requests."""
-        # 1 gpu task; tpu capset has no tasks even if the manager advertises tpu.
-        task_id = TaskID.generate_task_id()
-        snapshot = InformationSnapshot(tasks={task_id: _create_mock_task(task_id, {"gpu": 1})}, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={"gpu": -1, "tpu": -1})
-
-        command = self._commands(snapshot, heartbeat, [])
-
-        requests = list(command.setDesiredTaskConcurrencyRequests)
-        capsets = [set(capabilities_to_dict(r.capabilities).keys()) for r in requests]
-        self.assertIn({"gpu"}, capsets)
-        self.assertNotIn({"tpu"}, capsets)
-
-    def test_starts_worker_request_when_no_capable_workers_yet(self):
-        """A task requiring a capability that no manager-side worker yet provides
-        still produces a per-capset request so the manager can spawn one."""
-        task_id = TaskID.generate_task_id()
-        snapshot = InformationSnapshot(tasks={task_id: _create_mock_task(task_id, {"gpu": 1})}, workers={})
-        # Manager advertises gpu so the request is serviceable; no managed workers yet.
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={"gpu": -1})
-
-        command = self._commands(snapshot, heartbeat, [])
-
-        requests = list(command.setDesiredTaskConcurrencyRequests)
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(set(capabilities_to_dict(requests[0].capabilities).keys()), {"gpu"})
-        self.assertEqual(requests[0].taskConcurrency, 1)
-
-    def test_get_status_returns_scaling_manager_status(self):
-        """CapabilityScalingPolicy.get_status returns a ScalingManagerStatus object."""
-        from scaler.protocol.capnp import ScalingManagerStatus
-
-        managed_workers = {b"mgr": [WorkerID(b"w0")]}
-        status = self.policy.get_status(managed_workers)
-        self.assertIsInstance(status, ScalingManagerStatus)
-
-
-class TestVanillaDeclarativeEquivalents(unittest.TestCase):
-    """Declarative equivalents of the master-branch vanilla shutdown tests."""
-
-    def setUp(self):
-        setup_logger()
-        self.policy = VanillaScalingPolicy()
-
-    def test_drain_all_when_idle(self):
-        """With workers connected and no tasks, the policy targets desired=0 and emits
-        setDesired(0) so the manager can drain its workers."""
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=0) for i in range(4)}
-        managed = list(workers.keys())
-        snapshot = InformationSnapshot(tasks={}, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
-
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, managed, {})
-
-        self.assertEqual(len(commands), 1)
-        requests = list(commands[0].setDesiredTaskConcurrencyRequests)
-        self.assertEqual(requests[0].taskConcurrency, 0)
-
-    def test_shrink_to_ratio_floor(self):
-        """With few tasks relative to workers (ratio below lower threshold), the policy
-        targets ceil(tasks/upper_task_ratio) and emits setDesired with that smaller count."""
-        # 5 tasks, 10 connected workers -> ratio 0.5 < 1; floor = max(1, ceil(5/10)) = 1.
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=i) for i in range(10)}
-        managed = list(workers.keys())
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
-
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, managed, {})
-
-        self.assertEqual(len(commands), 1)
-        requests = list(commands[0].setDesiredTaskConcurrencyRequests)
-        self.assertEqual(requests[0].taskConcurrency, 1)
-
-    def test_no_action_when_ratio_is_in_band(self):
-        """With the task/worker ratio inside [lower, upper], the policy targets the current
-        worker count and emits setDesired(current) unconditionally."""
-        # 15 tasks, 5 workers -> ratio 3, in [1, 10]; desired = current = 5.
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(15)}
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=i) for i in range(5)}
-        managed = list(workers.keys())
-        snapshot = InformationSnapshot(tasks=tasks, workers=workers)
-        heartbeat = _create_worker_manager_heartbeat(b"mgr")
-
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, managed, {})
-
-        self.assertEqual(len(commands), 1)
-        requests = list(commands[0].setDesiredTaskConcurrencyRequests)
-        self.assertEqual(requests[0].taskConcurrency, 5)
-
-    def test_get_status_returns_scaling_manager_status(self):
-        """VanillaScalingPolicy.get_status returns a ScalingManagerStatus object."""
-        from scaler.protocol.capnp import ScalingManagerStatus
-
-        managed_workers = {b"mgr": [WorkerID(b"w0")]}
-        status = self.policy.get_status(managed_workers)
-        self.assertIsInstance(status, ScalingManagerStatus)
-
-
-class TestCapabilityDeclarativeEquivalents(unittest.TestCase):
-    """Declarative equivalents of the master-branch capability shutdown tests."""
-
-    def setUp(self):
-        setup_logger()
-        self.policy = CapabilityScalingPolicy()
-
-    def test_drain_capset_when_no_tasks(self):
-        """With 3 connected workers and no tasks, the policy emits setDesired with an
-        empty request list -- effective desired (0) differs from current (3) so the manager
-        is told to drain (via extract_desired_count returning 0 for the empty list)."""
-        managed = [WorkerID(f"w{i}".encode()) for i in range(3)]
-        snapshot = InformationSnapshot(tasks={}, workers={})
-        heartbeat = _create_worker_manager_heartbeat(b"mgr", capabilities={"gpu": -1})
-
-        commands = self.policy.get_scaling_commands(snapshot, heartbeat, managed, {})
-
-        self.assertEqual(len(commands), 1)
-        # No per-capset requests because there are no tasks -- the manager interprets this
-        # as "desired 0" and drains its workers.
-        self.assertEqual(list(commands[0].setDesiredTaskConcurrencyRequests), [])
-
-
 class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
     """Pending-worker reporting in WorkerManagerController.get_status."""
 
     def setUp(self):
-        from unittest.mock import AsyncMock, MagicMock
-
-        from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
-
         setup_logger()
         config_controller = MagicMock()
-        policy_controller = MagicMock()
-        policy_controller.get_scaling_status.return_value = MagicMock(managed_workers={})
+        scaling_policy = MagicMock()
 
-        self.controller = WorkerManagerController(config_controller, policy_controller)
-        self.policy_controller = policy_controller
+        self.controller = WorkerManagerController(config_controller, scaling_policy)
+        self.scaling_policy = scaling_policy
 
-        binder = AsyncMock()
-        task_controller = MagicMock()
-        task_controller._task_id_to_task = {}
+        self.binder = AsyncMock()
+        self.task_controller = MagicMock()
+        self.task_controller._task_id_to_task = {}
         self.worker_controller = MagicMock()
-        self.worker_controller._worker_alive_since = {}
+        self.worker_controller._worker_alive_since = {
+            WorkerID(b"w0"): (0.0, _create_mock_worker_heartbeat({})),
+            WorkerID(b"w1"): (0.0, _create_mock_worker_heartbeat({})),
+        }
 
-        self.controller.register(binder, task_controller, self.worker_controller)
+        self.controller.register(self.binder, self.task_controller, self.worker_controller)
+
+    async def test_source_replacement_removes_ghost_manager_from_status_and_policy(self) -> None:
+        """A replacement ID removes the old waterfall tier and receives its share of the target."""
+        source = b"mgr-src"
+        old_id = WorkerManagerID(b"old")
+        new_id = WorkerManagerID(b"new")
+        self.scaling_policy.get_scaling_commands.side_effect = WaterfallScalingPolicy(
+            [
+                WaterfallRule(priority=1, worker_manager_id=old_id, max_task_concurrency=3),
+                WaterfallRule(priority=2, worker_manager_id=new_id, max_task_concurrency=3),
+            ]
+        ).get_scaling_commands
+        self.task_controller._task_id_to_task = {
+            task_id: _create_mock_task(task_id, {})
+            for task_id in (TaskID.generate_task_id() for _ in range(3 * TASKS_PER_WORKER))
+        }
+        self.worker_controller.get_workers_by_manager_id.return_value = []
+        await self.controller.on_heartbeat(source, _create_worker_manager_heartbeat(old_id))
+        old_holder = self.controller._managers[old_id]
+        self.assertEqual(old_holder.last_desired_total, 3)
+
+        async def check_registration_before_send(*args: object, **kwargs: object) -> None:
+            self.assertEqual(set(self.controller._managers), {new_id})
+            self.assertEqual(self.controller._managers[new_id].last_desired_total, 0)
+
+        self.binder.send.reset_mock()
+        self.binder.send.side_effect = check_registration_before_send
+        await self.controller.on_heartbeat(source, _create_worker_manager_heartbeat(new_id))
+
+        self.assertIsNot(self.controller._managers[new_id], old_holder)
+        self.assertIs(self.controller._source_to_manager[source], self.controller._managers[new_id])
+        self.assertEqual(set(self.controller.get_managed_workers()), {new_id})
+        status = self.controller.get_status()
+        self.assertEqual([detail.workerManagerID for detail in status.workerManagerDetails], [new_id])
+        self.assertEqual([pair.workerManagerID for pair in status.managedWorkers], [new_id])
+        cluster_state = self.scaling_policy.get_scaling_commands.call_args.kwargs["cluster_state"]
+        self.assertEqual(set(cluster_state.managers), {new_id})
+        self.assertEqual(self.controller._managers[new_id].last_desired_total, 3)
+        (command,) = [
+            call.args[1] for call in self.binder.send.call_args_list if isinstance(call.args[1], WorkerManagerCommand)
+        ]
+        self.assertEqual(command.setDesiredTaskConcurrencyRequests[0].taskConcurrency, 3)
+
+    async def test_duplicate_id_rejected_before_source_registration_is_evicted(self) -> None:
+        """A source cannot replace its registration with an ID owned by another source."""
+        first_id = WorkerManagerID(b"first")
+        second_id = WorkerManagerID(b"second")
+        self.scaling_policy.get_scaling_commands.return_value = []
+        self.worker_controller.get_workers_by_manager_id.return_value = []
+        await self.controller.on_heartbeat(b"first-src", _create_worker_manager_heartbeat(first_id))
+        await self.controller.on_heartbeat(b"second-src", _create_worker_manager_heartbeat(second_id))
+        holders = self.controller._managers.copy()
+        sources = self.controller._source_to_manager.copy()
+        self.binder.send.reset_mock()
+        self.scaling_policy.get_scaling_commands.reset_mock()
+
+        await self.controller.on_heartbeat(b"first-src", _create_worker_manager_heartbeat(second_id))
+
+        self.assertEqual(self.controller._managers, holders)
+        self.assertEqual(self.controller._source_to_manager, sources)
+        for manager_id, holder in holders.items():
+            self.assertIs(self.controller._managers[manager_id], holder)
+            self.assertIs(self.controller._source_to_manager[holder.source], holder)
+        self.binder.send.assert_not_awaited()
+        self.scaling_policy.get_scaling_commands.assert_not_called()
+
+    async def test_heartbeat_age_ignores_wall_clock_jumps(self) -> None:
+        """Heartbeat timestamps and reported durations use monotonic seconds despite wall-clock jumps."""
+        manager_id = WorkerManagerID(b"mgr-id")
+        self.scaling_policy.get_scaling_commands.return_value = []
+        self.worker_controller.get_workers_by_manager_id.return_value = []
+
+        with patch("scaler.scheduler.controllers.worker_manager_controller.time") as clock:
+            clock.monotonic.return_value = 1000.0
+            clock.time.return_value = 1_700_000_000.0
+            await self.controller.on_heartbeat(b"mgr-src", _create_worker_manager_heartbeat(manager_id))
+            self.assertEqual(self.controller._managers[manager_id].last_seen_at, 1000.0)
+
+            for monotonic_now, wall_now, age in ((1003.75, 1_700_003_600.0, 3), (1008.25, 1_699_996_400.0, 8)):
+                with self.subTest(wall_now=wall_now):
+                    clock.monotonic.return_value = monotonic_now
+                    clock.time.return_value = wall_now
+                    (detail,) = self.controller.get_status().workerManagerDetails
+                    self.assertEqual(detail.lastSeenSeconds, age)
 
     async def test_pending_equals_desired_minus_connected(self):
         """pendingWorkers = max(0, last_desired_total - connected_count)."""
-        from scaler.scheduler.controllers.worker_manager_utilties import build_set_desired_command
-
         source = b"mgr-src"
-        manager_id = b"mgr-id"
+        manager_id = WorkerManagerID(b"mgr-id")
         heartbeat = _create_worker_manager_heartbeat(manager_id)
 
         # Policy returns a setDesired command totaling 5 workers for this manager (empty caps).
-        self.policy_controller.get_scaling_commands.return_value = [build_set_desired_command([({}, 5)])]
+        self.scaling_policy.get_scaling_commands.return_value = [build_set_desired_command([({}, 5)])]
         # 2 workers are currently connected to this manager.
         self.worker_controller.get_workers_by_manager_id.return_value = [WorkerID(b"w0"), WorkerID(b"w1")]
 
@@ -596,13 +467,11 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
 
     async def test_pending_clamped_at_zero(self):
         """If more workers are connected than desired, pendingWorkers is 0 (never negative)."""
-        from scaler.scheduler.controllers.worker_manager_utilties import build_set_desired_command
-
         source = b"mgr-src"
-        manager_id = b"mgr-id"
+        manager_id = WorkerManagerID(b"mgr-id")
         heartbeat = _create_worker_manager_heartbeat(manager_id)
 
-        self.policy_controller.get_scaling_commands.return_value = [build_set_desired_command([({}, 1)])]
+        self.scaling_policy.get_scaling_commands.return_value = [build_set_desired_command([({}, 1)])]
         self.worker_controller.get_workers_by_manager_id.return_value = [WorkerID(b"w0"), WorkerID(b"w1")]
 
         await self.controller.on_heartbeat(source, heartbeat)
@@ -613,15 +482,13 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
 
     async def test_pending_only_counts_capsets_this_manager_can_serve(self):
         """A capset whose capabilities are not a subset of the manager's capabilities is excluded."""
-        from scaler.scheduler.controllers.worker_manager_utilties import build_set_desired_command
-
         source = b"mgr-src"
-        manager_id = b"mgr-id"
+        manager_id = WorkerManagerID(b"mgr-id")
         # Manager advertises only "cpu" capability.
         heartbeat = WorkerManagerHeartbeat(maxTaskConcurrency=10, capabilities={"cpu": -1}, workerManagerID=manager_id)
 
         # Generic (empty caps, wildcard) -> 2; gpu-only -> 4 (not servable); cpu-only -> 3 (servable).
-        self.policy_controller.get_scaling_commands.return_value = [
+        self.scaling_policy.get_scaling_commands.return_value = [
             build_set_desired_command([({}, 2), ({"gpu": -1}, 4), ({"cpu": -1}, 3)])
         ]
         self.worker_controller.get_workers_by_manager_id.return_value = []
@@ -632,6 +499,93 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         detail = next(d for d in status.workerManagerDetails if d.workerManagerID == manager_id)
         # 2 (empty wildcard) + 3 (cpu subset) - 0 connected = 5; gpu (4) is excluded.
         self.assertEqual(detail.pendingWorkers, 5)
+
+    async def test_heartbeat_capacity_reaches_commands_and_status(self) -> None:
+        """Zero capacity heart-beats prevent bootstrap, while positive and unlimited capacity allow it."""
+        manager_id = WorkerManagerID(b"mgr")
+        controller = WorkerManagerController(MagicMock(), VanillaScalingPolicy({}))
+        binder = AsyncMock()
+        task_controller = MagicMock()
+        task_ids = [TaskID.generate_task_id() for _ in range(5)]
+        task_controller._task_id_to_task = {task_id: _create_mock_task(task_id, {}) for task_id in task_ids}
+        self.worker_controller._worker_alive_since = {}
+        self.worker_controller.get_workers_by_manager_id.return_value = []
+        controller.register(binder, task_controller, self.worker_controller)
+
+        for advertised_max, desired in ((NO_LIMIT, 1), (0, 0), (3, 1), (NO_LIMIT, 1)):
+            with self.subTest(advertised_max=advertised_max):
+                binder.send.reset_mock()
+                holder = controller._managers.get(manager_id)
+                await controller.on_heartbeat(
+                    b"mgr-src", _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
+                )
+
+                if holder is not None:
+                    self.assertIs(controller._managers[manager_id], holder)
+                self.assertEqual(controller._managers[manager_id].max_task_concurrency, advertised_max)
+                cluster_state = controller._build_cluster_state()
+                self.assertEqual(cluster_state.n_tasks, len(task_ids))
+                self.assertEqual(cluster_state.n_workers, 0)
+                self.assertEqual(cluster_state.managers[manager_id].worker_count, 0)
+                self.assertEqual(cluster_state.managers[manager_id].max_task_concurrency, advertised_max)
+                (command,) = [
+                    call.args[1]
+                    for call in binder.send.call_args_list
+                    if isinstance(call.args[1], WorkerManagerCommand)
+                ]
+                (request,) = command.setDesiredTaskConcurrencyRequests
+                (detail,) = controller.get_status().workerManagerDetails
+                self.assertEqual(detail.workerManagerID, manager_id)
+                self.assertEqual(
+                    (request.taskConcurrency, detail.maxTaskConcurrency, detail.pendingWorkers),
+                    (desired, advertised_max, desired),
+                )
+
+
+class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
+    async def test_an_idle_waterfall_tier_does_not_replace_its_draining_workers(self):
+        """A draining worker is not in a manager's worker count, so a holding tier keeps only its serving workers."""
+        setup_logger()
+        scaling_policy = WaterfallScalingPolicy(
+            [
+                WaterfallRule(priority=1, worker_manager_id=WorkerManagerID(b"burst"), max_task_concurrency=20),
+                WaterfallRule(priority=2, worker_manager_id=WorkerManagerID(b"warm"), max_task_concurrency=8),
+            ]
+        )
+        controller = WorkerManagerController(MagicMock(), scaling_policy)
+
+        # burst runs 3 workers, 2 of them draining; warm runs 2 serving workers, above its floor of 0
+        workers_by_manager = {
+            WorkerManagerID(b"burst"): {b"burst-0": False, b"burst-1": True, b"burst-2": True},
+            WorkerManagerID(b"warm"): {b"warm-0": False, b"warm-1": False},
+        }
+        worker_controller = MagicMock()
+        worker_controller._worker_alive_since = {
+            WorkerID(worker_id): (0.0, _create_mock_worker_heartbeat({}, draining=draining))
+            for workers in workers_by_manager.values()
+            for worker_id, draining in workers.items()
+        }
+        worker_controller.get_workers_by_manager_id.side_effect = lambda manager_id: [
+            WorkerID(worker_id) for worker_id in workers_by_manager[manager_id]
+        ]
+        task_controller = MagicMock()
+        task_controller._task_id_to_task = {}
+        binder = AsyncMock()
+        controller.register(binder, task_controller, worker_controller)
+
+        await controller.on_heartbeat(
+            b"warm-src", _create_worker_manager_heartbeat(WorkerManagerID(b"warm"), max_task_concurrency=8)
+        )
+        binder.send.reset_mock()
+        await controller.on_heartbeat(
+            b"burst-src", _create_worker_manager_heartbeat(WorkerManagerID(b"burst"), max_task_concurrency=20)
+        )
+
+        (command,) = [
+            call.args[1] for call in binder.send.call_args_list if isinstance(call.args[1], WorkerManagerCommand)
+        ]
+        (request,) = command.setDesiredTaskConcurrencyRequests
+        self.assertEqual(request.taskConcurrency, 1)
 
 
 def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
@@ -646,22 +600,23 @@ def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
     )
 
 
-def _create_mock_worker_heartbeat(capabilities: dict, queued_tasks: int = 0) -> WorkerHeartbeat:
+def _create_mock_worker_heartbeat(capabilities: dict, queued_tasks: int = 0, draining: bool = False) -> WorkerHeartbeat:
     return WorkerHeartbeat(
         agent=Resource(cpu=1, rss=1000000),
         rssFree=500000,
         queueSize=10,
         queuedTasks=queued_tasks,
-        latencyUS=100,
+        latencyMicroseconds=100,
         taskLock=False,
         processors=[],
         capabilities=capabilities,
-        workerManagerID=b"test",
+        workerManagerID=WorkerManagerID(b"test"),
+        draining=draining,
     )
 
 
 def _create_worker_manager_heartbeat(
-    worker_manager_id: bytes, max_task_concurrency: int = 10, capabilities: Optional[Dict[str, int]] = None
+    worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, capabilities: Optional[Dict[str, int]] = None
 ) -> WorkerManagerHeartbeat:
     return WorkerManagerHeartbeat(
         maxTaskConcurrency=max_task_concurrency, capabilities=capabilities or {}, workerManagerID=worker_manager_id
@@ -671,13 +626,13 @@ def _create_worker_manager_heartbeat(
 def _run_native_worker_manager(
     scheduler_address: str, max_task_concurrency: int = 4, worker_manager_id: str = "test_manager"
 ) -> None:
-    from scaler.worker_manager_adapter.baremetal.native import NativeWorkerManager
+    from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 
     manager = NativeWorkerManager(
         NativeWorkerManagerConfig(
             worker_manager_config=WorkerManagerConfig(
                 scheduler_address=AddressConfig.from_string(scheduler_address),
-                worker_manager_id=worker_manager_id,
+                worker_manager_id=WorkerManagerID.from_string(worker_manager_id),
                 object_storage_address=None,
                 max_task_concurrency=max_task_concurrency,
             ),
