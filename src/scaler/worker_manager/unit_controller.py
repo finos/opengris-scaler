@@ -221,7 +221,7 @@ class UnitController(Looper, Reporter):
         """Destroy each unit whose drain passed its deadline."""
         now = time.monotonic()
         for unit in self._units_in(UnitState.draining):
-            if unit.drain_deadline is not None and now > unit.drain_deadline:
+            if unit.drain_deadline is not None and now >= unit.drain_deadline:
                 logger.warning(f"unit {unit.unit_id!r} did not drain in {self._drain_timeout_seconds}s, destroying it")
                 self._set_state(unit, UnitState.stopping)
 

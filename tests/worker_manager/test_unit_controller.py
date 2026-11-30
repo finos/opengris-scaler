@@ -1,9 +1,11 @@
 import asyncio
 import unittest
 from typing import Dict, List, Set
+from unittest.mock import patch
 
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.utility.logging.utility import setup_logger
+from scaler.worker_manager import unit_controller
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.unit_controller import UnitController, UnitState
 from tests.utility.utility import logging_test_name
@@ -11,6 +13,7 @@ from tests.utility.utility import logging_test_name
 TASK_CONCURRENCY_PER_UNIT = 2
 RESTART_BACKOFF_SECONDS = 60
 DRAIN_TIMEOUT_SECONDS = 60
+FROZEN_MONOTONIC_SECONDS = 1000.0
 ZERO_DRAIN_TIMEOUT_SECONDS = 0
 DRAIN_DEADLINE_MARGIN_SECONDS = 31
 UNIT_TIMEOUT_SECONDS = 60
@@ -279,6 +282,17 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
 
         unit = self.controller._units[unit_id]
         self.assertEqual(unit.drain_deadline, unit.state_since + DRAIN_TIMEOUT_SECONDS + DRAIN_DEADLINE_MARGIN_SECONDS)
+
+    async def test_a_drain_whose_deadline_is_now_destroys_the_unit(self) -> None:
+        """A deadline equal to the clock has passed: Windows reads the same monotonic time for about 15 ms."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        self.controller._units[unit_id].drain_deadline = FROZEN_MONOTONIC_SECONDS
+        with patch.object(unit_controller.time, "monotonic", return_value=FROZEN_MONOTONIC_SECONDS):
+            await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
 
     async def test_a_drain_without_a_deadline_lasts_until_the_unit_finishes(self) -> None:
         self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=NO_LIMIT)
