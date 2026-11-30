@@ -18,7 +18,8 @@ DESIRED_TASK_CONCURRENCY_ATTRIBUTE = "scaler.worker_manager.desired_task_concurr
 PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE = "scaler.worker_manager.previous_task_concurrency"
 
 # spans
-CLIENT_SUBMIT_SPAN = "scaler.client.submit"
+CLIENT_TASK_SPAN = "scaler.client.task"
+CLIENT_GRAPH_SPAN = "scaler.client.graph"
 SCHEDULER_TASK_SPAN = "scaler.scheduler.task"
 SCHEDULER_QUEUED_SPAN = "scaler.scheduler.queued"
 WORKER_TASK_SPAN = "scaler.worker.task"

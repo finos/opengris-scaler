@@ -12,6 +12,8 @@ import unittest
 from typing import Any
 from unittest.mock import Mock
 
+from opentelemetry import trace
+
 from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
@@ -37,6 +39,7 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture:
         serializer=DefaultSerializer(),
         connector_agent=Mock(spec=SyncConnector),
         object_buffer=Mock(spec=ObjectBuffer),
+        span=trace.INVALID_SPAN,
     )
     fut.set_running_or_notify_cancel()
     return fut

@@ -166,8 +166,18 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(user_work.span.parent_span_id, nested_execute.span.span_id)
         self.assertEqual(nested_execute.span.trace_id, parent_execute.span.trace_id)
 
-        (nested_submit_span,) = self.receiver.spans_named("scaler.client.submit")
-        self.assertEqual(nested_submit_span.span.parent_span_id, parent_execute.span.span_id)
+        (nested_client_task,) = self.receiver.spans_named("scaler.client.task")
+        self.assertEqual(nested_client_task.span.parent_span_id, parent_execute.span.span_id)
+
+        # the client's span lasts until the outcome reaches the client, past the scheduler's span under it
+        (nested_scheduler_task,) = [
+            span
+            for span in self.receiver.spans_named("scaler.scheduler.task")
+            if span.attributes["scaler.client.id"] == nested_client_id
+        ]
+        self.assertEqual(nested_scheduler_task.span.parent_span_id, nested_client_task.span.span_id)
+        client_task_end = nested_client_task.span.end_time_unix_nano
+        self.assertGreaterEqual(client_task_end, nested_scheduler_task.span.end_time_unix_nano)
 
     def test_client_baggage_reaches_every_span_with_block_baggage_over_client_baggage(self) -> None:
         """A client's baggage reaches every span of its tasks; a baggage() block adds to and overrides it."""
@@ -251,6 +261,10 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(create_unit.span.parent_span_id, decision.span.span_id)
         self.assertEqual(start.span.parent_span_id, create_unit.span.span_id)
         self.assertEqual(start.span.status.code, start.span.status.STATUS_CODE_OK)
+
+        # create_unit lasts until the unit reports, past the worker process starting, where its start span begins
+        self.assertLessEqual(create_unit.span.start_time_unix_nano, start.span.start_time_unix_nano)
+        self.assertGreater(create_unit.span.end_time_unix_nano, start.span.start_time_unix_nano)
         self.assertEqual(decision.attributes["scaler.worker_manager.desired_task_concurrency"], 1)
 
 
@@ -261,10 +275,6 @@ def start_native_worker_manager(
     telemetry_relay: bool = True,
 ) -> multiprocessing.process.BaseProcess:
     """A native worker manager for one worker, in its own process, with the environment the caller set."""
-
-        # create_unit lasts until the unit reports, past the worker process starting, where its start span begins
-        self.assertLessEqual(create_unit.span.start_time_unix_nano, start.span.start_time_unix_nano)
-        self.assertGreater(create_unit.span.end_time_unix_nano, start.span.start_time_unix_nano)
     manager = NativeWorkerManager(
         NativeWorkerManagerConfig(
             worker_manager_config=WorkerManagerConfig(
