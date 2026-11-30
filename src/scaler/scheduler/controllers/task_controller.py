@@ -237,18 +237,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             return None
 
         # not wait_for: before Python 3.12 it drops a cancel landing as the lock is taken, and the routine never stops
-        acquire = asyncio.ensure_future(state_machine.lock.acquire())
         try:
-            await asyncio.wait({acquire}, timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
-        except asyncio.CancelledError:
-            if acquire.done():
-                state_machine.lock.release()  # taken as the cancel landed, and this event will not release it
-            else:
-                acquire.cancel()
-            raise
-
-        if not acquire.done():
-            acquire.cancel()
+            async with asyncio.timeout(LOCK_ACQUIRE_TIMEOUT_SECONDS):
+                await state_machine.lock.acquire()
+        except TimeoutError:
             logger.error(
                 f"{event.task_id!r}: lock not acquired in {LOCK_ACQUIRE_TIMEOUT_SECONDS}s, dropping "
                 f"{type(event).__name__}, path: {state_machine.get_path()}"
