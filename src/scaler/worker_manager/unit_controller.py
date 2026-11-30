@@ -234,6 +234,7 @@ class UnitController(Looper, Reporter):
         per_unit = self._provisioner.task_concurrency_per_unit()
         desired_units = math.ceil(self._desired_task_concurrency / per_unit)
         if self._shutting_down:
+            self._stop_unbooted_units()
             desired_units = 0
         elif self._provisioner.max_units() != -1:
             desired_units = min(desired_units, self._provisioner.max_units())
@@ -254,6 +255,13 @@ class UnitController(Looper, Reporter):
         self._scale_down_cooldown.reset()
         for unit in self._select_units_to_shed(supply - desired_units):
             self._shed(unit)
+
+    def _stop_unbooted_units(self) -> None:
+        """Destroy each created unit that never sent a heartbeat: it was given no work, so it has nothing to drain."""
+        for unit in self._units_in(UnitState.pending):
+            if unit.handle is not None and unit.last_heartbeat is None:
+                logger.info(f"destroying unit {unit.unit_id!r}: it had not booted when the shutdown began")
+                self._set_state(unit, UnitState.stopping)
 
     def _shed(self, unit: Unit) -> None:
         logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
