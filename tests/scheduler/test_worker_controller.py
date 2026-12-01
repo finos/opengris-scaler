@@ -61,6 +61,12 @@ class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTes
         await self.controller.on_heartbeat(_WORKER_ID, _received_heartbeat(draining=True))
         self.task_controller.on_task_balance_cancel.assert_called_once_with(_TASK_ID)
 
+    async def test_status_reports_a_draining_worker(self) -> None:
+        """The monitor reads a draining worker as draining, not as an ordinary busy one."""
+        await self.controller.on_heartbeat(_WORKER_ID, _received_heartbeat(draining=True))
+        (status,) = self.controller.get_status().workers
+        self.assertTrue(status.draining)
+
     async def test_later_draining_heartbeats_do_not_take_back_tasks_again(self) -> None:
         """A task the worker refused to give up stays with it: later draining heartbeats send no new cancel."""
         await self._connect_worker_holding_a_task()
