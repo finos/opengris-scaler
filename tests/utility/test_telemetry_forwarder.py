@@ -3,7 +3,11 @@ import socket
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import List, Tuple
 from unittest import mock
+
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 from scaler.config.constants import OTLP_ENDPOINT_ENV
 from scaler.protocol.capnp import TelemetryBatch
@@ -19,6 +23,8 @@ SHORT_FORWARD_TIMEOUT_SECONDS = 0.5
 SMALL_QUEUE_CAPACITY = 4
 # stop() joins for one forward timeout; more than that means it waited on the full queue too
 STOP_DEADLINE_SECONDS = SHORT_FORWARD_TIMEOUT_SECONDS * 1.5
+QUEUED_TRACE_BATCHES = 5
+WAIT_SECONDS = 5
 
 
 class TestTelemetryForwarder(unittest.TestCase):
@@ -51,10 +57,10 @@ class TestTelemetryForwarder(unittest.TestCase):
             forwarder = TelemetryForwarder()
         self.addCleanup(forwarder.stop)
 
+        # one at a time, so the forwarder cannot join them into one POST
         for _ in range(REPLIES_BEFORE_CHECK):
             forwarder.forward(TelemetryBatch(signal=TelemetryBatch.Signal.traces, payload=b"spans"))
-        for _ in range(REPLIES_BEFORE_CHECK):
-            self.assertTrue(replied.acquire(timeout=5))
+            self.assertTrue(replied.acquire(timeout=WAIT_SECONDS))
 
         # the second batch reaching the collector shows the thread outlived the first bad reply
         assert forwarder._thread is not None
@@ -86,3 +92,51 @@ class TestTelemetryForwarder(unittest.TestCase):
 
         self.assertLess(elapsed, STOP_DEADLINE_SECONDS)
         self.assertTrue(any("unsent at stop" in line for line in logs.output), logs.output)
+
+    def test_batches_queued_behind_a_post_go_out_as_one_post_per_signal(self) -> None:
+        """A busy cluster sends a batch per task; the forwarder joins the queued ones so one POST carries them all."""
+        posts: List[Tuple[str, bytes]] = []
+        first_post_held = threading.Event()
+        release_first_post = threading.Event()
+
+        class Collector(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                posts.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                if len(posts) == 1:
+                    first_post_held.set()
+                    release_first_post.wait(WAIT_SECONDS)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        collector = ThreadingHTTPServer((HOST, 0), Collector)
+        threading.Thread(target=collector.serve_forever, daemon=True).start()
+        self.addCleanup(collector.server_close)
+        self.addCleanup(collector.shutdown)
+
+        with mock.patch.dict(os.environ, {OTLP_ENDPOINT_ENV: f"http://{HOST}:{collector.server_port}"}):
+            forwarder = TelemetryForwarder()
+        self.addCleanup(forwarder.stop)
+
+        def trace_batch(batch_i: int) -> TelemetryBatch:
+            request = ExportTraceServiceRequest()
+            request.resource_spans.add().schema_url = str(batch_i)
+            return TelemetryBatch(signal=TelemetryBatch.Signal.traces, payload=request.SerializeToString())
+
+        forwarder.forward(trace_batch(0))
+        self.assertTrue(first_post_held.wait(WAIT_SECONDS))
+        for batch_i in range(1, QUEUED_TRACE_BATCHES + 1):
+            forwarder.forward(trace_batch(batch_i))
+        forwarder.forward(TelemetryBatch(signal=TelemetryBatch.Signal.metrics, payload=b""))
+        release_first_post.set()
+        forwarder.stop()
+
+        self.assertEqual(sorted(path for path, _ in posts), ["/v1/metrics", "/v1/traces", "/v1/traces"])
+        merged = ExportTraceServiceRequest.FromString(posts[1][1] if posts[1][0] == "/v1/traces" else posts[2][1])
+        self.assertEqual(
+            [resource.schema_url for resource in merged.resource_spans],
+            [str(batch_i) for batch_i in range(1, QUEUED_TRACE_BATCHES + 1)],
+        )

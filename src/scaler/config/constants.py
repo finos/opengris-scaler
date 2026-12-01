@@ -55,3 +55,5 @@ RELAY_SEND_INTERVAL_SECONDS = 1
 # relayed export requests the scheduler holds for the collector, and how long it waits on one POST
 FORWARD_QUEUE_CAPACITY = 1024
 FORWARD_TIMEOUT_SECONDS = 10
+# queued batches of one signal go out as one POST up to this size, well under the collector's 20 MiB default limit
+FORWARD_MERGE_BYTES = 4 * 1024 * 1024

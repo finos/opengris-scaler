@@ -8,11 +8,17 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from opentelemetry.util.re import parse_env_headers
 
-from scaler.config.constants import FORWARD_QUEUE_CAPACITY, FORWARD_TIMEOUT_SECONDS, OTLP_ENDPOINT_ENV, OTLP_HEADERS_ENV
+from scaler.config.constants import (
+    FORWARD_MERGE_BYTES,
+    FORWARD_QUEUE_CAPACITY,
+    FORWARD_TIMEOUT_SECONDS,
+    OTLP_ENDPOINT_ENV,
+    OTLP_HEADERS_ENV,
+)
 from scaler.protocol.capnp import TelemetryBatch
 from scaler.utility.telemetry import is_export_configured
 
@@ -86,12 +92,29 @@ class TelemetryForwarder:
             )
 
     def __run(self) -> None:
-        while True:
-            entry = self._queue.get()
-            if entry is None:
-                return
+        stopping = False
+        while not stopping:
+            payloads_by_url, stopping = self.__take_queued()
+            # joined OTLP protobuf requests parse as one request holding all their resources
+            for url, payloads in payloads_by_url.items():
+                self.__post(url, b"".join(payloads))
+
+    def __take_queued(self) -> Tuple[Dict[str, List[bytes]], bool]:
+        """Wait for a batch, then take what else is queued up to FORWARD_MERGE_BYTES; True once the stop is taken."""
+        payloads_by_url: Dict[str, List[bytes]] = {}
+        taken_bytes = 0
+        entry = self._queue.get()
+        while entry is not None:
             url, payload = entry
-            self.__post(url, payload)
+            payloads_by_url.setdefault(url, []).append(payload)
+            taken_bytes += len(payload)
+            if taken_bytes >= FORWARD_MERGE_BYTES:
+                return payloads_by_url, False
+            try:
+                entry = self._queue.get_nowait()
+            except queue.Empty:
+                return payloads_by_url, False
+        return payloads_by_url, True
 
     def __post(self, url: str, payload: bytes) -> None:
         request = urllib.request.Request(url, data=payload, headers=self._headers, method="POST")
