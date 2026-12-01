@@ -94,27 +94,27 @@ class TestTelemetryForwarder(unittest.TestCase):
         self.assertTrue(any("unsent at stop" in line for line in logs.output), logs.output)
 
     def test_batches_the_thread_took_but_has_not_sent_count_as_unsent_at_stop(self) -> None:
-        """The thread takes every queued batch into one POST; if that POST hangs at stop, its batches are lost too."""
-        collector = socket.create_server((HOST, 0))
-        self.addCleanup(collector.close)
-        port = collector.getsockname()[1]
+        """A batch the thread took from the queue and is still posting at stop is lost, so it counts as unsent."""
+        posting = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def hang(forwarder: TelemetryForwarder, url: str, payload: bytes) -> None:
+            posting.set()
+            release.wait(WAIT_SECONDS)
 
         with (
-            mock.patch.dict(os.environ, {OTLP_ENDPOINT_ENV: f"http://{HOST}:{port}"}),
+            mock.patch.dict(os.environ, {OTLP_ENDPOINT_ENV: f"http://{HOST}:1"}),
             mock.patch("scaler.utility.telemetry_forwarder.FORWARD_TIMEOUT_SECONDS", SHORT_FORWARD_TIMEOUT_SECONDS),
             mock.patch("scaler.utility.telemetry_forwarder.FORWARD_QUEUE_CAPACITY", SMALL_QUEUE_CAPACITY),
+            mock.patch.object(TelemetryForwarder, "_TelemetryForwarder__post", hang),
         ):
             forwarder = TelemetryForwarder()
             batch = TelemetryBatch(signal=TelemetryBatch.Signal.traces, payload=b"spans")
             forwarder.forward(batch)
-            first, _ = collector.accept()  # the thread is inside its first POST
-            self.addCleanup(first.close)
-            for _ in range(SMALL_QUEUE_CAPACITY):
+            self.assertTrue(posting.wait(WAIT_SECONDS))  # the thread holds the first batch in its POST
+            for _ in range(SMALL_QUEUE_CAPACITY - 1):
                 forwarder.forward(batch)
-            # the first POST times out, and the thread takes the queued batches into its next POST, which hangs too
-            second, _ = collector.accept()
-            self.addCleanup(second.close)
-            self.assertEqual(forwarder._queue.qsize(), 0)
 
             with self.assertLogs("scaler.utility.telemetry_forwarder", "WARNING") as logs:
                 forwarder.stop()
