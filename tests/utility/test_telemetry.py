@@ -191,6 +191,7 @@ class TestTelemetry(unittest.TestCase):
 
         wait_for(lambda: len(self.receiver.spans_named("scaler.processor.execute")) == 2, "both execute spans")
         wait_for(lambda: bool(self.receiver.spans_named("user.work")), "the nested task's user span")
+        wait_for(lambda: len(self.receiver.spans_named("scaler.scheduler.task")) == 2, "both scheduler task spans")
 
         execute_spans = self.receiver.spans_named("scaler.processor.execute")
         executes = {span.attributes["scaler.client.id"]: span for span in execute_spans}
