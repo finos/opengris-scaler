@@ -7,7 +7,7 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from inspect import signature
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple, TypeVar, Union
+from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Tuple, TypeVar, Union
 
 from opentelemetry import baggage, trace
 from opentelemetry.context import Context, attach, detach, get_current
@@ -259,7 +259,7 @@ class Client:
         )
 
     @contextmanager
-    def baggage(self, **baggage: Any) -> Iterator[None]:
+    def baggage(self, **baggage: Any) -> Generator[None, None, None]:
         """
         Add OpenTelemetry baggage to every task this client submits inside the block, over the client's own baggage.
 
