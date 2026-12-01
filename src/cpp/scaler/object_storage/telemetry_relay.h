@@ -20,8 +20,7 @@ struct RelayedBatch {
     std::string payload;
 };
 
-// The export requests a server without an endpoint of its own holds until the scheduler takes them; full, it drops new
-// ones, like the Python processes' relay buffer.
+// Export requests a server without an endpoint holds for the scheduler; full, it drops new ones, as Python's does.
 class RelayBuffer {
 public:
     struct Taken {

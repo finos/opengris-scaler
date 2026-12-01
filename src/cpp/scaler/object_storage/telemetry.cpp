@@ -298,8 +298,7 @@ void ObjectStorageTelemetry::install(std::shared_ptr<RelayBuffer> relayBuffer)
         opentelemetry::sdk::metrics::ViewFactory::Create(
             requestDurationMetric, "", opentelemetry::sdk::metrics::AggregationType::kHistogram, durationBuckets));
     _meterProvider = opentelemetry::sdk::metrics::MeterProviderFactory::Create(std::move(views), resource);
-    // The options read OTEL_METRIC_EXPORT_INTERVAL and OTEL_METRIC_EXPORT_TIMEOUT, but the reader falls back to a 60 s
-    // interval unless the timeout is shorter: an interval under the 30 s default timeout would be ignored.
+    // an export interval not above the export timeout (30 s default) is ignored: cap the timeout at half the interval
     opentelemetry::sdk::metrics::PeriodicExportingMetricReaderOptions readerOptions;
     readerOptions.export_timeout_millis =
         std::min(readerOptions.export_timeout_millis, readerOptions.export_interval_millis / 2);

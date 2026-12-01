@@ -241,8 +241,7 @@ class WorkerManagerRunner:
             logger.warning("Unknown action: received WorkerManagerCommand with no recognized payload")
             return
         assert self._unit_controller is not None
-        # the unit controller links its creates and destroys to the span current here: the scaling decision, or for a
-        # unit, whose parent sends no decision, the parent's create_unit that started it
+        # unit creates and destroys link to the span current here: the scaling decision, or a unit's parent create_unit
         if command.traceContext.traceparent:
             command_context = extract_trace_context(command.traceContext)
         else:

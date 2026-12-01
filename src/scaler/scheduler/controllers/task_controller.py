@@ -331,8 +331,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             if target is not None:
                 await self.__send_monitor(event.task_id, target, type(event).__name__, self.__result_metadata(event))
         except Exception:
-            # the exception is not re-raised: __route runs from both timer loops and message handlers, and an
-            # exception that escapes either one propagates through asyncio.gather and stops the scheduler
+            # not re-raised: __route runs from timer loops and message handlers, and an escape stops the scheduler
             logger.exception(
                 f"{event.task_id!r}: exception happened, event: {type(event).__name__} from {source.name}, "
                 f"path: {state_machine.get_path()}"

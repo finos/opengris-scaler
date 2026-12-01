@@ -330,8 +330,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
     def __on_received_task(self, task: Task):
         self._current_task = task
 
-        # the task's context, baggage included, and then the execute span are current while the function runs,
-        # so the user's own spans nest under the execute span and carry the baggage
+        # the task's context and the execute span are current, so user spans nest under it and carry the baggage
         token = attach(extract_trace_context(task.traceContext))
         try:
             task_attributes = {TASK_ID_ATTRIBUTE: task.taskId.hex()}

@@ -13,8 +13,7 @@ from scaler.utility.telemetry import is_export_configured, otel_environment, tra
 SCALER_REQUIREMENT_EXTRAS = re.compile(r"^\s*opengris[-_.]scaler\s*\[([^\]]*)\]", re.IGNORECASE)
 TELEMETRY_EXTRAS = frozenset({"otel", "all"})
 
-# the exporter settings a unit exporting to worker_otlp_endpoint keeps: per-signal endpoints would override that
-# endpoint, and certificate paths name files on this manager's host
+# kept by a unit exporting to worker_otlp_endpoint: per-signal endpoints override it, certificates are local files
 UNIT_EXPORTER_SETTINGS = frozenset(
     {OTLP_HEADERS_ENV, "OTEL_EXPORTER_OTLP_TIMEOUT", "OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_PROTOCOL"}
 )

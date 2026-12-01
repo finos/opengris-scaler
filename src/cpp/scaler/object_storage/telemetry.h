@@ -52,8 +52,7 @@ struct RequestTiming {
     static RequestTiming now();
 };
 
-// The server's spans, metrics, and logs. Every call but the gauges' callbacks runs on the server's thread, and each is
-// a no-op until the SDK is installed: at construction with an endpoint, at the scheduler's first pull without one.
+// The server's spans, metrics, and logs, no-ops until the SDK is installed; only gauge callbacks leave its thread.
 class ObjectStorageTelemetry {
 public:
     using RequestType = scaler::protocol::ObjectRequestHeader::ObjectRequestType;
