@@ -1,6 +1,7 @@
 import os
 import socket
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -14,6 +15,10 @@ HOST = "127.0.0.1"
 REQUEST_BUFFER_BYTES = 65536
 NOT_HTTP_REPLY = b"NOT-HTTP\r\n\r\n"
 REPLIES_BEFORE_CHECK = 2
+SHORT_FORWARD_TIMEOUT_SECONDS = 0.5
+SMALL_QUEUE_CAPACITY = 4
+# stop() joins for one forward timeout; more than that means it waited on the full queue too
+STOP_DEADLINE_SECONDS = SHORT_FORWARD_TIMEOUT_SECONDS * 1.5
 
 
 class TestTelemetryForwarder(unittest.TestCase):
@@ -54,3 +59,30 @@ class TestTelemetryForwarder(unittest.TestCase):
         # the second batch reaching the collector shows the thread outlived the first bad reply
         assert forwarder._thread is not None
         self.assertTrue(forwarder._thread.is_alive())
+
+    def test_stop_on_a_full_queue_returns_within_one_forward_timeout_and_reports_unsent_batches(self) -> None:
+        """A collector that never answers keeps the queue full; stop() does not wait for room, and logs what is lost."""
+        collector = socket.create_server((HOST, 0))
+        self.addCleanup(collector.close)
+        port = collector.getsockname()[1]
+
+        with (
+            mock.patch.dict(os.environ, {OTLP_ENDPOINT_ENV: f"http://{HOST}:{port}"}),
+            mock.patch("scaler.utility.telemetry_forwarder.FORWARD_TIMEOUT_SECONDS", SHORT_FORWARD_TIMEOUT_SECONDS),
+            mock.patch("scaler.utility.telemetry_forwarder.FORWARD_QUEUE_CAPACITY", SMALL_QUEUE_CAPACITY),
+        ):
+            forwarder = TelemetryForwarder()
+            batch = TelemetryBatch(signal=TelemetryBatch.Signal.traces, payload=b"spans")
+            forwarder.forward(batch)
+            connection, _ = collector.accept()  # the thread is now inside its first POST, waiting for a reply
+            self.addCleanup(connection.close)
+            for _ in range(SMALL_QUEUE_CAPACITY):
+                forwarder.forward(batch)
+
+            with self.assertLogs("scaler.utility.telemetry_forwarder", "WARNING") as logs:
+                start = time.monotonic()
+                forwarder.stop()
+                elapsed = time.monotonic() - start
+
+        self.assertLess(elapsed, STOP_DEADLINE_SECONDS)
+        self.assertTrue(any("unsent at stop" in line for line in logs.output), logs.output)

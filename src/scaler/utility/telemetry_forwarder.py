@@ -71,10 +71,19 @@ class TelemetryForwarder:
     def stop(self) -> None:
         if self._thread is None:
             return
-        self._queue.put(None)
+        try:
+            self._queue.put_nowait(None)
+            stop_queued = True
+        except queue.Full:
+            stop_queued = False  # the thread is a daemon that dies at exit, and the join below still bounds the wait
         self._thread.join(FORWARD_TIMEOUT_SECONDS)
-        if self._dropped:
-            logger.warning(f"dropped {self._dropped} relayed telemetry batch(es) while the forward queue was full")
+
+        # a thread still running has not reached the queued stop, which is no batch
+        unsent = self._queue.qsize() - (1 if stop_queued and self._thread.is_alive() else 0)
+        if self._dropped or unsent:
+            logger.warning(
+                f"dropped {self._dropped} relayed telemetry batch(es) on a full forward queue, {unsent} unsent at stop"
+            )
 
     def __run(self) -> None:
         while True:
