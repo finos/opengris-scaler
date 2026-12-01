@@ -1,10 +1,12 @@
 """Forwards relayed OTLP export requests to the collector from a thread, so a slow collector never blocks the loop."""
 
+import http.client
 import logging
 import os
 import queue
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Dict, Optional, Tuple
 
@@ -16,6 +18,8 @@ from scaler.utility.telemetry import is_export_configured
 
 logger = logging.getLogger(__name__)
 
+
+OTLP_HTTP_SCHEMES = frozenset({"http", "https"})
 
 SIGNAL_PATHS: Dict[TelemetryBatch.Signal, str] = {
     TelemetryBatch.Signal.traces: "/v1/traces",
@@ -29,6 +33,8 @@ class TelemetryForwarder:
 
     def __init__(self) -> None:
         self._endpoint = os.environ[OTLP_ENDPOINT_ENV].rstrip("/") if is_export_configured() else ""
+        if self._endpoint and urllib.parse.urlsplit(self._endpoint).scheme not in OTLP_HTTP_SCHEMES:
+            raise ValueError(f"{OTLP_ENDPOINT_ENV}={self._endpoint!r} must start with http:// or https://")
         self._headers = {
             "Content-Type": "application/x-protobuf",
             **parse_env_headers(os.environ.get(OTLP_HEADERS_ENV, ""), liberal=True),
@@ -83,7 +89,7 @@ class TelemetryForwarder:
         try:
             with urllib.request.urlopen(request, timeout=FORWARD_TIMEOUT_SECONDS):
                 pass
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             if not self._failing:
                 logger.warning(f"cannot forward relayed telemetry to {url!r}: {e}")
                 self._failing = True
