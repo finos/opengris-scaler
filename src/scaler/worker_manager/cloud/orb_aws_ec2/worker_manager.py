@@ -21,6 +21,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.utility.event_loop import register_event_loop, run_task_forever
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -149,6 +150,9 @@ class ORBWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return self._startup_timeout_seconds
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
 
 
 class ORBAWSEC2WorkerManager:
@@ -410,8 +414,15 @@ set +e
 
         backend_prefix = f"SCALER_NETWORK_BACKEND={self._config.network_backend.name} "
         wm_id = shlex.quote(str(worker_manager_config.worker_manager_id))
+        link_arguments = child_link_arguments(
+            children_address,
+            self._config.cloud_children_config,
+            unit_id,
+            workers_per_instance,
+            worker_manager_config.drain_timeout_seconds,
+        )
         script += f"""{backend_prefix}nohup scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} \\
-    {child_link_arguments(children_address, self._config.cloud_children_config, unit_id, workers_per_instance)} \\
+    {link_arguments} \\
     --worker-type ORB \\
     --worker-manager-id {wm_id} \\
     --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \\
