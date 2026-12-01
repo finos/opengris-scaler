@@ -4,7 +4,7 @@ import logging
 from typing import Callable, Optional
 
 from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET, RELAY_SEND_INTERVAL_SECONDS
-from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS, STORAGE_TOTALS_TIMEOUT_SECONDS
+from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher
@@ -280,18 +280,9 @@ class Scheduler:
         if not self._object_storage_relays:
             return
 
-        # not wait_for, as in routine_storage_totals: before Python 3.12 it can drop a cancel
-        request = asyncio.ensure_future(self._connector_storage.take_telemetry())
+        # no timeout: the server empties its buffer when it handles the pull, so a late reply is the only copy
         try:
-            done, _ = await asyncio.wait({request}, timeout=STORAGE_TOTALS_TIMEOUT_SECONDS)
-        finally:
-            request.cancel()  # a no-op once answered
-
-        # a storage server that is gone or slow keeps its telemetry until the next pull
-        if not done:
-            return
-        try:
-            answer = request.result()
+            answer = await self._connector_storage.take_telemetry()
         except ObjectStorageException:
             return
 

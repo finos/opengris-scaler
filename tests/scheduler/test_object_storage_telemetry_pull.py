@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest import mock
 
@@ -10,6 +11,8 @@ from scaler.utility.network_util import OS_PICKED_PORT
 from tests.utility.utility import logging_test_name
 
 HOST = "127.0.0.1"
+REPLY_DELAY_SECONDS = 0.2
+SHORT_TIMEOUT_SECONDS = 0.05
 
 
 class TestObjectStorageTelemetryPull(unittest.IsolatedAsyncioTestCase):
@@ -50,3 +53,21 @@ class TestObjectStorageTelemetryPull(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(take_telemetry.await_count, 1)
         self.forwarder.forward.assert_not_called()
+
+    async def test_a_reply_slower_than_the_storage_timeout_is_still_forwarded(self) -> None:
+        """The server empties its buffer when it handles the pull, so a late reply holds telemetry nothing else has."""
+        connector = self.scheduler._connector_storage
+        batch = TelemetryBatch(signal=TelemetryBatch.Signal.traces, payload=b"spans")
+        reply = TelemetryBatchList(batches=[batch], relays=True).to_bytes()
+
+        # shortens the storage timeout in case the pull uses it again, so this test catches it in well under 5s
+        with (
+            mock.patch.object(connector, "_YMQAsyncObjectStorageConnector__send_request", mock.AsyncMock()),
+            mock.patch("scaler.scheduler.scheduler.STORAGE_TOTALS_TIMEOUT_SECONDS", SHORT_TIMEOUT_SECONDS, create=True),
+        ):
+            pull = asyncio.ensure_future(self.scheduler._Scheduler__relay_object_storage_telemetry())  # type: ignore
+            await asyncio.sleep(REPLY_DELAY_SECONDS)
+            connector._YMQAsyncObjectStorageConnector__answer_telemetry_request(reply)  # type: ignore[attr-defined]
+            await pull
+
+        self.forwarder.forward.assert_called_once()
