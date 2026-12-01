@@ -157,7 +157,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         self._task_state_manager.add_state_machine(
             task.taskId,
             task.traceContext,
-            lambda: self._object_controller.get_object_name(task.funcObjectId).decode(errors="replace"),
+            self._object_controller.get_object_name(task.funcObjectId).decode(errors="replace"),
         )
 
         self._client_controller.on_task_begin(task.source, task.taskId)

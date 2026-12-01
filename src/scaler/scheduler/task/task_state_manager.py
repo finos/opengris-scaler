@@ -1,6 +1,6 @@
 import dataclasses
 import logging
-from typing import Callable, Dict, Optional, Tuple, Type
+from typing import Dict, Optional, Tuple, Type
 
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -51,9 +51,7 @@ class TaskStateManager:
         self._task_id_to_record: Dict[TaskID, _TaskRecord] = dict()
         self._statistics: Dict[TaskState, int] = {state: 0 for state in self.TASK_STATES}
 
-    def add_state_machine(
-        self, task_id: TaskID, trace_context: TraceContext, function_name: Callable[[], str]
-    ) -> TaskStateMachine:
+    def add_state_machine(self, task_id: TaskID, trace_context: TraceContext, function_name: str) -> TaskStateMachine:
         """Create new task state machine, the machine starts in the inactive state.
 
         The task span lives as long as the machine, as a child of the client's span in `trace_context`.
@@ -68,7 +66,7 @@ class TaskStateManager:
             SCHEDULER_TASK_SPAN,
             context=parent_context,
             kind=SpanKind.CONSUMER,
-            attributes={TASK_ID_ATTRIBUTE: task_id.hex(), FUNCTION_NAME_ATTRIBUTE: function_name()},
+            attributes={TASK_ID_ATTRIBUTE: task_id.hex(), FUNCTION_NAME_ATTRIBUTE: function_name},
         )
         record = _TaskRecord(state_machine, trace.set_span_in_context(span, parent_context))
         self._task_id_to_record[task_id] = record

@@ -56,7 +56,7 @@ class TestTaskLogTrace(unittest.IsolatedAsyncioTestCase):
         task_id = TaskID.generate_task_id()
         traceparent = f"00-{CLIENT_TRACE_ID:032x}-{CLIENT_SPAN_ID:016x}-01"
         controller._task_state_manager.add_state_machine(
-            task_id, TraceContext(traceparent=traceparent, tracestate="", baggage=""), lambda: "work"
+            task_id, TraceContext(traceparent=traceparent, tracestate="", baggage=""), "work"
         )
 
         await controller._VanillaTaskController__route(BalanceCancelRequested(task_id=task_id))  # type: ignore[attr-defined]
