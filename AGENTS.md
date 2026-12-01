@@ -119,6 +119,7 @@ python -m pytest -n auto tests
 ### Python
 
 - Type hints on every parameter and return value.
+- Annotations name types directly, never as strings: define a type before its first use, and a module that cannot takes `from __future__ import annotations`.
 - Naming:
   - Classes: `PascalCase`, acronyms fully capitalized (`HTTPRequest`, not `HttpRequest`)
   - Functions and methods: `snake_case`
