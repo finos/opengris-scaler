@@ -3,7 +3,7 @@
 #include <uv.h>
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string_view>
 #include <vector>
 
@@ -98,9 +98,10 @@ std::optional<const char*> spanName(RequestType requestType)
 // The object ID as Python's ObjectID.hex() prints it: its four big-endian fields in order.
 std::string objectIDHex(const ObjectID& objectID)
 {
-    std::string hex(64, '0');
-    for (size_t field_i = 0; field_i < 4; ++field_i) {
-        std::snprintf(hex.data() + field_i * 16, 17, "%016llx", static_cast<unsigned long long>(objectID[field_i]));
+    constexpr size_t hexDigitsPerField {sizeof(uint64_t) * 2};
+    std::string hex;
+    for (const uint64_t field: objectID.value) {
+        hex += std::format("{:0{}x}", field, hexDigitsPerField);
     }
     return hex;
 }
