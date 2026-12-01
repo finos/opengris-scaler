@@ -36,7 +36,7 @@ class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
         self.connector_external = AsyncMock(spec=AsyncConnector)
         self.connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
         self.heartbeat_manager = MagicMock(spec=HeartbeatManager)
-        self.tm = TaskManager(self.BASE_CONCURRENCY, self.backend)
+        self.tm = TaskManager(self.BASE_CONCURRENCY, self.backend, on_drained=MagicMock())
         self.tm.register(self.connector_external, self.connector_storage, self.heartbeat_manager)
 
     async def _settle(self) -> None:
@@ -78,7 +78,7 @@ class TestTaskManagerRegister(unittest.TestCase):
         self.backend = _make_backend()
 
     def test_register_calls_backend_register_with_callable(self) -> None:
-        tm = TaskManager(1, self.backend)
+        tm = TaskManager(1, self.backend, on_drained=MagicMock())
         connector_external = AsyncMock(spec=AsyncConnector)
         connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
         heartbeat_manager = MagicMock(spec=HeartbeatManager)

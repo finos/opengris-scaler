@@ -34,3 +34,8 @@ class UnitProvisioner(ABC):
     def startup_timeout_seconds(self) -> int:
         """How long a new unit may take to send its first heartbeat before it counts as lost."""
         raise NotImplementedError()
+
+    @abstractmethod
+    def drain_deadline_margin_seconds(self) -> int:
+        """How long a draining unit may outlive the drain timeout to end its own fleet's drain by force."""
+        raise NotImplementedError()

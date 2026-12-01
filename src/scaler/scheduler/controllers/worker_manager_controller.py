@@ -8,6 +8,7 @@ from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
     ScalingManagerStatus,
+    UnitShutdown,
     WorkerHeartbeat,
     WorkerManagerCommand,
     WorkerManagerHeartbeat,
@@ -20,6 +21,7 @@ from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
 
@@ -49,6 +51,8 @@ class WorkerManagerController(Looper, Reporter):
 
         self._managers: Dict[WorkerManagerID, _WorkerManagerHolder] = {}
         self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
+
+        self._shutting_down = False
 
     def register(self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController):
         self._binder = binder
@@ -91,6 +95,11 @@ class WorkerManagerController(Looper, Reporter):
 
         await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
 
+        if self._shutting_down:
+            # Every heartbeat, not once: a manager that connects during the shutdown must drain too.
+            await self._binder.send(source, UnitShutdown(), detached=True)
+            return
+
         cluster_state = self._build_cluster_state()
 
         commands = self._scaling_policy.get_scaling_commands(worker_manager_id=manager_id, cluster_state=cluster_state)
@@ -100,8 +109,28 @@ class WorkerManagerController(Looper, Reporter):
 
         holder.last_desired_total = _sum_desired_for_manager(commands, capabilities)
 
+    async def begin_shutdown(self) -> None:
+        """Drain every worker manager, then quit. The scheduler stays up to cancel the queued tasks of draining
+        workers, and owns no worker's lifecycle."""
+        self._shutting_down = True
+
+        # At once rather than on each manager's next heartbeat, which keeps repeating it.
+        for source in self._source_to_manager:
+            await self._binder.send(source, UnitShutdown(), detached=True)
+
+    async def on_disconnect_notification(self, source: bytes) -> None:
+        holder = self._source_to_manager.get(source)
+        if holder is not None:
+            await self._disconnect_manager(holder.manager_id)
+        self._quit_if_shut_down()
+
     async def routine(self):
         await self._clean_managers()
+        self._quit_if_shut_down()
+
+    def _quit_if_shut_down(self) -> None:
+        if self._shutting_down and not self._managers:
+            raise ClientShutdownException("every worker manager is gone, quitting")
 
     def get_status(self) -> ScalingManagerStatus:
         managed_workers = self.get_managed_workers()
