@@ -292,7 +292,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.controller._units, {})
         self.assertEqual(len(self.provisioner.destroyed), 1)
 
-    async def test_a_shed_units_destroy_span_nests_under_the_scale_down_decision(self) -> None:
+    async def test_a_shed_units_destroy_span_starts_its_own_trace_linked_to_the_scale_down_decision(self) -> None:
         exporter = self.__record_spans()
         (unit_id,) = await self.__active_units(1)
 
@@ -302,19 +302,39 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
 
         (destroy,) = self.__spans_named(exporter, "scaler.worker_manager.destroy_unit")
         self.assertEqual(destroy.attributes["scaler.unit.id"], unit_id)
-        self.assertIsNotNone(destroy.parent)
-        self.assertEqual(destroy.parent.span_id, decision.get_span_context().span_id)
+        self.assertIsNone(destroy.parent)
+        self.assertEqual([link.context for link in destroy.links], [decision.get_span_context()])
         self.assertEqual(destroy.status.status_code, StatusCode.UNSET)
 
-    async def test_a_lost_units_destroy_span_starts_its_own_trace(self) -> None:
+    async def test_a_lost_units_destroy_span_starts_its_own_trace_with_no_link(self) -> None:
         exporter = self.__record_spans()
-        (unit_id,) = await self.__active_units(1)
+        with self.decision_tracer.start_as_current_span("decision"):
+            (unit_id,) = await self.__active_units(1)
 
         self.controller.on_unit_disconnect(unit_id)
         await self.__tick(self.controller)
 
         (destroy,) = self.__spans_named(exporter, "scaler.worker_manager.destroy_unit")
         self.assertIsNone(destroy.parent)
+        self.assertEqual(list(destroy.links), [])
+
+    async def test_create_spans_start_their_own_traces_linked_to_the_decision_they_reconcile_toward(self) -> None:
+        """A scale-up's create and the later replacement of its lost unit each get a trace, both linked to it."""
+        exporter = self.__record_spans()
+        with self.decision_tracer.start_as_current_span("decision") as decision:
+            (unit_id,) = await self.__active_units(1)
+
+        self.controller.on_unit_disconnect(unit_id)
+        await self.__tick(self.controller)
+        self.controller._create_not_before = 0  # skip the crash-loop backoff
+        await self.__tick(self.controller)
+        self.__heartbeat_all(self.controller, self.provisioner)
+
+        first, replacement = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        for create in (first, replacement):
+            self.assertIsNone(create.parent)
+            self.assertEqual([link.context for link in create.links], [decision.get_span_context()])
+        self.assertNotEqual(first.context.trace_id, replacement.context.trace_id)
 
     async def test_each_destroy_attempt_is_a_span_and_a_failed_one_records_the_error(self) -> None:
         exporter = self.__record_spans()

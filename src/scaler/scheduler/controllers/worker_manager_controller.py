@@ -125,7 +125,7 @@ class WorkerManagerController(Looper, Reporter):
     def __trace_scaling_decision(
         self, worker_manager_id: WorkerManagerID, previous_total: int, desired_total: int
     ) -> TraceContext:
-        """A span for a change of a manager's desired concurrency, which the manager's reconcile nests under.
+        """A span for a change of a manager's desired concurrency; the manager's unit creates and destroys link to it.
 
         Commands repeat on every manager heartbeat, so an unchanged desired concurrency starts no span.
         """

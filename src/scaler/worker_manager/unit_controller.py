@@ -8,9 +8,9 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
-from opentelemetry import context, trace
+from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.trace import Span, Status, StatusCode
+from opentelemetry.trace import Link, Span, Status, StatusCode
 
 from scaler.config.constants import WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.utility.cooldown import Cooldown
@@ -43,8 +43,8 @@ class Unit:
     active_task_concurrency: int = 0  # task slots the unit reported
     assigned_tasks: int = 0  # queued and running tasks the unit reported
     last_heartbeat: Optional[float] = None  # time.monotonic(); None until the first heartbeat
-    # the scaling decision a shed unit stops for, so its destroy nests under it; a lost unit's destroy starts a trace
-    stop_context: Optional[Context] = None
+    # a link to the scaling decision a shed unit stops for; none for a lost unit
+    stop_links: List[Link] = dataclasses.field(default_factory=list)
     # from the create call to the unit's first heartbeat, so it covers the unit's boot; None once ended
     create_span: Optional[Span] = None
 
@@ -80,8 +80,8 @@ class UnitController(Looper, Reporter):
         self._restart_backoff_seconds = restart_backoff_seconds
 
         self._desired_task_concurrency = 0
-        # the context of the call that last changed the desired concurrency, so the creates it causes nest under it
-        self._desired_change_context: Context = context.get_current()
+        # the span that last changed the desired concurrency: each create or destroy reconciling toward it links to it
+        self._desired_change_links: List[Link] = _links_to_current_span()
         self._units: Dict[str, Unit] = {}  # in creation order
 
         # The event loop keeps only a weak reference to a task: without this set, a provisioner call could be
@@ -96,7 +96,7 @@ class UnitController(Looper, Reporter):
     def set_desired_task_concurrency(self, task_concurrency: int) -> None:
         if task_concurrency != self._desired_task_concurrency:
             logger.info(f"desired task concurrency changed: {self._desired_task_concurrency} -> {task_concurrency}")
-            self._desired_change_context = context.get_current()
+            self._desired_change_links = _links_to_current_span()
         self._desired_task_concurrency = task_concurrency
 
     def on_unit_heartbeat(self, unit_id: str, active_task_concurrency: int, assigned_tasks: int) -> None:
@@ -216,7 +216,7 @@ class UnitController(Looper, Reporter):
         self._scale_down_cooldown.reset()
         for unit in self._select_units_to_shed(supply - desired_units):
             logger.info(f"shedding unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
-            unit.stop_context = self._desired_change_context
+            unit.stop_links = self._desired_change_links
             self._set_state(unit, UnitState.stopping)
 
     def _dispatch_create(self) -> None:
@@ -227,9 +227,11 @@ class UnitController(Looper, Reporter):
         unit = Unit(unit_id=uuid.uuid4().hex, handle=None, state=UnitState.pending, state_since=time.monotonic())
         self._units[unit.unit_id] = unit
         logger.info(f"creating unit {unit.unit_id!r}")
+        # a trace of its own: the controller creates on its own schedule, also to replace a lost unit
         unit.create_span = tracer.start_span(
             WORKER_MANAGER_CREATE_UNIT_SPAN,
-            context=self._desired_change_context,
+            context=Context(),
+            links=self._desired_change_links,
             attributes={UNIT_ID_ATTRIBUTE: unit.unit_id},
         )
         # the task copies the current context, so create_unit runs under the span and passes it to the unit
@@ -259,7 +261,8 @@ class UnitController(Looper, Reporter):
             self._set_state(unit, UnitState.destroying)
             span = tracer.start_span(
                 WORKER_MANAGER_DESTROY_UNIT_SPAN,
-                context=unit.stop_context or Context(),
+                context=Context(),
+                links=unit.stop_links,
                 attributes={UNIT_ID_ATTRIBUTE: unit.unit_id},
             )
             with trace.use_span(span, end_on_exit=False):
@@ -321,6 +324,12 @@ def _failure_of(task: asyncio.Task) -> Optional[BaseException]:
     if task.cancelled():
         return asyncio.CancelledError()
     return task.exception()
+
+
+def _links_to_current_span() -> List[Link]:
+    """A link to the current span, when there is one."""
+    span_context = trace.get_current_span().get_span_context()
+    return [Link(span_context)] if span_context.is_valid else []
 
 
 def _end_create_span(span: Span, state: UnitState) -> None:

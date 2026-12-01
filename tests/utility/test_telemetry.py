@@ -303,8 +303,8 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(scheduler_task.span.status.code, scheduler_task.span.status.STATUS_CODE_ERROR)
         self.assertEqual(scheduler_task.attributes["scaler.task.state"], "failed")
 
-    def test_scale_up_is_one_trace_from_decision_to_connected_worker(self) -> None:
-        """The scheduler's scaling decision parents the manager's unit create, which parents the worker's start."""
+    def test_a_unit_create_is_its_own_trace_linked_to_the_scaling_decision(self) -> None:
+        """The manager creates on its own schedule, so its create links to the decision and parents the worker start."""
         span_names = ["scaler.scheduler.scaling_decision", "scaler.worker_manager.create_unit", "scaler.worker.start"]
         wait_for(lambda: all(self.receiver.spans_named(name) for name in span_names), f"spans {span_names}")
 
@@ -313,8 +313,11 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(create_unit.service_name, "scaler-worker-manager")
         self.assertEqual(start.service_name, "scaler-worker")
 
-        self.assertEqual(create_unit.span.trace_id, decision.span.trace_id)
-        self.assertEqual(create_unit.span.parent_span_id, decision.span.span_id)
+        self.assertEqual(create_unit.span.parent_span_id, b"")
+        self.assertEqual(
+            [(link.trace_id, link.span_id) for link in create_unit.span.links],
+            [(decision.span.trace_id, decision.span.span_id)],
+        )
         self.assertEqual(start.span.parent_span_id, create_unit.span.span_id)
         self.assertEqual(start.span.status.code, start.span.status.STATUS_CODE_OK)
 
@@ -557,8 +560,8 @@ class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
         self.receiver.start()
         self.addCleanup(self.receiver.stop)
 
-    async def test_a_units_manager_joins_the_trace_of_the_create_unit_that_started_it(self) -> None:
-        """A unit started with its parent's TRACEPARENT nests its create_unit, then its worker's start, under it."""
+    async def test_a_units_create_unit_links_to_the_create_unit_that_started_it(self) -> None:
+        """A unit started with its parent's TRACEPARENT links its create_unit to it, and nests its worker's start."""
         traceparent = f"00-{PARENT_CREATE_UNIT_TRACE_ID:032x}-{PARENT_CREATE_UNIT_SPAN_ID:016x}-01"
         unit_environment = {
             "OTEL_EXPORTER_OTLP_ENDPOINT": self.receiver.endpoint,
@@ -606,8 +609,11 @@ class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
 
         create_unit = self.receiver.spans_named("scaler.worker_manager.create_unit")[0].span
         start = self.receiver.spans_named("scaler.worker.start")[0].span
-        self.assertEqual(int.from_bytes(create_unit.trace_id, "big"), PARENT_CREATE_UNIT_TRACE_ID)
-        self.assertEqual(int.from_bytes(create_unit.parent_span_id, "big"), PARENT_CREATE_UNIT_SPAN_ID)
+        self.assertEqual(create_unit.parent_span_id, b"")
+        self.assertEqual(
+            [(int.from_bytes(link.trace_id, "big"), int.from_bytes(link.span_id, "big")) for link in create_unit.links],
+            [(PARENT_CREATE_UNIT_TRACE_ID, PARENT_CREATE_UNIT_SPAN_ID)],
+        )
         self.assertEqual(start.parent_span_id, create_unit.span_id)
 
     async def test_a_units_manager_without_an_endpoint_relays_to_its_parent(self) -> None:
