@@ -203,6 +203,7 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(user_work.span.parent_span_id, nested_execute.span.span_id)
         self.assertEqual(nested_execute.span.trace_id, parent_execute.span.trace_id)
 
+        wait_for(lambda: bool(self.receiver.spans_named("scaler.client.task")), "the nested client's task span")
         (nested_client_task,) = self.receiver.spans_named("scaler.client.task")
         self.assertEqual(nested_client_task.span.parent_span_id, parent_execute.span.span_id)
 
@@ -428,7 +429,7 @@ class TestTelemetryRelay(unittest.TestCase):
 
         wait_for(lambda: bool(manager_receiver.spans_named("user.work")), "the task's user span at the manager's")
         wait_for(lambda: bool(self.receiver.spans_named("scaler.scheduler.task")), "the scheduler's own span")
-        self.assertTrue(manager_receiver.spans_named("scaler.worker.task"))
+        wait_for(lambda: bool(manager_receiver.spans_named("scaler.worker.task")), "the worker's span at the manager's")
         self.assertFalse(self.receiver.spans_named("scaler.worker.task"))
         self.assertFalse(self.receiver.spans_named("scaler.worker_manager.create_unit"))
 
