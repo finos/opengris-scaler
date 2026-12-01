@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
 
 from opentelemetry import metrics
@@ -64,8 +64,10 @@ WORKER_ID = "Worker|one"
 HOSTNAME = "box-1"
 
 
-def scheduler_state(workers: List[WorkerStatus]) -> StateScheduler:
-    """A status report as the scheduler builds it, with only the workers set."""
+def scheduler_state(
+    workers: List[WorkerStatus], manager_details: Optional[List[ScalingManagerStatus.WorkerManagerDetail]] = None
+) -> StateScheduler:
+    """A status report as the scheduler builds it, with only the workers and worker managers set."""
     return StateScheduler(
         binder=BinderStatus(received=[], sent=[]),
         scheduler=Resource(cpu=0, rss=0),
@@ -74,13 +76,15 @@ def scheduler_state(workers: List[WorkerStatus]) -> StateScheduler:
         objectManager=ObjectManagerStatus(numberOfObjects=0),
         taskManager=TaskManagerStatus(stateToCount=[]),
         workerManager=WorkerManagerStatus(workers=workers),
-        scalingManager=ScalingManagerStatus(managedWorkers=[], workerManagerDetails=[]),
+        scalingManager=ScalingManagerStatus(managedWorkers=[], workerManagerDetails=manager_details or []),
     )
 
 
-def worker_status(agent: Resource, processors: List[ProcessorStatus]) -> WorkerStatus:
+def worker_status(
+    agent: Resource, processors: List[ProcessorStatus], worker_id: str = WORKER_ID, draining: bool = False
+) -> WorkerStatus:
     return WorkerStatus(
-        workerId=WORKER_ID.encode(),
+        workerId=worker_id.encode(),
         agent=agent,
         rssFree=0,
         memLimit=0,
@@ -95,6 +99,7 @@ def worker_status(agent: Resource, processors: List[ProcessorStatus]) -> WorkerS
         hostname=HOSTNAME,
         netSentBytes=0,
         netRecvBytes=0,
+        draining=draining,
     )
 
 
@@ -158,3 +163,41 @@ class TestSchedulerMetrics(unittest.TestCase):
 
         scheduler_metrics.record(scheduler_state([]))
         self.assertEqual(gauge_points(self.reader, "scaler.worker.memory.rss"), {})
+
+    def test_workers_are_counted_serving_or_draining(self) -> None:
+        """A draining worker takes no new task, so it is not counted with the workers that serve."""
+        scheduler_metrics = SchedulerMetrics()
+        workers = [
+            worker_status(Resource(cpu=0, rss=0), [], worker_id="Worker|serving"),
+            worker_status(Resource(cpu=0, rss=0), [], worker_id="Worker|draining", draining=True),
+            worker_status(Resource(cpu=0, rss=0), [], worker_id="Worker|draining-too", draining=True),
+        ]
+        scheduler_metrics.record(scheduler_state(workers))
+
+        self.assertEqual(
+            gauge_points(self.reader, "scaler.scheduler.workers"),
+            {(("state", "serving"),): 1, (("state", "draining"),): 2},
+        )
+
+    def test_each_worker_manager_reports_its_units_per_state(self) -> None:
+        scheduler_metrics = SchedulerMetrics()
+        detail = ScalingManagerStatus.WorkerManagerDetail(
+            workerManagerID=b"wm-1",
+            identity="",
+            lastSeenSeconds=0,
+            maxTaskConcurrency=0,
+            capabilities="",
+            pendingWorkers=0,
+            activeUnits=3,
+            pendingUnits=1,
+            drainingUnits=2,
+        )
+        scheduler_metrics.record(scheduler_state([], [detail]))
+
+        def key(state: str) -> Tuple[Tuple[str, Any], ...]:
+            return (("scaler.worker_manager.id", "wm-1"), ("state", state))
+
+        self.assertEqual(
+            gauge_points(self.reader, "scaler.worker_manager.units"),
+            {key("active"): 3, key("pending"): 1, key("draining"): 2},
+        )

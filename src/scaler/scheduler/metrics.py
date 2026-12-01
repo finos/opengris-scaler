@@ -29,6 +29,7 @@ from scaler.utility.semantic_conventions import (
     WORKER_ID_ATTRIBUTE,
     WORKER_MANAGER_ID_ATTRIBUTE,
     WORKER_MANAGER_PENDING_WORKERS_METRIC,
+    WORKER_MANAGER_UNITS_METRIC,
     WORKER_MEMORY_RSS_METRIC,
 )
 
@@ -50,7 +51,7 @@ class SchedulerMetrics:
             description="tasks per state; terminal states count every task that reached them",
         )
         meter.create_observable_gauge(
-            SCHEDULER_WORKERS_METRIC, callbacks=[self.__observe_workers], description="connected workers"
+            SCHEDULER_WORKERS_METRIC, callbacks=[self.__observe_workers], description="connected workers per state"
         )
         meter.create_observable_gauge(
             SCHEDULER_PROCESSORS_METRIC, callbacks=[self.__observe_processors], description="processors per state"
@@ -65,6 +66,11 @@ class SchedulerMetrics:
             WORKER_MANAGER_PENDING_WORKERS_METRIC,
             callbacks=[self.__observe_pending_workers],
             description="workers requested from a worker manager that have not connected yet",
+        )
+        meter.create_observable_gauge(
+            WORKER_MANAGER_UNITS_METRIC,
+            callbacks=[self.__observe_units],
+            description="units per state, as each worker manager reports them",
         )
         meter.create_observable_gauge(
             WORKER_CPU_UTILIZATION_METRIC,
@@ -105,7 +111,12 @@ class SchedulerMetrics:
     def __observe_workers(self, options: CallbackOptions) -> Iterable[Observation]:
         if self._state is None:
             return []
-        return [Observation(len(self._state.workerManager.workers))]
+        draining = sum(1 for worker in self._state.workerManager.workers if worker.draining)
+        serving = len(self._state.workerManager.workers) - draining
+        return [
+            Observation(serving, {STATE_ATTRIBUTE: "serving"}),
+            Observation(draining, {STATE_ATTRIBUTE: "draining"}),
+        ]
 
     def __observe_processors(self, options: CallbackOptions) -> Iterable[Observation]:
         if self._state is None:
@@ -143,6 +154,19 @@ class SchedulerMetrics:
             Observation(detail.pendingWorkers, {WORKER_MANAGER_ID_ATTRIBUTE: detail.workerManagerID.decode()})
             for detail in self._state.scalingManager.workerManagerDetails
         ]
+
+    def __observe_units(self, options: CallbackOptions) -> Iterable[Observation]:
+        if self._state is None:
+            return []
+        observations = []
+        for detail in self._state.scalingManager.workerManagerDetails:
+            manager = {WORKER_MANAGER_ID_ATTRIBUTE: detail.workerManagerID.decode()}
+            observations += [
+                Observation(detail.activeUnits, {**manager, STATE_ATTRIBUTE: "active"}),
+                Observation(detail.pendingUnits, {**manager, STATE_ATTRIBUTE: "pending"}),
+                Observation(detail.drainingUnits, {**manager, STATE_ATTRIBUTE: "draining"}),
+            ]
+        return observations
 
     def __observe_worker_cpu(self, options: CallbackOptions) -> Iterable[Observation]:
         return [Observation(_cores(agent), attributes) for agent, attributes in self.__worker_resources()]
