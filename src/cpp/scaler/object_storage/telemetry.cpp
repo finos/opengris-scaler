@@ -302,11 +302,11 @@ void ObjectStorageTelemetry::install(std::shared_ptr<RelayBuffer> relayBuffer)
         requestBytesMetric, "object bytes a request carried in or out, per request type", "By");
     _requestDuration = meter->CreateDoubleHistogram(
         requestDurationMetric, "from a request's arrival to its answer, waits for an object included", "s");
-    addGauge(objectsMetric, "object IDs the server holds", "1", _objects);
-    addGauge(uniqueObjectsMetric, "distinct payloads behind those object IDs", "1", _uniqueObjects);
+    addGauge(objectsMetric, "object IDs the server holds", "{object}", _objects);
+    addGauge(uniqueObjectsMetric, "distinct payloads behind those object IDs", "{object}", _uniqueObjects);
     addGauge(bytesMetric, "bytes the server holds", "By", _bytes);
-    addGauge(pendingRequestsMetric, "requests waiting for an object not set yet", "1", _pendingRequests);
-    addGauge(pendingObjectsMetric, "distinct objects those requests wait for", "1", _pendingObjects);
+    addGauge(pendingRequestsMetric, "requests waiting for an object not set yet", "{request}", _pendingRequests);
+    addGauge(pendingObjectsMetric, "distinct objects those requests wait for", "{object}", _pendingObjects);
     addOldestPendingGauge();
 
     _loggerProvider = opentelemetry::sdk::logs::LoggerProviderFactory::Create(
