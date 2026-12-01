@@ -11,6 +11,7 @@ from scaler.worker_manager.cloud.child_command import (
     check_unit_requirements_support_telemetry,
     child_link_arguments,
     format_capabilities,
+    load_requirements_content,
     unit_environment,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
@@ -44,9 +45,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
         self._ecs_cluster = config.ecs_cluster
         self._ecs_task_image = config.ecs_task_image
-        self._ecs_python_requirements = config.ecs_python_requirements
-        check_unit_requirements_support_telemetry(self._ecs_python_requirements, config.worker_config)
-        self._ecs_python_version = config.ecs_python_version
+        self._requirements_content = load_requirements_content(config.python_worker_environment.requirements_txt)
+        check_unit_requirements_support_telemetry(self._requirements_content, config.worker_config)
+        self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
         self._ecs_task_memory = config.ecs_task_memory
@@ -152,8 +153,8 @@ class ECSWorkerProvisioner(UnitProvisioner):
                         "name": "scaler-container",
                         "environment": [
                             {"name": "COMMAND", "value": self._build_task_command(unit_id)},
-                            {"name": "PYTHON_REQUIREMENTS", "value": self._ecs_python_requirements},
-                            {"name": "PYTHON_VERSION", "value": self._ecs_python_version},
+                            {"name": "PYTHON_REQUIREMENTS", "value": self._requirements_content},
+                            {"name": "PYTHON_VERSION", "value": self._python_version},
                             *(
                                 {"name": name, "value": value}
                                 for name, value in unit_environment(self._worker_config).items()

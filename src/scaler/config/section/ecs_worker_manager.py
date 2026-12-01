@@ -3,6 +3,7 @@ from typing import ClassVar, List, Optional
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.python_worker_environment import PythonWorkerEnvironmentConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
@@ -38,10 +39,9 @@ class ECSWorkerManagerConfig(ConfigClass):
     ecs_task_image: str = dataclasses.field(
         default="public.ecr.aws/v4u8j8r6/scaler:latest", metadata=dict(help="Container image used for ECS tasks")
     )
-    ecs_python_requirements: str = dataclasses.field(
-        default="tomli;pargraph;parfun;pandas", metadata=dict(help="Python requirements string passed to the ECS task")
+    python_worker_environment: PythonWorkerEnvironmentConfig = dataclasses.field(
+        default_factory=PythonWorkerEnvironmentConfig
     )
-    ecs_python_version: str = dataclasses.field(default="3.12.11", metadata=dict(help="Python version for ECS task"))
     ecs_task_definition: str = dataclasses.field(
         default="scaler-task-definition", metadata=dict(help="ECS task definition")
     )
@@ -63,5 +63,9 @@ class ECSWorkerManagerConfig(ConfigClass):
             raise ValueError("ecs_task_definition cannot be an empty string.")
         if not self.ecs_task_image:
             raise ValueError("ecs_task_image cannot be an empty string.")
+        if not self.python_worker_environment.requirements_txt:
+            raise ValueError("--requirements-txt must be provided")
+        if not self.python_worker_environment.python_version:
+            raise ValueError("--python-version must be provided")
         if self.worker_manager_config.children_address is None:
             raise ValueError("children_address must be an address the provisioned resources can reach.")
