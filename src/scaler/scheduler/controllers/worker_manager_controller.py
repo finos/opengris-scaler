@@ -37,6 +37,9 @@ class _WorkerManagerHolder:
     last_seen_at: float  # time.monotonic() of last heartbeat
     capabilities: Dict[str, int]
     max_task_concurrency: int  # NO_LIMIT = unlimited
+    active_units: int
+    pending_units: int
+    draining_units: int
     last_desired_total: int = 0
 
 
@@ -84,6 +87,9 @@ class WorkerManagerController(Looper, Reporter):
                 last_seen_at=time.monotonic(),
                 capabilities=capabilities,
                 max_task_concurrency=heartbeat.maxTaskConcurrency,
+                active_units=heartbeat.activeUnits,
+                pending_units=heartbeat.pendingUnits,
+                draining_units=heartbeat.drainingUnits,
             )
             self._managers[manager_id] = holder
             self._source_to_manager[source] = holder
@@ -92,6 +98,9 @@ class WorkerManagerController(Looper, Reporter):
             holder.last_seen_at = time.monotonic()
             holder.capabilities = capabilities
             holder.max_task_concurrency = heartbeat.maxTaskConcurrency
+            holder.active_units = heartbeat.activeUnits
+            holder.pending_units = heartbeat.pendingUnits
+            holder.draining_units = heartbeat.drainingUnits
 
         await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
 
@@ -149,6 +158,9 @@ class WorkerManagerController(Looper, Reporter):
                     "max_task_concurrency": holder.max_task_concurrency,
                     "capabilities": caps_str,
                     "pending_workers": pending,
+                    "active_units": holder.active_units,
+                    "pending_units": holder.pending_units,
+                    "draining_units": holder.draining_units,
                 }
             )
 

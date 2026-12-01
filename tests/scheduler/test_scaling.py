@@ -483,7 +483,7 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         source = b"mgr-src"
         manager_id = WorkerManagerID(b"mgr-id")
         # Manager advertises only "cpu" capability.
-        heartbeat = WorkerManagerHeartbeat(maxTaskConcurrency=10, capabilities={"cpu": -1}, workerManagerID=manager_id)
+        heartbeat = _create_worker_manager_heartbeat(manager_id, max_task_concurrency=10, capabilities={"cpu": -1})
 
         # Generic (empty caps, wildcard) -> 2; gpu-only -> 4 (not servable); cpu-only -> 3 (servable).
         self.scaling_policy.get_scaling_commands.return_value = [
@@ -617,7 +617,12 @@ def _create_worker_manager_heartbeat(
     worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, capabilities: Optional[Dict[str, int]] = None
 ) -> WorkerManagerHeartbeat:
     return WorkerManagerHeartbeat(
-        maxTaskConcurrency=max_task_concurrency, capabilities=capabilities or {}, workerManagerID=worker_manager_id
+        maxTaskConcurrency=max_task_concurrency,
+        capabilities=capabilities or {},
+        workerManagerID=worker_manager_id,
+        activeUnits=0,
+        pendingUnits=0,
+        drainingUnits=0,
     )
 
 
