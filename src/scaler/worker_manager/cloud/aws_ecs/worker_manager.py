@@ -8,6 +8,7 @@ import boto3
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     check_unit_requirements_support_telemetry,
     child_link_arguments,
     format_capabilities,
@@ -55,6 +56,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._cloud_children_config = config.cloud_children_config
         self._worker_config = config.worker_config
+        self._drain_timeout_seconds = config.worker_manager_config.drain_timeout_seconds
 
         aws_session = boto3.Session(
             aws_access_key_id=config.aws_access_key_id,
@@ -106,7 +108,11 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
     def _build_task_command(self, unit_id: str) -> str:
         link_arguments = child_link_arguments(
-            self._children_address, self._cloud_children_config, unit_id, self._ecs_task_cpu
+            self._children_address,
+            self._cloud_children_config,
+            unit_id,
+            self._ecs_task_cpu,
+            self._drain_timeout_seconds,
         )
         command = (
             f"scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} "
@@ -198,6 +204,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return self._startup_timeout_seconds
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
 
 
 class ECSWorkerManager:

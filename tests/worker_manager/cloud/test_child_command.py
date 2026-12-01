@@ -9,6 +9,7 @@ from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
 from scaler.config.common.worker import WorkerConfig
+from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
     check_unit_requirements_support_telemetry,
@@ -57,6 +58,7 @@ class TestLoadRequirementsContent(unittest.TestCase):
 class TestChildLinkArguments(unittest.TestCase):
     BOUND_ADDRESS = "tcp://172.31.8.78:8518"
     ADVERTISED_ADDRESS = "tcp://34.228.81.179:8518"
+    DRAIN_TIMEOUT_SECONDS = 120
 
     def _arguments(self, advertised_children_address: Optional[str]) -> str:
         cloud_children_config = CloudChildrenConfig(
@@ -64,7 +66,13 @@ class TestChildLinkArguments(unittest.TestCase):
                 AddressConfig.from_string(advertised_children_address) if advertised_children_address else None
             )
         )
-        return child_link_arguments(AddressConfig.from_string(self.BOUND_ADDRESS), cloud_children_config, "unit-1", 4)
+        return child_link_arguments(
+            AddressConfig.from_string(self.BOUND_ADDRESS),
+            cloud_children_config,
+            "unit-1",
+            4,
+            self.DRAIN_TIMEOUT_SECONDS,
+        )
 
     def test_units_dial_advertised_children_address(self):
         """Units behind NAT dial the advertised address, not the address the manager binds."""
@@ -80,6 +88,17 @@ class TestChildLinkArguments(unittest.TestCase):
         """Behind 1:1 NAT, an advertised address naming port 0 takes the port the manager bound."""
         arguments = self._arguments("tcp://34.228.81.179:0")
         self.assertIn("--parent-address tcp://34.228.81.179:8518 ", arguments)
+
+    def __child_drain_timeout(self, drain_timeout_seconds: int) -> str:
+        arguments = child_link_arguments(
+            AddressConfig.from_string(self.BOUND_ADDRESS), CloudChildrenConfig(), "unit-1", 4, drain_timeout_seconds
+        )
+        return arguments.split("--drain-timeout-seconds ")[1]
+
+    def test_the_child_drains_with_the_parent_drain_timeout(self):
+        """The workers on a cloud resource get the configured drain timeout, whatever its value."""
+        for drain_timeout_seconds in (NO_LIMIT, 0, 20, 300):
+            self.assertEqual(self.__child_drain_timeout(drain_timeout_seconds), str(drain_timeout_seconds))
 
 
 class TestUnitEnvironment(unittest.TestCase):

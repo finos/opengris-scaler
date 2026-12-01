@@ -258,6 +258,7 @@ class WorkerManagerHeartbeat(BaseMessage):
     assignedTasks: int
     activeUnits: int
     pendingUnits: int
+    drainingUnits: int
 
 class WorkerManagerHeartbeatEcho(BaseMessage):
     forwardsTelemetry: bool
@@ -281,6 +282,8 @@ class ObjectInstruction(BaseMessage):
         clear = 2
 
 class WorkerDisconnectNotification(BaseMessage): ...
+class UnitShutdown(BaseMessage): ...
+class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class TelemetryBatch(BaseMessage):
     signal: TelemetryBatch.Signal
@@ -391,6 +394,8 @@ class Message(CapnpUnionStruct):
     workerManagerHeartbeatEcho: WorkerManagerHeartbeatEcho
     workerManagerCommand: WorkerManagerCommand
     workerDisconnectNotification: WorkerDisconnectNotification
+    unitShutdown: UnitShutdown
+    workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
     telemetryBatch: TelemetryBatch
 
 class ObjectRequestHeader(CapnpStruct):

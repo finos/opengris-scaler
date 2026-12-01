@@ -4,10 +4,16 @@ from typing import Dict, Optional
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
 from scaler.config.common.worker import WorkerConfig
-from scaler.config.constants import OTLP_ENDPOINT_ENV, OTLP_EXPORTER_ENV_PREFIX, OTLP_HEADERS_ENV
+from scaler.config.constants import (
+    OTLP_ENDPOINT_ENV,
+    OTLP_EXPORTER_ENV_PREFIX,
+    OTLP_HEADERS_ENV,
+    WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
+)
 from scaler.config.types.address import AddressConfig
 from scaler.utility.network_util import resolve_port_zero
 from scaler.utility.telemetry import is_export_configured, otel_environment, trace_context_environment
+from scaler.worker_manager.local_process import LOCAL_PROCESS_STOP_TIMEOUT_SECONDS
 
 # a requirement line that installs opengris-scaler with extras, e.g. "opengris-scaler[otel,aws]>=2.9"
 SCALER_REQUIREMENT_EXTRAS = re.compile(r"^\s*opengris[-_.]scaler\s*\[([^\]]*)\]", re.IGNORECASE)
@@ -16,6 +22,11 @@ TELEMETRY_EXTRAS = frozenset({"otel", "all"})
 # kept by a unit exporting to worker_otlp_endpoint: per-signal endpoints override it, certificates are local files
 UNIT_EXPORTER_SETTINGS = frozenset(
     {OTLP_HEADERS_ENV, "OTEL_EXPORTER_OTLP_TIMEOUT", "OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_PROTOCOL"}
+)
+
+# past its drain deadline, the parent waits for the child to notice the same deadline and stop each worker by force
+CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS = (
+    WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS + LOCAL_PROCESS_STOP_TIMEOUT_SECONDS
 )
 
 
@@ -43,7 +54,11 @@ def format_capabilities(capabilities: Dict[str, int]) -> str:
 
 
 def child_link_arguments(
-    children_address: AddressConfig, cloud_children_config: CloudChildrenConfig, unit_id: str, task_concurrency: int
+    children_address: AddressConfig,
+    cloud_children_config: CloudChildrenConfig,
+    unit_id: str,
+    task_concurrency: int,
+    drain_timeout_seconds: int,
 ) -> str:
     """The command line arguments that make a child native manager serve this manager as unit `unit_id`.
 
@@ -53,7 +68,12 @@ def child_link_arguments(
     parent_address = (
         children_address if advertised_address is None else resolve_port_zero(advertised_address, children_address)
     )
-    return f"--parent-address {parent_address} --unit-id {unit_id} --max-task-concurrency {task_concurrency}"
+    return (
+        f"--parent-address {parent_address} "
+        f"--unit-id {unit_id} "
+        f"--max-task-concurrency {task_concurrency} "
+        f"--drain-timeout-seconds {drain_timeout_seconds}"
+    )
 
 
 def unit_environment(worker_config: WorkerConfig) -> Dict[str, str]:

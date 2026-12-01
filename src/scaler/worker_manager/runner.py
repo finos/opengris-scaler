@@ -8,9 +8,11 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
     RELAY_SEND_INTERVAL_SECONDS,
+    WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
     WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
 )
+from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
 from scaler.io.mixins import AsyncBinder, AsyncConnector, ConnectorRemoteType, NetworkBackend
@@ -19,10 +21,12 @@ from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
     TelemetryBatch,
+    UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
     WorkerHeartbeatEcho,
     WorkerManagerCommand,
+    WorkerManagerDisconnectNotification,
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
 )
@@ -38,6 +42,7 @@ from scaler.utility.telemetry import (
     send_remaining_telemetry,
 )
 from scaler.utility.telemetry_forwarder import TelemetryForwarder
+from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count
 from scaler.worker_manager.mixins import UnitProvisioner
 from scaler.worker_manager.unit_controller import UnitController
@@ -50,6 +55,7 @@ class WorkerManagerRunner:
 
     Every link is a heartbeat and an echo. The runner answers each child manager heartbeat with the task concurrency
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
+    A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
     The provisioner is created once the children address is bound, so its units dial the port the binder got.
     """
 
@@ -81,6 +87,10 @@ class WorkerManagerRunner:
         self._security_config = security_config
         self._scale_down_cooldown_seconds = worker_manager_config.scale_down_cooldown_seconds
         self._unit_timeout_seconds = worker_manager_config.unit_timeout_seconds
+        self._drain_timeout_seconds = worker_manager_config.drain_timeout_seconds
+        self._parent_timeout_manager = VanillaTimeoutManager(
+            death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
+        )
 
         # relay to the parent when it forwards and this manager has no endpoint of its own, decided on its first echo
         self._telemetry_relay = telemetry_relay
@@ -140,6 +150,7 @@ class WorkerManagerRunner:
                 assignedTasks=status.assigned_tasks,
                 activeUnits=status.active_units,
                 pendingUnits=status.pending_units,
+                drainingUnits=status.draining_units,
             ),
             detached=True,
         )
@@ -157,15 +168,17 @@ class WorkerManagerRunner:
         # swallow_routine_errors=True: a manager serves many units, and a defect in one routine must not take the
         # whole fleet down with it.
         loops = [
-            create_async_loop_routine(self._connector_parent.routine, 0),
+            self._receive_from_parent(),
             create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True),
             create_async_loop_routine(self._send_heartbeat, self._heartbeat_interval_seconds),
+            create_async_loop_routine(self._parent_timeout_manager.routine, 1),
             create_async_loop_routine(self._relay_telemetry, RELAY_SEND_INTERVAL_SECONDS),
             create_async_loop_routine(
                 self._unit_controller.routine,
                 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
                 swallow_routine_errors=True,
             ),
+            self._quit_when_shut_down(),
         ]
 
         loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
@@ -174,10 +187,7 @@ class WorkerManagerRunner:
         except asyncio.CancelledError:
             pass
         except ymq.YMQException as e:
-            if e.code == ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd:
-                pass
-            else:
-                logger.exception(f"{self._ident!r}: failed with unhandled exception:\n{e}")
+            logger.exception(f"{self._ident!r}: failed with unhandled exception:\n{e}")
         except Exception:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
 
@@ -191,6 +201,7 @@ class WorkerManagerRunner:
             create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True)
         )
         try:
+            # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
             await self._unit_controller.terminate()
         finally:
             receiving.cancel()
@@ -210,15 +221,62 @@ class WorkerManagerRunner:
             self._provisioner,
             scale_down_cooldown_seconds=self._scale_down_cooldown_seconds,
             unit_timeout_seconds=self._unit_timeout_seconds,
+            drain_timeout_seconds=self._drain_timeout_seconds,
             restart_backoff_seconds=WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
         )
+
+    async def _receive_from_parent(self) -> None:
+        """Receive from the parent until it closes the link, then drain the fleet."""
+        try:
+            while True:
+                await self._connector_parent.routine()
+        except ymq.YMQException as e:
+            if e.code != ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd:
+                raise
+            logger.warning(f"{self._ident!r}: the parent closed the link, draining the fleet")
+            await self._begin_shutdown()
+
+    def _on_parent_timeout(self) -> None:
+        logger.warning(f"{self._ident!r}: no heartbeat echo from the parent, draining the fleet")
+        self._unit_controller.begin_shutdown()
+
+    async def _begin_shutdown(self) -> None:
+        """Drain the fleet, telling each reachable unit at once rather than on its next heartbeat."""
+        self._unit_controller.begin_shutdown()
+        await self._unit_controller.routine()
+
+        for unit_id in self._unit_controller.get_connected_unit_ids():
+            if self._unit_controller.is_unit_serving(unit_id):
+                continue
+
+            await self._binder_children.send(unit_id.encode(), UnitShutdown(), detached=True)
+
+    async def _quit_when_shut_down(self) -> None:
+        await self._unit_controller.wait_until_shut_down()
+
+        logger.info(f"{self._ident!r}: the fleet is gone, quitting")
+        await self._notify_parent_of_exit()
+        self._task.cancel()
+
+    async def _notify_parent_of_exit(self) -> None:
+        """Send the notification, but never let a parent that is gone block the exit."""
+        try:
+            await asyncio.wait_for(
+                self._connector_parent.send(WorkerManagerDisconnectNotification(), detached=False),
+                WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS,
+            )
+        except (ymq.YMQException, asyncio.TimeoutError) as e:
+            logger.warning(f"{self._ident!r}: could not notify the parent of exit, quitting anyway: {e!r}")
 
     async def _on_receive_parent(self, message: BaseMessage) -> None:
         try:
             if isinstance(message, WorkerManagerCommand):
                 await self._handle_command(message)
             elif isinstance(message, WorkerManagerHeartbeatEcho):
+                self._parent_timeout_manager.update_last_seen_time()
                 self._on_parent_echo(message)
+            elif isinstance(message, UnitShutdown):
+                await self._begin_shutdown()
             else:
                 logger.warning(f"Unknown action: received unrecognized message type {type(message).__name__!r}")
         except Exception:
@@ -263,20 +321,22 @@ class WorkerManagerRunner:
                 unit_id, self._provisioner.task_concurrency_per_unit(), message.queuedTasks + busy_processors
             )
             await self._binder_children.send(source, WorkerHeartbeatEcho(), detached=True)
+            if not self._unit_controller.is_unit_serving(unit_id):
+                await self._binder_children.send(source, UnitShutdown(), detached=True)
             return
 
         if isinstance(message, WorkerManagerHeartbeat):
             self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
             echo = WorkerManagerHeartbeatEcho(forwardsTelemetry=accepts_relayed_telemetry())
             await self._binder_children.send(source, echo, detached=True)
-            await self._binder_children.send(source, self._unit_command(), detached=True)
+            await self._binder_children.send(source, self._instruction_for(unit_id), detached=True)
             return
 
         if isinstance(message, TelemetryBatch):
             self._on_relayed_telemetry(message)
             return
 
-        if isinstance(message, WorkerDisconnectNotification):
+        if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):
             self._unit_controller.on_unit_disconnect(unit_id)
             await self._unit_controller.routine()  # reap the unit now, not on the next routine
             return
@@ -291,7 +351,10 @@ class WorkerManagerRunner:
             return
         buffer.put(TelemetryBatch.Signal(batch.signal), bytes(batch.payload))
 
-    def _unit_command(self) -> WorkerManagerCommand:
+    def _instruction_for(self, unit_id: str) -> BaseMessage:
+        if not self._unit_controller.is_unit_serving(unit_id):
+            return UnitShutdown()
+
         return WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[
                 WorkerManagerCommand.DesiredTaskConcurrencyRequest(

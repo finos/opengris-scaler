@@ -1,5 +1,6 @@
 import os
 
+from scaler.config.constants import NO_LIMIT
 from scaler.config.types.network_backend import NetworkBackendType
 
 # ==============
@@ -50,6 +51,9 @@ DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS = 10
 # minimum number of seconds after a scale-down request before a worker manager will honor it,
 # to avoid flapping under intermittent load. 0 disables the cooldown.
 DEFAULT_WORKER_MANAGER_SCALE_DOWN_COOLDOWN_SECONDS = 30
+
+# seconds a unit may take to finish its running tasks once told to drain, before its worker manager destroys it
+DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS = NO_LIMIT
 
 # a unit that sent no heartbeat for this long is lost: its worker manager destroys and replaces it
 DEFAULT_WORKER_MANAGER_UNIT_TIMEOUT_SECONDS = 60

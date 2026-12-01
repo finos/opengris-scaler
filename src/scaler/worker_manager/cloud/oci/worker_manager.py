@@ -12,6 +12,7 @@ from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConf
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     check_unit_requirements_support_telemetry,
     child_link_arguments,
     format_capabilities,
@@ -72,6 +73,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
     def startup_timeout_seconds(self) -> int:
         return self._config.cloud_children_config.unit_startup_timeout_seconds
 
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
+
     async def _start_instance(self, unit_id: str) -> Optional[str]:
         config = self._config
         container_instance_config = config.container_instance_config
@@ -79,9 +83,16 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
         worker_config = config.worker_config
         scheduler_address = str(config.worker_manager_config.effective_worker_scheduler_address)
         requirements_content = load_requirements_content(config.python_worker_environment.requirements_txt)
+        link_arguments = child_link_arguments(
+            self._children_address,
+            config.cloud_children_config,
+            unit_id,
+            num_workers,
+            config.worker_manager_config.drain_timeout_seconds,
+        )
 
         command = f"""scaler_worker_manager baremetal_native {scheduler_address!r} \
-{child_link_arguments(self._children_address, config.cloud_children_config, unit_id, num_workers)} \
+{link_arguments} \
 --worker-type OCI_RAW \
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \

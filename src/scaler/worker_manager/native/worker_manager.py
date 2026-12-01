@@ -5,6 +5,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.utility.telemetry import accepts_relayed_telemetry, inject_trace_context
 from scaler.worker.worker import Worker
 from scaler.worker_manager.local_process import (
+    LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
     local_children_address,
     stop_local_process,
@@ -87,6 +88,9 @@ class NativeWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS
 
 
 class NativeWorkerManager:
