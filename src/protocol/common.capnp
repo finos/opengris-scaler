@@ -45,6 +45,18 @@ struct TraceContext {
     baggage @2 :Text;
 }
 
+struct TelemetryBatch {
+    # one OTLP export request, protobuf-encoded, from a process that relays its telemetry through the scheduler
+    signal @0 :Signal;
+    payload @1 :Data;
+
+    enum Signal {
+        traces @0;
+        metrics @1;
+        logs @2;
+    }
+}
+
 struct ObjectMetadata {
     objectIds @0 :List(Data);
     objectTypes @1 :List(ObjectContentType);

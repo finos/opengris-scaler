@@ -233,18 +233,6 @@ struct InformationResponse {
     response @0 :Data;
 }
 
-struct TelemetryBatch {
-    # one OTLP export request, protobuf-encoded, from a process that relays its telemetry through the scheduler
-    signal @0 :Signal;
-    payload @1 :Data;
-
-    enum Signal {
-        traces @0;
-        metrics @1;
-        logs @2;
-    }
-}
-
 struct Message {
     union {
         task @0 :Task;
@@ -288,6 +276,6 @@ struct Message {
         unitShutdown @27 :UnitShutdown;
         workerManagerDisconnectNotification @28 :WorkerManagerDisconnectNotification;
 
-        telemetryBatch @29 :TelemetryBatch;
+        telemetryBatch @29 :CommonType.TelemetryBatch;
     }
 }

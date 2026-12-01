@@ -9,7 +9,7 @@
 #include "opentelemetry/sdk/logs/exporter.h"
 #include "opentelemetry/sdk/metrics/push_metric_exporter.h"
 #include "opentelemetry/sdk/trace/exporter.h"
-#include "protocol/message.capnp.h"
+#include "protocol/common.capnp.h"
 
 namespace scaler {
 namespace object_storage {

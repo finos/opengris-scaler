@@ -4,7 +4,6 @@ using Cxx = import "/capnp/c++.capnp";
 $Cxx.namespace("scaler::protocol");
 
 using CommonType = import "common.capnp";
-using Message = import "message.capnp";
 
 struct ObjectRequestHeader {
     objectID @0: ObjectID; # 32 bytes
@@ -74,6 +73,6 @@ struct ObjectResponseHeader {
 }
 
 struct TelemetryBatchList {
-    batches @0: List(Message.TelemetryBatch);
+    batches @0: List(CommonType.TelemetryBatch);
     relays @1: Bool; # false: the server exports by itself, or not at all, so the scheduler stops pulling
 }
