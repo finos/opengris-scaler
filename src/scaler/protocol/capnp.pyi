@@ -433,6 +433,7 @@ class ObjectResponseHeader(CapnpStruct):
 
 class TelemetryBatchList(CapnpStruct):
     batches: List[TelemetryBatch]
+    relays: bool
 
 def get_module_descriptor(module_name: str) -> Any: ...
 def message_to_bytes(variant_name: str, inner: Any) -> bytes: ...

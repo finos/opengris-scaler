@@ -357,7 +357,9 @@ void ObjectStorageServer::processTelemetryGetRequest(std::shared_ptr<Client> cli
     }
 
     capnp::MallocMessageBuilder builder;
-    auto batches = builder.initRoot<scaler::protocol::TelemetryBatchList>().initBatches(taken.batches.size());
+    auto batchList = builder.initRoot<scaler::protocol::TelemetryBatchList>();
+    batchList.setRelays(_telemetry->relays());
+    auto batches = batchList.initBatches(taken.batches.size());
     for (size_t batch_i = 0; batch_i < taken.batches.size(); ++batch_i) {
         const auto& batch = taken.batches[batch_i];
         batches[batch_i].setSignal(batch.signal);

@@ -316,6 +316,11 @@ void ObjectStorageTelemetry::install(std::shared_ptr<RelayBuffer> relayBuffer)
     _logger = _loggerProvider->GetLogger(loggerName, loggerName);
 }
 
+bool ObjectStorageTelemetry::relays() const
+{
+    return _config && !_config->exportsDirectly;
+}
+
 bool ObjectStorageTelemetry::isRecording() const
 {
     return _tracer != nullptr;

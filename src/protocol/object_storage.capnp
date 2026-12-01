@@ -75,4 +75,5 @@ struct ObjectResponseHeader {
 
 struct TelemetryBatchList {
     batches @0: List(Message.TelemetryBatch);
+    relays @1: Bool; # false: the server exports by itself, or not at all, so the scheduler stops pulling
 }

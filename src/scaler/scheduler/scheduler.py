@@ -92,6 +92,8 @@ class Scheduler:
         self._information_controller = VanillaInformationController(config_controller=self._config_controller)
         self._event_loop_lag_monitor = EventLoopLagMonitor()
         self._telemetry_forwarder = TelemetryForwarder()
+        # until the object storage server answers that it exports by itself, or not at all
+        self._object_storage_relays = True
         self._worker_manager_controller = WorkerManagerController(
             config_controller=self._config_controller, scaling_policy=self._scaling_policy
         )
@@ -275,6 +277,9 @@ class Scheduler:
 
     async def __relay_object_storage_telemetry(self) -> None:
         """Forward the telemetry the object storage server buffered; the first pull makes it start recording."""
+        if not self._object_storage_relays:
+            return
+
         # not wait_for, as in routine_storage_totals: before Python 3.12 it can drop a cancel
         request = asyncio.ensure_future(self._connector_storage.take_telemetry())
         try:
@@ -286,12 +291,16 @@ class Scheduler:
         if not done:
             return
         try:
-            batches = request.result()
+            answer = request.result()
         except ObjectStorageException:
             return
 
-        for batch in batches:
+        for batch in answer.batches:
             self._telemetry_forwarder.forward(batch)
+
+        if not answer.relays:
+            self._object_storage_relays = False
+            logger.info("the object storage server does not relay its telemetry: no longer pulling it")
 
     async def get_loops(self, on_ready: Optional[Callable[[BoundSchedulerAddresses], None]] = None) -> None:
         await self.__initialize_network()

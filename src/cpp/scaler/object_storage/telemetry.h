@@ -88,6 +88,9 @@ public:
 
     bool isRecording() const;
 
+    // False when the server exports by itself, or not at all: nothing will ever be buffered for the scheduler.
+    bool relays() const;
+
 private:
     std::optional<TelemetryConfig> _config;
     scaler::ymq::Logger::LoggingLevel _logLevel;

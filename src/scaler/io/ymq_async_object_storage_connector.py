@@ -1,13 +1,13 @@
 import asyncio
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncObjectStorageConnector, ObjectStorageTotals
 from scaler.io.ymq import Bytes, ConnectorSocket, IOContext, YMQException
 from scaler.io.ymq.utils import to_tls_config
-from scaler.protocol.capnp import ObjectRequestHeader, ObjectResponseHeader, TelemetryBatch, TelemetryBatchList
+from scaler.protocol.capnp import ObjectRequestHeader, ObjectResponseHeader, TelemetryBatchList
 from scaler.protocol.helpers import from_capnp_object_id, to_capnp_object_id
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ObjectID
@@ -141,8 +141,11 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         finally:
             self._pending_info_request = None
 
-    async def take_telemetry(self) -> List[TelemetryBatch]:
-        """The telemetry the storage server buffered to relay. One request may be in flight, as for info_get_total."""
+    async def take_telemetry(self) -> TelemetryBatchList:
+        """The telemetry the storage server buffered to relay, and whether it relays at all.
+
+        One request may be in flight, as for info_get_total.
+        """
         if self._pending_telemetry_request is not None:
             raise ObjectStorageException("a telemetry-get request is already in flight.")
 
@@ -161,7 +164,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
             logger.warning("unrequested telemetry-get response.")
             return
 
-        pending.set_result(list(TelemetryBatchList.from_bytes(payload).batches))
+        pending.set_result(TelemetryBatchList.from_bytes(payload))
 
     def __answer_info_request(self, payload: bytes) -> None:
         pending = self._pending_info_request
