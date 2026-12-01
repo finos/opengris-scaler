@@ -3,16 +3,17 @@
 Instrumentation calls the OpenTelemetry API everywhere; the API is a no-op until `configure_telemetry` installs the SDK.
 """
 
+import contextlib
 import dataclasses
 import enum
 import logging
 import os
 import socket
 import uuid
-from typing import Any, Awaitable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Dict, Generator, List, Optional, Tuple
 
 from opentelemetry import propagate
-from opentelemetry.context import Context
+from opentelemetry.context import Context, attach, detach
 
 from scaler.about import __version__
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -147,6 +148,16 @@ def extract_trace_context(trace_context: TraceContext) -> Context:
         BAGGAGE_HEADER: trace_context.baggage,
     }
     return propagate.extract({header: value for header, value in headers.items() if value})
+
+
+@contextlib.contextmanager
+def attached(context: Context) -> Generator[None, None, None]:
+    """Make `context` current inside the block, so the log records and spans there belong to its trace."""
+    token = attach(context)
+    try:
+        yield
+    finally:
+        detach(token)
 
 
 def otel_environment() -> Dict[str, str]:

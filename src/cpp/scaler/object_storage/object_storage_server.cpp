@@ -94,6 +94,8 @@ void ObjectStorageServer::processRequests(std::function<bool()> running)
     Identity lastMessageIdentity;
     std::map<Identity, FullRequest> identityToFullRequest;
     while (true) {
+        // what the loop logs before dispatching a request belongs to no request
+        _telemetry->setCurrentRequest(RequestTiming {});
         try {
             auto invalids = std::ranges::remove_if(_pendingSendMessageFuts, [](const auto& x) { return !x.valid(); });
             _pendingSendMessageFuts.erase(invalids.begin(), invalids.end());
@@ -188,6 +190,7 @@ void ObjectStorageServer::processRequests(std::function<bool()> running)
             identityToFullRequest.erase(identity);
             auto client = std::make_shared<Client>(identity);
             _telemetry->startRequest(request.header, request.timing);
+            _telemetry->setCurrentRequest(request.timing);
 
             switch (request.header.requestType) {
                 case ObjectRequestType::SET_OBJECT: {

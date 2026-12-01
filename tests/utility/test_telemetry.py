@@ -23,7 +23,7 @@ from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
-from tests.utility.otlp_receiver import OTLPReceiver
+from tests.utility.otlp_receiver import OTLPReceiver, ReceivedLog
 from tests.utility.utility import logging_test_name
 from tests.worker_manager.test_nesting import UNIT_ID, _FakeParent
 
@@ -80,6 +80,10 @@ def nested_submit(address: str) -> str:
 
 def failing_work() -> None:
     raise ValueError("task failed on purpose")
+
+
+def kill_own_processor() -> None:
+    os._exit(1)
 
 
 def assert_object_storage_telemetry(test: unittest.TestCase, receiver: OTLPReceiver, relayed: bool) -> None:
@@ -261,6 +265,25 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(worker_queued.parent_span_id, worker_task.span_id)
         self.assertLessEqual(scheduler_queued.end_time_unix_nano, worker_task.start_time_unix_nano)
         self.assertLessEqual(worker_queued.end_time_unix_nano, execute.start_time_unix_nano)
+
+    def test_the_worker_logs_a_processor_death_in_the_trace_of_the_task_it_ran(self) -> None:
+        """The record of a processor dying with a task carries that task's trace, so the trace shows why it failed."""
+        with Client(address=self.cluster.get_address()) as client:
+            with self.assertRaises(Exception):
+                client.submit(kill_own_processor).result()
+
+        def death_records() -> List[ReceivedLog]:
+            return [
+                log for log in self.receiver.logs if "] died: " in str(log.body) and log.service_name == "scaler-worker"
+            ]
+
+        wait_for(lambda: bool(death_records()), "the worker's processor death record")
+        wait_for(lambda: bool(self.receiver.spans_named("scaler.worker.task")), "the worker task span")
+
+        (worker_task,) = self.receiver.spans_named("scaler.worker.task")
+        (death,) = death_records()
+        self.assertEqual(death.record.trace_id, worker_task.span.trace_id)
+        self.assertEqual(death.record.span_id, worker_task.span.span_id)
 
     def test_failed_task_spans_record_the_error(self) -> None:
         """A task that raises ends its processor and scheduler spans with an error status."""

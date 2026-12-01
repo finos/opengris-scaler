@@ -67,6 +67,9 @@ public:
     // Starts the span of a request that carries a trace context, from when it arrived.
     void startRequest(const ObjectRequestHeader& header, RequestTiming& timing);
 
+    // The request whose span the log records belong to until the next call; an untraced request clears it.
+    void setCurrentRequest(const RequestTiming& timing);
+
     // Records an answered request, and ends its span.
     void endRequest(const ObjectRequestHeader& header, RequestTiming& timing, uint64_t payloadBytes);
 
@@ -87,6 +90,9 @@ public:
     RelayBuffer::Taken takeRelayed();
 
     bool isRecording() const;
+
+    // Hands every finished span, metric, and log record to the exporters.
+    void flush();
 
     // False when the server exports by itself, or not at all: nothing will ever be buffered for the scheduler.
     bool relays() const;
@@ -111,6 +117,7 @@ private:
 
     opentelemetry::nostd::shared_ptr<opentelemetry::trace::Tracer> _tracer;
     opentelemetry::nostd::shared_ptr<opentelemetry::logs::Logger> _logger;
+    opentelemetry::trace::SpanContext _currentRequest {opentelemetry::trace::SpanContext::GetInvalid()};
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<uint64_t>> _requests;
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<uint64_t>> _requestBytes;
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>> _requestDuration;

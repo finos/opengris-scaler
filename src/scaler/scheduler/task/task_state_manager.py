@@ -98,6 +98,11 @@ class TaskStateManager:
         record = self._task_id_to_record.get(task_id)
         return None if record is None else record.state_machine
 
+    def context(self, task_id: TaskID) -> Context:
+        """The context of the task's span, with the client's baggage; empty for a task the manager does not hold."""
+        record = self._task_id_to_record.get(task_id)
+        return Context() if record is None else record.context
+
     def trace_context_field(self, task_id: TaskID) -> Dict[str, TraceContext]:
         """The `traceContext` field a worker receives with the task, so its spans nest under the task span."""
         record = self._task_id_to_record.get(task_id)

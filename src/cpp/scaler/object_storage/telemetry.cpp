@@ -159,7 +159,12 @@ ObjectStorageTelemetry::ObjectStorageTelemetry(
 
 ObjectStorageTelemetry::~ObjectStorageTelemetry()
 {
-    // flushed into the exporters; a relaying server's last batches stay in its buffer, as nobody pulls them anymore
+    // a relaying server's last batches stay in its buffer, as nobody pulls them anymore
+    flush();
+}
+
+void ObjectStorageTelemetry::flush()
+{
     if (_tracerProvider) {
         _tracerProvider->ForceFlush();
     }
@@ -197,6 +202,11 @@ void ObjectStorageTelemetry::startRequest(const ObjectRequestHeader& header, Req
             timing.span->SetAttribute(key, value);
             return true;
         });
+}
+
+void ObjectStorageTelemetry::setCurrentRequest(const RequestTiming& timing)
+{
+    _currentRequest = timing.span ? timing.span->GetContext() : opentelemetry::trace::SpanContext::GetInvalid();
 }
 
 void ObjectStorageTelemetry::endRequest(const ObjectRequestHeader& header, RequestTiming& timing, uint64_t payloadBytes)
@@ -328,7 +338,7 @@ bool ObjectStorageTelemetry::isRecording() const
 
 void ObjectStorageTelemetry::emitLog(scaler::ymq::Logger::LoggingLevel level, const std::string& message)
 {
-    _logger->EmitLogRecord(severity(level), message);
+    _logger->EmitLogRecord(severity(level), message, _currentRequest);
 }
 
 void ObjectStorageTelemetry::addGauge(

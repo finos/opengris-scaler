@@ -249,6 +249,7 @@ Logs
 ----
 
 - Every process exports the records of the ``scaler`` logger at its configured logging level; the object storage server exports its own log records the same way.
+- A record logged while a span is current carries its trace and span ID: the scheduler's and worker's records about a task carry the task's span, and the object storage server's records while it answers a traced request carry that request's span.
 - The scheduler's lifecycle records carry an ``event.name`` attribute and the IDs involved:
 
   - ``scaler.worker.connected``, ``scaler.worker.draining``, ``scaler.worker.disconnected`` (with ``scaler.worker.disconnect_reason``)
