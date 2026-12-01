@@ -35,7 +35,7 @@ class TelemetryForwarder:
         }
 
         # a None entry stops the thread
-        self._queue: "queue.Queue[Optional[Tuple[str, bytes]]]" = queue.Queue(maxsize=FORWARD_QUEUE_CAPACITY)
+        self._queue: queue.Queue[Optional[Tuple[str, bytes]]] = queue.Queue(maxsize=FORWARD_QUEUE_CAPACITY)
         self._thread: Optional[threading.Thread] = None
 
         self._dropped = 0

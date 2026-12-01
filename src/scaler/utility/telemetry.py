@@ -48,9 +48,6 @@ _installed_sdk: Optional[Any] = None
 # where a relaying process's exporters put their requests, for the process to send to its parent
 _relay_buffer: Optional[TelemetryRelayBuffer] = None
 
-# a process with no endpoint of its own, kept until its parent says whether it forwards: see relay_to_parent()
-_deferred_service: Optional[Tuple["TelemetryService", str]] = None
-
 
 class ServiceName(enum.Enum):
     SCHEDULER = "scaler-scheduler"
@@ -68,6 +65,10 @@ class TelemetryService:
     relay: bool = False  # the parent forwards, so without an endpoint of its own the process relays to it
     # replaces OTEL_EXPORTER_OTLP_ENDPOINT for this process, and so for the processes it starts
     otlp_endpoint: Optional[str] = None
+
+
+# a process with no endpoint of its own, kept until its parent says whether it forwards: see relay_to_parent()
+_deferred_service: Optional[Tuple[TelemetryService, str]] = None
 
 
 def worker_manager_service(worker_manager_config: WorkerManagerConfig, unit_id: Optional[str]) -> TelemetryService:

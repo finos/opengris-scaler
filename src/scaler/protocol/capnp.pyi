@@ -283,7 +283,7 @@ class ObjectInstruction(BaseMessage):
 class WorkerDisconnectNotification(BaseMessage): ...
 
 class TelemetryBatch(BaseMessage):
-    signal: "TelemetryBatch.Signal"
+    signal: TelemetryBatch.Signal
     payload: bytes
 
     class Signal(IntEnum):
