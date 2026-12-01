@@ -331,7 +331,8 @@ elseif ($dependency -eq "opentelemetry_cpp")
     {
         extractTarGz $OPENTELEMETRY_CPP_FOLDER_NAME
         extractTarGz $OPENTELEMETRY_PROTO_FOLDER_NAME
-        $protoPath = (Resolve-Path "$THIRD_PARTY_COMPILED\$OPENTELEMETRY_PROTO_FOLDER_NAME").Path
+        # forward slashes: opentelemetry-cpp writes the path into CMake code, where "\a" in "D:\a\..." is an escape
+        $protoPath = (Resolve-Path "$THIRD_PARTY_COMPILED\$OPENTELEMETRY_PROTO_FOLDER_NAME").Path -replace '\\', '/'
         # only the SDK and the OTLP/HTTP exporter; the proto sources come from the tarball, not a git clone
         cmakeCompile $OPENTELEMETRY_CPP_FOLDER_NAME `
             @("-DOTELCPP_PROTO_PATH=$protoPath", "-DWITH_OTLP_HTTP=ON", "-DWITH_OTLP_GRPC=OFF", "-DWITH_OTLP_FILE=OFF",
