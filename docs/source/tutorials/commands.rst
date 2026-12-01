@@ -529,7 +529,8 @@ Arguments (shared by all subcommands)
      - No
      - ``--otlp-endpoint``
      - OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local or in cloud
-       units, e.g. the collector's address as the units reach it through NAT (see :doc:`telemetry`).
+       units, e.g. the collector's address as the units reach it through NAT; cloud units then also get the worker
+       manager's ``OTEL_EXPORTER_OTLP_HEADERS`` (see :ref:`telemetry-cloud-units`).
    * - ``-it``, ``--io-threads``
      - No
      - ``1``

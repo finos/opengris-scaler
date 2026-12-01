@@ -4,7 +4,7 @@ from typing import Dict, Optional
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
 from scaler.config.common.worker import WorkerConfig
-from scaler.config.constants import OTLP_ENDPOINT_ENV
+from scaler.config.constants import OTLP_ENDPOINT_ENV, OTLP_EXPORTER_ENV_PREFIX, OTLP_HEADERS_ENV
 from scaler.config.types.address import AddressConfig
 from scaler.utility.network_util import resolve_port_zero
 from scaler.utility.telemetry import is_export_configured, otel_environment, trace_context_environment
@@ -12,6 +12,12 @@ from scaler.utility.telemetry import is_export_configured, otel_environment, tra
 # a requirement line that installs opengris-scaler with extras, e.g. "opengris-scaler[otel,aws]>=2.9"
 SCALER_REQUIREMENT_EXTRAS = re.compile(r"^\s*opengris[-_.]scaler\s*\[([^\]]*)\]", re.IGNORECASE)
 TELEMETRY_EXTRAS = frozenset({"otel", "all"})
+
+# the exporter settings a unit exporting to worker_otlp_endpoint keeps: per-signal endpoints would override that
+# endpoint, and certificate paths name files on this manager's host
+UNIT_EXPORTER_SETTINGS = frozenset(
+    {OTLP_HEADERS_ENV, "OTEL_EXPORTER_OTLP_TIMEOUT", "OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_PROTOCOL"}
+)
 
 
 def load_requirements_content(requirements_txt: str) -> str:
@@ -53,14 +59,18 @@ def child_link_arguments(
 
 def unit_environment(worker_config: WorkerConfig) -> Dict[str, str]:
     """The environment a unit starts with: this manager's OpenTelemetry settings, and the trace of the unit create
-    starting it, so the unit's manager and workers export the same way and join the scale-up trace.
+    starting it, so the unit's manager and workers sample, batch, and describe telemetry the same way.
 
-    Not this manager's endpoint, which a unit may not reach: a unit relays to this manager, unless worker_otlp_endpoint
-    gives it one of its own."""
+    A unit relays to this manager and gets none of its OTEL_EXPORTER_OTLP_ settings, unless worker_otlp_endpoint makes
+    it export: then it exports there with UNIT_EXPORTER_SETTINGS."""
     environment = {**otel_environment(), **trace_context_environment()}
-    environment.pop(OTLP_ENDPOINT_ENV, None)
-    if worker_config.worker_otlp_endpoint is not None:
-        environment[OTLP_ENDPOINT_ENV] = worker_config.worker_otlp_endpoint
+    exporter_names = [name for name in environment if name.startswith(OTLP_EXPORTER_ENV_PREFIX)]
+    exporter_settings = {name: environment.pop(name) for name in exporter_names}
+    if worker_config.worker_otlp_endpoint is None:
+        return environment
+
+    environment.update({name: value for name, value in exporter_settings.items() if name in UNIT_EXPORTER_SETTINGS})
+    environment[OTLP_ENDPOINT_ENV] = worker_config.worker_otlp_endpoint
     return environment
 
 

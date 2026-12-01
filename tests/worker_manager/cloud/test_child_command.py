@@ -20,6 +20,19 @@ from scaler.worker_manager.cloud.child_command import (
 CREATE_UNIT_TRACE_ID = 0x0123456789ABCDEF0123456789ABCDEF
 CREATE_UNIT_SPAN_ID = 0x0123456789ABCDEF
 
+MANAGER_EXPORTER_ENVIRONMENT = {
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://10.0.0.9:4318",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://10.0.0.9:4318/v1/traces",
+    "OTEL_EXPORTER_OTLP_HEADERS": "authorization=Bearer token",
+    "OTEL_EXPORTER_OTLP_TRACES_HEADERS": "authorization=Bearer traces-token",
+    "OTEL_EXPORTER_OTLP_CERTIFICATE": "/etc/collector/ca.pem",
+    "OTEL_EXPORTER_OTLP_CLIENT_KEY": "/etc/collector/client.key",
+    "OTEL_EXPORTER_OTLP_TIMEOUT": "5000",
+    "OTEL_EXPORTER_OTLP_COMPRESSION": "gzip",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_TRACES_SAMPLER": "parentbased_always_on",
+}
+
 
 class TestLoadRequirementsContent(unittest.TestCase):
     def test_returns_literal_string(self):
@@ -97,6 +110,31 @@ class TestUnitEnvironment(unittest.TestCase):
         worker_config = WorkerConfig(worker_otlp_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}, clear=True):
             self.assertEqual(unit_environment(worker_config)["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://203.0.113.7:4318")
+
+    def test_a_relaying_unit_gets_no_collector_address_or_credentials(self):
+        """A relaying unit never reads the exporter settings, so the collector token stays with the manager."""
+        with mock.patch.dict(os.environ, MANAGER_EXPORTER_ENVIRONMENT, clear=True):
+            environment = unit_environment(WorkerConfig())
+
+        self.assertEqual(environment, {"OTEL_TRACES_SAMPLER": "parentbased_always_on"})
+
+    def test_an_exporting_unit_gets_the_collectors_credentials_and_transport_but_not_the_managers_addresses(self):
+        """worker_otlp_endpoint is the manager's collector seen from the unit: same credentials, other address."""
+        worker_config = WorkerConfig(worker_otlp_endpoint="http://203.0.113.7:4318")
+        with mock.patch.dict(os.environ, MANAGER_EXPORTER_ENVIRONMENT, clear=True):
+            environment = unit_environment(worker_config)
+
+        self.assertEqual(
+            environment,
+            {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "http://203.0.113.7:4318",
+                "OTEL_EXPORTER_OTLP_HEADERS": "authorization=Bearer token",
+                "OTEL_EXPORTER_OTLP_TIMEOUT": "5000",
+                "OTEL_EXPORTER_OTLP_COMPRESSION": "gzip",
+                "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+                "OTEL_TRACES_SAMPLER": "parentbased_always_on",
+            },
+        )
 
     def test_a_unit_started_outside_a_trace_gets_no_trace_context(self):
         with mock.patch.dict(os.environ, {}, clear=True):
