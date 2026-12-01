@@ -168,8 +168,9 @@ class WorkerManagerRunner:
             ),
         ]
 
+        loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
         try:
-            await asyncio.gather(*loops)
+            await asyncio.gather(*loop_tasks)
         except asyncio.CancelledError:
             pass
         except ymq.YMQException as e:
@@ -180,8 +181,15 @@ class WorkerManagerRunner:
         except Exception:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
 
+        # gather re-raises the first error but leaves the other loops running: stop them before the units stop
+        for loop_task in loop_tasks:
+            loop_task.cancel()
+        await asyncio.gather(*loop_tasks, return_exceptions=True)
+
         # keep receiving while the units stop, so the telemetry they send on the way out is relayed or exported
-        receiving = asyncio.ensure_future(create_async_loop_routine(self._binder_children.routine, 0))
+        receiving = asyncio.ensure_future(
+            create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True)
+        )
         try:
             await self._unit_controller.terminate()
         finally:

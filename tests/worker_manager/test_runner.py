@@ -32,6 +32,8 @@ from scaler.worker_manager.runner import WorkerManagerRunner
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 4
+RECEIVE_SECONDS = 0.01
+UNITS_STOP_SECONDS = 0.1
 
 
 class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
@@ -179,6 +181,88 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         binder.send.assert_awaited_once()
         self.assertEqual(binder.send.call_args.args[0], b"unit-1")
         self.assertIsInstance(binder.send.call_args.args[1], WorkerHeartbeatEcho)
+
+
+class _LostParentConnector:
+    """A parent connector whose scheduler goes away right after the loops start."""
+
+    send = AsyncMock()
+    connect = AsyncMock()
+
+    async def routine(self) -> None:
+        await asyncio.sleep(RECEIVE_SECONDS)
+        raise ConnectionError("the scheduler went away")
+
+
+class _ReceiveCountingBinder:
+    """A children binder that counts the loops receiving on it at once."""
+
+    address = AddressConfig.from_string("tcp://127.0.0.1:2")
+    bind = AsyncMock()
+    send = AsyncMock()
+
+    def __init__(self) -> None:
+        self.receivers = 0
+        self.most_receivers = 0
+        self.receive_calls = 0
+
+    async def routine(self) -> None:
+        self.receivers += 1
+        self.receive_calls += 1
+        self.most_receivers = max(self.most_receivers, self.receivers)
+        try:
+            await asyncio.sleep(RECEIVE_SECONDS)
+        finally:
+            self.receivers -= 1
+
+
+class TestWorkerManagerShutdown(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+        provisioner = MagicMock(spec=UnitProvisioner)
+        provisioner.max_units.return_value = 4
+        provisioner.task_concurrency_per_unit.return_value = 1
+        self.runner = WorkerManagerRunner(
+            name="test_runner",
+            worker_manager_config=WorkerManagerConfig(
+                scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+                worker_manager_id=WorkerManagerID(b"mgr"),
+            ),
+            heartbeat_interval_seconds=5,
+            capabilities={},
+            create_provisioner=lambda _children_address: provisioner,
+            children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
+            telemetry_relay=True,
+        )
+
+        self.binder = _ReceiveCountingBinder()
+
+        async def initialize_network() -> None:
+            self.runner._connector_parent = _LostParentConnector()  # type: ignore[assignment]
+            self.runner._binder_children = self.binder  # type: ignore[assignment]
+
+        self.runner._initialize_network = initialize_network  # type: ignore[method-assign]
+        self.runner._register_signal = MagicMock()  # type: ignore[method-assign]
+
+    async def test_a_lost_scheduler_leaves_one_receiver_while_units_stop_and_none_after(self) -> None:
+        async def terminate() -> None:
+            await asyncio.sleep(UNITS_STOP_SECONDS)
+
+        create_unit_controller = self.runner._create_unit_controller
+
+        def create_unit_controller_stopping_slowly(children_address: AddressConfig) -> None:
+            create_unit_controller(children_address)
+            self.runner._unit_controller.terminate = terminate  # type: ignore[method-assign]
+
+        self.runner._create_unit_controller = create_unit_controller_stopping_slowly  # type: ignore[method-assign]
+
+        await self.runner._get_loops()
+        receive_calls_at_return = self.binder.receive_calls
+        await asyncio.sleep(UNITS_STOP_SECONDS)
+
+        self.assertEqual(self.binder.most_receivers, 1)
+        self.assertEqual(self.binder.receive_calls, receive_calls_at_return)
 
 
 class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
