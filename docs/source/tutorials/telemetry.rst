@@ -182,6 +182,9 @@ A worker manager reconciles its units toward the desired task concurrency on its
     scaler.worker_manager.create_unit            a cloud unit's manager starting its worker, linked to the create_unit
     └─ scaler.worker.start                       that started the unit
 
+    scaler.worker_manager.drain_unit             links to the decision; from shedding one unit to its drain ending
+    scaler.worker_manager.destroy_unit           links to the decision; one call that destroys the unit
+
 - ``scaler.scheduler.scaling_decision`` carries ``scaler.worker_manager.id``, ``scaler.worker_manager.desired_task_concurrency``, and ``scaler.worker_manager.previous_task_concurrency``.
 - ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised or the unit stopped before its first heartbeat.
 - ``scaler.worker.start`` ends with an error status when the worker exits before it reaches the scheduler.
@@ -189,8 +192,10 @@ A worker manager reconciles its units toward the desired task concurrency on its
 - A cloud worker manager starts each unit with ``TRACEPARENT`` set to the ``create_unit`` span that started it, and the unit's manager links its own ``create_unit`` spans to it.
 - A cloud unit's ``create_unit`` span covers its cloud API calls, its boot, and its manager starting a worker; the time before its manager's ``create_unit`` span starts is the API calls and the boot.
 - Each call that destroys a unit is a ``scaler.worker_manager.destroy_unit`` span, carrying ``scaler.unit.id`` and ending with an error status when the call raised; a retried destroy gets another.
-- A unit shed to scale down links its ``destroy_unit`` to the ``scaling_decision`` that lowered the desired concurrency; the destroy follows after ``--scale-down-cooldown-seconds``.
-- A unit destroyed because it was lost, because it exited, or because its manager is stopping has no link.
+- A unit shed to scale down drains first: ``scaler.worker_manager.drain_unit``, carrying ``scaler.unit.id``, lasts from the shed, after ``--scale-down-cooldown-seconds``, until the unit leaves the drain.
+- ``drain_unit`` ends with an error status when the drain did not finish: past ``--drain-timeout-seconds``, the unit went silent, or its manager destroyed it first.
+- A shed unit links its ``drain_unit`` and ``destroy_unit`` to the ``scaling_decision`` that lowered the desired concurrency.
+- A unit drained or destroyed because it was lost, because it exited, or because its manager is shutting down has no link.
 - A worker manager spans each AWS API call boto3 makes (ECS, ORB AWS EC2), such as ``EC2.DescribeInstances``, under the ``create_unit`` or ``destroy_unit`` span that made it, with ``rpc.service``, ``rpc.method``, ``aws.region``, and ``aws.request_id``.
 - Those calls carry the span's context to AWS in the ``X-Amzn-Trace-Id`` header.
 - OCI API calls have no spans: the OCI SDK has no OpenTelemetry support.
