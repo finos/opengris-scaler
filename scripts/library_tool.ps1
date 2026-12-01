@@ -72,6 +72,7 @@ function cmakeCompile($folderName, [string[]]$cmakeArguments) {
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL `
             -DBUILD_SHARED_LIBS=OFF `
             -DBUILD_TESTING=OFF `
+            -DZLIB_USE_STATIC_LIBS=ON `
             @cmakeArguments
     }
     exitOnError { cmake --build build --config Release -j $NUM_CORES }
