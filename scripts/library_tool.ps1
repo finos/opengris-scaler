@@ -118,6 +118,9 @@ foreach ($arg in $args)
 # Get the number of cores
 $NUM_CORES = [Environment]::ProcessorCount
 
+# MSBuild's -j builds projects in parallel, but cl.exe compiles a project's files one at a time without /MP
+$env:CL = "/MP"
+
 [Environment]::SetEnvironmentVariable("Path",
         [Environment]::GetEnvironmentVariable("Path",
                 [EnvironmentVariableTarget]::Machine) + ";$PREFIX",
