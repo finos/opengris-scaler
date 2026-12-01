@@ -508,6 +508,7 @@ class TestConfiguredEndpoints(unittest.TestCase):
 
         wait_for(lambda: bool(self.manager_receiver.spans_named("scaler.worker_manager.create_unit")), "create_unit")
         wait_for(lambda: bool(self.worker_receiver.spans_named("user.work")), "the task's user span")
+        wait_for(lambda: bool(self.worker_receiver.spans_named("scaler.worker.task")), "the worker's task span")
 
         worker_spans = self.worker_receiver.spans_named("scaler.worker.task")
         self.assertEqual({span.service_name for span in worker_spans}, {"scaler-worker"})
