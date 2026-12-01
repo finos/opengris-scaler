@@ -51,6 +51,7 @@ class TelemetryForwarder:
         self._thread: Optional[threading.Thread] = None
 
         self._dropped = 0
+        self._taken = 0  # batches the thread took from the queue and has not posted yet
         self._failing = False
         self._warned_no_endpoint = False
 
@@ -85,7 +86,7 @@ class TelemetryForwarder:
         self._thread.join(FORWARD_TIMEOUT_SECONDS)
 
         # a thread still running has not reached the queued stop, which is no batch
-        unsent = self._queue.qsize() - (1 if stop_queued and self._thread.is_alive() else 0)
+        unsent = self._queue.qsize() + self._taken - (1 if stop_queued and self._thread.is_alive() else 0)
         if self._dropped or unsent:
             logger.warning(
                 f"dropped {self._dropped} relayed telemetry batch(es) on a full forward queue, {unsent} unsent at stop"
@@ -95,9 +96,11 @@ class TelemetryForwarder:
         stopping = False
         while not stopping:
             payloads_by_url, stopping = self.__take_queued()
+            self._taken = sum(len(payloads) for payloads in payloads_by_url.values())
             # joined OTLP protobuf requests parse as one request holding all their resources
             for url, payloads in payloads_by_url.items():
                 self.__post(url, b"".join(payloads))
+                self._taken -= len(payloads)
 
     def __take_queued(self) -> Tuple[Dict[str, List[bytes]], bool]:
         """Wait for a batch, then take what else is queued up to FORWARD_MERGE_BYTES; True once the stop is taken."""
