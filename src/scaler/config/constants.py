@@ -37,6 +37,9 @@ TRACEPARENT_ENV = "TRACEPARENT"
 TRACESTATE_ENV = "TRACESTATE"
 BAGGAGE_ENV = "BAGGAGE"
 
+# Resource.cpu is in tenths of a percent of one core: 992 is 99.2%
+RESOURCE_CPU_UNITS_PER_CORE = 1000
+
 # how often the scheduler's lag monitor wakes; its oversleep is the time other callbacks held the event loop
 EVENT_LOOP_LAG_SAMPLE_SECONDS = 1
 

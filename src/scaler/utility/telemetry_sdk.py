@@ -32,7 +32,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, Spa
 
 from scaler.about import __version__
 from scaler.protocol.capnp import TelemetryBatch
-from scaler.utility.semantic_conventions import SERVICE_NAMESPACE
+from scaler.utility.semantic_conventions import HOST_NAME_ATTRIBUTE, SERVICE_NAMESPACE
 from scaler.utility.telemetry_relay import TelemetryRelayBuffer
 
 SCALER_LOGGER_NAME = "scaler"
@@ -112,7 +112,7 @@ def install_sdk(
             "service.namespace": SERVICE_NAMESPACE,
             "service.version": __version__,
             "service.instance.id": uuid.uuid4().hex,
-            "host.name": socket.gethostname(),
+            HOST_NAME_ATTRIBUTE: socket.gethostname(),
             "process.pid": os.getpid(),
             **attributes,
         }

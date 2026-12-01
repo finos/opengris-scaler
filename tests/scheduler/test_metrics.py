@@ -1,12 +1,25 @@
 import asyncio
 import unittest
+from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 from opentelemetry import metrics
 from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import HistogramDataPoint, InMemoryMetricReader
+from opentelemetry.sdk.metrics.export import HistogramDataPoint, InMemoryMetricReader, NumberDataPoint
 
-from scaler.scheduler.metrics import EventLoopLagMonitor
+from scaler.protocol.capnp import (
+    BinderStatus,
+    ClientManagerStatus,
+    ObjectManagerStatus,
+    ProcessorStatus,
+    Resource,
+    ScalingManagerStatus,
+    StateScheduler,
+    TaskManagerStatus,
+    WorkerManagerStatus,
+    WorkerStatus,
+)
+from scaler.scheduler.metrics import EventLoopLagMonitor, SchedulerMetrics
 from scaler.utility.semantic_conventions import SCHEDULER_EVENT_LOOP_LAG_METRIC
 
 # a short sample keeps the test fast; its oversleep is a few milliseconds on an idle loop
@@ -45,3 +58,103 @@ class TestEventLoopLagMonitor(unittest.TestCase):
         bucket_i = next(count_i for count_i, count in enumerate(data_point.bucket_counts) if count)
         upper_bounds = list(data_point.explicit_bounds) + [float("inf")]
         self.assertLessEqual(upper_bounds[bucket_i], MAX_BUCKET_UPPER_BOUND_SECONDS)
+
+
+WORKER_ID = "Worker|one"
+HOSTNAME = "box-1"
+
+
+def scheduler_state(workers: List[WorkerStatus]) -> StateScheduler:
+    """A status report as the scheduler builds it, with only the workers set."""
+    return StateScheduler(
+        binder=BinderStatus(received=[], sent=[]),
+        scheduler=Resource(cpu=0, rss=0),
+        rssFree=0,
+        clientManager=ClientManagerStatus(clients=[]),
+        objectManager=ObjectManagerStatus(numberOfObjects=0),
+        taskManager=TaskManagerStatus(stateToCount=[]),
+        workerManager=WorkerManagerStatus(workers=workers),
+        scalingManager=ScalingManagerStatus(managedWorkers=[], workerManagerDetails=[]),
+    )
+
+
+def worker_status(agent: Resource, processors: List[ProcessorStatus]) -> WorkerStatus:
+    return WorkerStatus(
+        workerId=WORKER_ID.encode(),
+        agent=agent,
+        rssFree=0,
+        memLimit=0,
+        free=0,
+        sent=0,
+        queued=0,
+        suspended=0,
+        lagMicroseconds=0,
+        lastSeenSeconds=0,
+        itl="",
+        processorStatuses=processors,
+        hostname=HOSTNAME,
+        netSentBytes=0,
+        netRecvBytes=0,
+    )
+
+
+def processor_status(pid: int, resource: Resource) -> ProcessorStatus:
+    return ProcessorStatus(
+        pid=pid, initialized=True, hasTask=True, suspended=False, resource=resource, currentTaskId=b"", taskAgeSeconds=0
+    )
+
+
+def gauge_points(reader: InMemoryMetricReader, name: str) -> Dict[Tuple[Tuple[str, Any], ...], float]:
+    """Each data point of the gauge `name`, keyed by its sorted attributes."""
+    points: Dict[Tuple[Tuple[str, Any], ...], float] = {}
+    for resource_metrics in reader.get_metrics_data().resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                if metric.name == name:
+                    for data_point in metric.data.data_points:
+                        assert isinstance(data_point, NumberDataPoint)
+                        points[tuple(sorted(data_point.attributes.items()))] = data_point.value
+    return points
+
+
+class TestSchedulerMetrics(unittest.TestCase):
+    def setUp(self) -> None:
+        self.reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[self.reader])
+        self.addCleanup(provider.shutdown)
+        patcher = mock.patch.object(metrics, "get_meter", provider.get_meter)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_each_worker_and_processor_reports_its_cpu_and_memory(self) -> None:
+        """CPU is in cores, where the heartbeat's 250 is 25% of one core; memory is the RSS in bytes."""
+        scheduler_metrics = SchedulerMetrics()
+        processors = [
+            processor_status(101, Resource(cpu=1000, rss=300_000_000)),
+            processor_status(102, Resource(cpu=0, rss=200_000_000)),
+        ]
+        scheduler_metrics.record(scheduler_state([worker_status(Resource(cpu=250, rss=50_000_000), processors)]))
+
+        worker_key = (("host.name", HOSTNAME), ("scaler.worker.id", WORKER_ID))
+        self.assertEqual(gauge_points(self.reader, "scaler.worker.cpu.utilization"), {worker_key: 0.25})
+        self.assertEqual(gauge_points(self.reader, "scaler.worker.memory.rss"), {worker_key: 50_000_000})
+
+        def processor_key(pid: int) -> Tuple[Tuple[str, Any], ...]:
+            return (("process.pid", pid), ("scaler.worker.id", WORKER_ID))
+
+        self.assertEqual(
+            gauge_points(self.reader, "scaler.processor.cpu.utilization"),
+            {processor_key(101): 1.0, processor_key(102): 0.0},
+        )
+        self.assertEqual(
+            gauge_points(self.reader, "scaler.processor.memory.rss"),
+            {processor_key(101): 300_000_000, processor_key(102): 200_000_000},
+        )
+
+    def test_a_disconnected_worker_stops_reporting(self) -> None:
+        scheduler_metrics = SchedulerMetrics()
+        scheduler_metrics.record(scheduler_state([worker_status(Resource(cpu=10, rss=1), [])]))
+        self.assertTrue(gauge_points(self.reader, "scaler.worker.memory.rss"))
+
+        scheduler_metrics.record(scheduler_state([]))
+        self.assertEqual(gauge_points(self.reader, "scaler.worker.memory.rss"), {})

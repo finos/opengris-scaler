@@ -1,15 +1,23 @@
 import asyncio
 import time
-from typing import Iterable, Optional
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
 
-from scaler.config.constants import EVENT_LOOP_LAG_BUCKET_BOUNDARIES_SECONDS, EVENT_LOOP_LAG_SAMPLE_SECONDS
-from scaler.protocol.capnp import StateScheduler, TaskState
+from scaler.config.constants import (
+    EVENT_LOOP_LAG_BUCKET_BOUNDARIES_SECONDS,
+    EVENT_LOOP_LAG_SAMPLE_SECONDS,
+    RESOURCE_CPU_UNITS_PER_CORE,
+)
+from scaler.protocol.capnp import Resource, StateScheduler, TaskState
 from scaler.utility.mixins import Looper
 from scaler.utility.semantic_conventions import (
+    HOST_NAME_ATTRIBUTE,
     OBJECT_STORAGE_BYTES_METRIC,
+    PROCESS_PID_ATTRIBUTE,
+    PROCESSOR_CPU_UTILIZATION_METRIC,
+    PROCESSOR_MEMORY_RSS_METRIC,
     SCHEDULER_CLIENTS_METRIC,
     SCHEDULER_EVENT_LOOP_LAG_METRIC,
     SCHEDULER_METER,
@@ -18,8 +26,11 @@ from scaler.utility.semantic_conventions import (
     SCHEDULER_TASKS_METRIC,
     SCHEDULER_WORKERS_METRIC,
     STATE_ATTRIBUTE,
+    WORKER_CPU_UTILIZATION_METRIC,
+    WORKER_ID_ATTRIBUTE,
     WORKER_MANAGER_ID_ATTRIBUTE,
     WORKER_MANAGER_PENDING_WORKERS_METRIC,
+    WORKER_MEMORY_RSS_METRIC,
 )
 
 
@@ -61,6 +72,30 @@ class SchedulerMetrics:
             WORKER_MANAGER_PENDING_WORKERS_METRIC,
             callbacks=[self.__observe_pending_workers],
             description="workers requested from a worker manager that have not connected yet",
+        )
+        meter.create_observable_gauge(
+            WORKER_CPU_UTILIZATION_METRIC,
+            unit="1",
+            callbacks=[self.__observe_worker_cpu],
+            description="CPU a worker's agent process uses, in cores",
+        )
+        meter.create_observable_gauge(
+            WORKER_MEMORY_RSS_METRIC,
+            unit="By",
+            callbacks=[self.__observe_worker_rss],
+            description="resident memory of a worker's agent process",
+        )
+        meter.create_observable_gauge(
+            PROCESSOR_CPU_UTILIZATION_METRIC,
+            unit="1",
+            callbacks=[self.__observe_processor_cpu],
+            description="CPU a processor uses, in cores",
+        )
+        meter.create_observable_gauge(
+            PROCESSOR_MEMORY_RSS_METRIC,
+            unit="By",
+            callbacks=[self.__observe_processor_rss],
+            description="resident memory of a processor",
         )
 
     def record(self, state: StateScheduler) -> None:
@@ -120,6 +155,45 @@ class SchedulerMetrics:
             Observation(detail.pendingWorkers, {WORKER_MANAGER_ID_ATTRIBUTE: detail.workerManagerID.decode()})
             for detail in self._state.scalingManager.workerManagerDetails
         ]
+
+    def __observe_worker_cpu(self, options: CallbackOptions) -> Iterable[Observation]:
+        return [Observation(_cores(agent), attributes) for agent, attributes in self.__worker_resources()]
+
+    def __observe_worker_rss(self, options: CallbackOptions) -> Iterable[Observation]:
+        return [Observation(agent.rss, attributes) for agent, attributes in self.__worker_resources()]
+
+    def __observe_processor_cpu(self, options: CallbackOptions) -> Iterable[Observation]:
+        return [Observation(_cores(resource), attributes) for resource, attributes in self.__processor_resources()]
+
+    def __observe_processor_rss(self, options: CallbackOptions) -> Iterable[Observation]:
+        return [Observation(resource.rss, attributes) for resource, attributes in self.__processor_resources()]
+
+    def __worker_resources(self) -> List[Tuple[Resource, Dict[str, str]]]:
+        if self._state is None:
+            return []
+        return [
+            (
+                worker.agent,
+                {WORKER_ID_ATTRIBUTE: worker.workerId.decode(errors="replace"), HOST_NAME_ATTRIBUTE: worker.hostname},
+            )
+            for worker in self._state.workerManager.workers
+        ]
+
+    def __processor_resources(self) -> List[Tuple[Resource, Dict[str, Union[str, int]]]]:
+        if self._state is None:
+            return []
+        return [
+            (
+                processor.resource,
+                {WORKER_ID_ATTRIBUTE: worker.workerId.decode(errors="replace"), PROCESS_PID_ATTRIBUTE: processor.pid},
+            )
+            for worker in self._state.workerManager.workers
+            for processor in worker.processorStatuses
+        ]
+
+
+def _cores(resource: Resource) -> float:
+    return resource.cpu / RESOURCE_CPU_UNITS_PER_CORE
 
 
 class EventLoopLagMonitor(Looper):
