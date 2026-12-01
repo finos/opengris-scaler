@@ -4,11 +4,11 @@ import struct
 import threading
 from datetime import timedelta
 from enum import Enum
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, List, Optional
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
-from scaler.protocol.capnp import BaseMessage, BinderStatus
+from scaler.protocol.capnp import BaseMessage, BinderStatus, TelemetryBatch
 from scaler.utility.identifiers import ObjectID
 from scaler.utility.mixins import Looper, Reporter
 
@@ -265,6 +265,10 @@ class AsyncObjectStorageConnector(Looper, metaclass=abc.ABCMeta):
 
     @abc.abstractmethod
     async def info_get_total(self) -> ObjectStorageTotals:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    async def take_telemetry(self) -> List[TelemetryBatch]:
         raise NotImplementedError()
 
 

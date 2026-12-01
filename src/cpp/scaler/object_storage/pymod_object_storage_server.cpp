@@ -40,10 +40,11 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
     const char* tls_cert          = nullptr;
     const char* tls_key           = nullptr;
     PyObject* on_ready            = Py_None;
+    PyObject* telemetry           = Py_None;
 
     if (!PyArg_ParseTuple(
             args,
-            "ssssO!|zzO",
+            "ssssO!|zzOO",
             &addr,
             &identity,
             &log_level,
@@ -52,8 +53,31 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
             &logging_paths_tuple,
             &tls_cert,
             &tls_key,
-            &on_ready))
+            &on_ready,
+            &telemetry))
         return nullptr;
+
+    // telemetry is None, or (resource attributes as a dict of str, whether the server exports directly)
+    std::optional<scaler::object_storage::TelemetryConfig> telemetryConfig;
+    if (telemetry != Py_None) {
+        PyObject* attributes = nullptr;
+        int exportsDirectly  = 0;
+        if (!PyArg_ParseTuple(telemetry, "O!p", &PyDict_Type, &attributes, &exportsDirectly)) {
+            return nullptr;
+        }
+        telemetryConfig.emplace();
+        telemetryConfig->exportsDirectly = exportsDirectly;
+        PyObject* key                    = nullptr;
+        PyObject* value                  = nullptr;
+        Py_ssize_t position              = 0;
+        while (PyDict_Next(attributes, &position, &key, &value)) {
+            if (!PyUnicode_Check(key) || !PyUnicode_Check(value)) {
+                PyErr_SetString(PyExc_TypeError, "telemetry resource attributes must map str to str");
+                return nullptr;
+            }
+            telemetryConfig->resourceAttributes.emplace(PyUnicode_AsUTF8(key), PyUnicode_AsUTF8(value));
+        }
+    }
 
     if (on_ready != Py_None && !PyCallable_Check(on_ready)) {
         PyErr_SetString(PyExc_TypeError, "on_ready must be callable or None");
@@ -127,7 +151,8 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
             std::move(logging_paths),
             std::move(running),
             std::move(tlsConfig),
-            std::move(onReady));
+            std::move(onReady),
+            std::move(telemetryConfig));
     Py_END_ALLOW_THREADS;
 
     if (!res && !onReadyFailed) {

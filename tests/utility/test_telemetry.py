@@ -13,6 +13,7 @@ from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.cluster.combo import _run_native_worker_manager
+from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -33,6 +34,11 @@ CLIENT_TRACE_ID = 0x0123456789ABCDEF0123456789ABCDEF
 CLIENT_SPAN_ID = 0x0123456789ABCDEF
 
 TASK_COUNT = 20
+
+# a task argument large enough to go through the object storage server
+OBJECT_BYTES = 1000
+
+PROCESSOR_FETCH = "scaler.processor.fetch_objects"
 
 # a few relay send intervals and export delays
 RELAY_SETTLE_SECONDS = 3
@@ -76,6 +82,25 @@ def failing_work() -> None:
     raise ValueError("task failed on purpose")
 
 
+def assert_object_storage_telemetry(test: unittest.TestCase, receiver: OTLPReceiver, relayed: bool) -> None:
+    """The object storage server's get span nests under a processor's fetch span, and its metrics arrived.
+
+    The scheduler's forwarder posts relayed telemetry with urllib, the server's own exporter with curl.
+    """
+    wait_for(
+        lambda: bool(receiver.spans_named("scaler.object_storage.get") and receiver.spans_named(PROCESSOR_FETCH)),
+        "the object storage get span and the processor fetch span",
+    )
+    fetch_span_ids = {fetch.span.span_id for fetch in receiver.spans_named(PROCESSOR_FETCH)}
+    gets = receiver.spans_named("scaler.object_storage.get")
+    test.assertEqual({get.service_name for get in gets}, {"scaler-object-storage"})
+    test.assertTrue(any(get.span.parent_span_id in fetch_span_ids for get in gets))
+    test.assertEqual({"urllib" in get.user_agent for get in gets}, {relayed})
+
+    expected = {"scaler.object_storage.requests", "scaler.object_storage.objects", "scaler.object_storage.bytes"}
+    wait_for(lambda: expected <= set(receiver.metric_names), f"metrics {expected}")
+
+
 def client_parent_context() -> context.Context:
     """A remote span with baggage, as a client whose caller is traced would have."""
     span_context = SpanContext(
@@ -110,6 +135,13 @@ class TestTelemetry(unittest.TestCase):
 
         expected = {"scaler.scheduler.tasks", "scaler.scheduler.workers", "scaler.scheduler.event_loop.lag"}
         wait_for(lambda: expected <= set(self.receiver.metric_names), f"metrics {expected}")
+
+    def test_the_object_storage_server_spans_a_processors_fetch_and_exports_its_metrics(self) -> None:
+        """With an endpoint of its own, the object storage server exports a span per fetch, under the processor's."""
+        with Client(address=self.cluster.get_address()) as client:
+            self.assertEqual(client.submit(len, b"x" * OBJECT_BYTES).result(), OBJECT_BYTES)
+
+        assert_object_storage_telemetry(self, self.receiver, relayed=False)
 
     def test_scheduler_logs_worker_connect_as_event(self) -> None:
         """A worker connecting is a log record with the worker and worker manager IDs as attributes."""
@@ -454,6 +486,42 @@ class TestConfiguredEndpoints(unittest.TestCase):
         self.assertEqual({span.service_name for span in worker_spans}, {"scaler-worker"})
         self.assertFalse(self.worker_receiver.spans_named("scaler.worker_manager.create_unit"))
         self.assertFalse(self.manager_receiver.spans_named("scaler.worker.task"))
+
+
+class TestObjectStorageTelemetryRelay(unittest.TestCase):
+    """Only the scheduler has an endpoint: it pulls the object storage server's telemetry and forwards it."""
+
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+
+        self.receiver = OTLPReceiver()
+        self.receiver.start()
+        self.addCleanup(self.receiver.stop)
+
+        environment = mock.patch.dict(
+            os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": self.receiver.endpoint, **FAST_EXPORT_ENVIRONMENT}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+
+        # spawn copies the environment at start: the object storage server starts without the scheduler's endpoint
+        start_object_storage = ObjectStorageServerProcess.start
+
+        def start_without_endpoint(process: ObjectStorageServerProcess) -> None:
+            with mock.patch.dict(os.environ):
+                os.environ.pop("OTEL_EXPORTER_OTLP_ENDPOINT")
+                start_object_storage(process)
+
+        with mock.patch.object(ObjectStorageServerProcess, "start", start_without_endpoint):
+            self.cluster = SchedulerClusterCombo(n_workers=1)
+        self.addCleanup(self.cluster.shutdown)
+
+    def test_the_scheduler_forwards_the_object_storage_servers_telemetry(self) -> None:
+        with Client(address=self.cluster.get_address()) as client:
+            self.assertEqual(client.submit(len, b"x" * OBJECT_BYTES).result(), OBJECT_BYTES)
+
+        assert_object_storage_telemetry(self, self.receiver, relayed=True)
 
 
 class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):

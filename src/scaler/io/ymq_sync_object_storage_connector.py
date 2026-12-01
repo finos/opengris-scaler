@@ -10,6 +10,7 @@ from scaler.protocol.capnp import ObjectRequestHeader, ObjectResponseHeader
 from scaler.protocol.helpers import to_capnp_object_id
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ObjectID
+from scaler.utility.telemetry import trace_context_field
 
 
 class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
@@ -152,6 +153,7 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
             payloadLength=payload_length,
             requestID=request_id,
             requestType=request_type,
+            **trace_context_field(),
         )
         header_bytes = header.to_bytes()
 

@@ -996,6 +996,10 @@ Object storage arguments
    * - ``-c``, ``--config``
      - No
      - TOML config file path (uses ``[object_storage_server]`` section).
+   * - ``-oe``, ``--otlp-endpoint``
+     - No
+     - OTLP/HTTP endpoint the server exports telemetry to, in place of ``OTEL_EXPORTER_OTLP_ENDPOINT``; without one,
+       it relays through the scheduler (see :doc:`telemetry`).
 
 
 .. _cmd-scaler-top:

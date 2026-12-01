@@ -31,6 +31,11 @@ kj::Array<const capnp::word> ObjectRequestHeader::toBuffer() const
     reqRoot.setRequestID(requestID);
     reqRoot.setRequestType(requestType);
 
+    auto traceRoot = reqRoot.initTraceContext();
+    traceRoot.setTraceparent(traceContext.traceparent);
+    traceRoot.setTracestate(traceContext.tracestate);
+    traceRoot.setBaggage(traceContext.baggage);
+
     return capnp::messageToFlatArray(returnMsg);
 }
 

@@ -1,5 +1,5 @@
 from enum import IntEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, List
 
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
@@ -398,7 +398,8 @@ class ObjectRequestHeader(CapnpStruct):
     objectID: Any
     payloadLength: int
     requestID: int
-    requestType: "ObjectRequestHeader.ObjectRequestType"
+    requestType: ObjectRequestHeader.ObjectRequestType
+    traceContext: TraceContext
 
     class ObjectRequestType(IntEnum):
         setObject = 0
@@ -406,6 +407,7 @@ class ObjectRequestHeader(CapnpStruct):
         deleteObject = 2
         duplicateObjectID = 3
         infoGetTotal = 4
+        telemetryGet = 5
 
 class ObjectID(CapnpStruct):
     field0: int
@@ -427,6 +429,10 @@ class ObjectResponseHeader(CapnpStruct):
         delNotExists = 3
         duplicateOK = 4
         infoGetTotalOK = 5
+        telemetryGetOK = 6
+
+class TelemetryBatchList(CapnpStruct):
+    batches: List[TelemetryBatch]
 
 def get_module_descriptor(module_name: str) -> Any: ...
 def message_to_bytes(variant_name: str, inner: Any) -> bytes: ...

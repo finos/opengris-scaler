@@ -14,7 +14,6 @@ from scaler.protocol.capnp import Resource, StateScheduler, TaskState
 from scaler.utility.mixins import Looper
 from scaler.utility.semantic_conventions import (
     HOST_NAME_ATTRIBUTE,
-    OBJECT_STORAGE_BYTES_METRIC,
     PROCESS_PID_ATTRIBUTE,
     PROCESSOR_CPU_UTILIZATION_METRIC,
     PROCESSOR_MEMORY_RSS_METRIC,
@@ -61,12 +60,6 @@ class SchedulerMetrics:
         )
         meter.create_observable_gauge(
             SCHEDULER_OBJECTS_METRIC, callbacks=[self.__observe_objects], description="objects the scheduler tracks"
-        )
-        meter.create_observable_gauge(
-            OBJECT_STORAGE_BYTES_METRIC,
-            unit="By",
-            callbacks=[self.__observe_object_storage_bytes],
-            description="bytes the object storage server holds",
         )
         meter.create_observable_gauge(
             WORKER_MANAGER_PENDING_WORKERS_METRIC,
@@ -142,11 +135,6 @@ class SchedulerMetrics:
         if self._state is None:
             return []
         return [Observation(self._state.objectManager.numberOfObjects)]
-
-    def __observe_object_storage_bytes(self, options: CallbackOptions) -> Iterable[Observation]:
-        if self._state is None:
-            return []
-        return [Observation(self._state.objectManager.storage.totalBytes)]
 
     def __observe_pending_workers(self, options: CallbackOptions) -> Iterable[Observation]:
         if self._state is None:

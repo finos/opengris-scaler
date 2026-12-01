@@ -4,8 +4,6 @@ import dataclasses
 import importlib.util
 import logging
 import os
-import socket
-import uuid
 from typing import Any, Dict, Optional, Sequence
 
 from opentelemetry import baggage, metrics, trace
@@ -30,9 +28,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 
-from scaler.about import __version__
 from scaler.protocol.capnp import TelemetryBatch
-from scaler.utility.semantic_conventions import HOST_NAME_ATTRIBUTE, SERVICE_NAMESPACE
+from scaler.utility.semantic_conventions import PROCESS_PID_ATTRIBUTE
 from scaler.utility.telemetry_relay import TelemetryRelayBuffer
 
 SCALER_LOGGER_NAME = "scaler"
@@ -99,24 +96,12 @@ class InstalledSDK:
         self.logger_provider.force_flush()
 
 
-def install_sdk(
-    service_name: str, attributes: Dict[str, str], relay_buffer: Optional[TelemetryRelayBuffer]
-) -> InstalledSDK:
-    """Install the tracer, meter, and logger providers.
+def install_sdk(attributes: Dict[str, str], relay_buffer: Optional[TelemetryRelayBuffer]) -> InstalledSDK:
+    """Install the tracer, meter, and logger providers, for the resource `attributes` describe.
 
     They export over OTLP/HTTP, or into `relay_buffer` when one is given, for the process to send through the scheduler.
     """
-    resource = Resource.create(
-        {
-            "service.name": service_name,
-            "service.namespace": SERVICE_NAMESPACE,
-            "service.version": __version__,
-            "service.instance.id": uuid.uuid4().hex,
-            HOST_NAME_ATTRIBUTE: socket.gethostname(),
-            "process.pid": os.getpid(),
-            **attributes,
-        }
-    )
+    resource = Resource.create({**attributes, PROCESS_PID_ATTRIBUTE: os.getpid()})
 
     span_exporter: SpanExporter = OTLPSpanExporter() if relay_buffer is None else RelaySpanExporter(relay_buffer)
     metric_exporter: MetricExporter = (

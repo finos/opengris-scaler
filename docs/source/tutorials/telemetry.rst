@@ -20,6 +20,7 @@ Enable export
 
 - Every other process relays to the scheduler by default (see below), so the scheduler's endpoint is enough; ``OTEL_SDK_DISABLED=true`` turns export off.
 - Workers and processors inherit the environment of the worker manager that starts them.
+- The object storage server exports with opentelemetry-cpp, built into Scaler, so it needs no extra; ``otlp_endpoint`` in its ``[object_storage_server]`` section (``--otlp-endpoint``) gives it an endpoint of its own.
 - A cloud worker manager (ECS, ORB AWS EC2, OCI) passes its ``OTEL_*`` variables to the units it starts, except ``OTEL_EXPORTER_OTLP_ENDPOINT``, which a unit may not reach.
 - ``otlp_endpoint`` in the ``[scheduler]`` or a ``[[worker_manager]]`` section (``--otlp-endpoint``) sets the endpoint for that process in place of ``OTEL_EXPORTER_OTLP_ENDPOINT``, so one configuration file can send each component to the collector address it reaches.
 - Workers that reach the collector at another address, such as cloud units behind NAT, export to ``worker_otlp_endpoint`` (``--worker-otlp-endpoint``) of their worker manager instead; it applies to local workers and to units alike.
@@ -107,6 +108,8 @@ A process with no endpoint of its own sends its telemetry to the process that su
 - A process that would relay but lacks the ``otel`` extra logs a warning and exports nothing.
 - A full buffer drops new batches and logs a warning with the count.
 - Relaying costs more than exporting directly: give the processes that can reach the collector an endpoint of their own.
+- The object storage server has no connection to the scheduler, so an exporting scheduler pulls the server's buffered telemetry every second over its own connection to the server.
+- The object storage server records nothing until that first pull, and a server with an endpoint of its own exports directly instead.
 
 Services
 --------
@@ -117,6 +120,7 @@ Each process reports itself with ``service.namespace=scaler`` and one of these `
 - ``scaler-worker-manager``
 - ``scaler-worker``: the worker agent
 - ``scaler-processor``: the process that runs task functions
+- ``scaler-object-storage``
 
 Resource attributes ``scaler.worker.id``, ``scaler.worker_manager.id``, and ``scaler.unit.id`` identify workers and worker managers.
 
@@ -134,8 +138,10 @@ Each task is one trace:
           ├─ scaler.worker.queued        waiting in the worker's queue for its processor
           └─ scaler.processor.execute    the function call, recording the exception of a failed task
              ├─ scaler.processor.fetch_objects
+             │  └─ scaler.object_storage.get    the object storage server answering one fetch
              ├─ <spans the task function starts>
              └─ scaler.processor.store_result
+                └─ scaler.object_storage.set
 
 - A task requeued after its worker died or a balance cancel gets another ``scaler.scheduler.queued`` span, and a suspended task another ``scaler.worker.queued`` span.
 - The client does not install the SDK: ``scaler.client.task`` records only when the calling application configured OpenTelemetry, and joins the caller's trace.
@@ -147,6 +153,9 @@ Each task is one trace:
 - Every span of a task carries ``scaler.client.id``, the client that submitted it, through baggage; a client created inside a task replaces its parent's, and its tasks' spans nest under that task's ``scaler.processor.execute`` in the same trace.
 - With a client span, every Scaler process follows the client's sampling decision.
 - Without one, the scheduler decides by the standard ``OTEL_TRACES_SAMPLER`` variable, and the worker and processor follow it.
+- Each object storage request that carries a trace context is a ``scaler.object_storage.set``, ``get``, ``delete``, or ``duplicate`` span, under the span current where the request was made, with ``scaler.object.id`` and ``scaler.object_storage.payload_bytes``.
+- A get or duplicate that waits for an object not set yet lasts until the object arrives.
+- A request without a trace context, such as the scheduler's deletes, gets no span; the metrics count every request.
 
 Each change of a worker manager's desired concurrency is one trace, with a span for each unit it creates:
 
@@ -228,10 +237,18 @@ The scheduler refreshes these values every ``status_report_interval_seconds``, s
 - These four come from the worker heartbeats ``scaler top`` shows, with one series per worker or processor: 1000 workers of 4 processors each export 4000 series of each processor metric.
 - ``scaler.scheduler.event_loop.lag``: how late the scheduler's event loop wakes a sleeping coroutine, in seconds, as a histogram with bucket boundaries from 1 ms to 10 s
 
+The object storage server exports, every ``OTEL_METRIC_EXPORT_INTERVAL``:
+
+- ``scaler.object_storage.requests`` and ``scaler.object_storage.request.bytes``: requests answered, and the object bytes they carried in or out, per ``scaler.object_storage.request`` (``setObject``, ``getObject``, ``deleteObject``, ``duplicateObjectID``, ``infoGetTotal``, ``telemetryGet``)
+- ``scaler.object_storage.request.duration``: from a request's arrival to its answer, a wait for an object not set yet included, as a histogram with bucket boundaries from 100 us to 300 s
+- ``scaler.object_storage.objects``, ``scaler.object_storage.unique_objects``, and ``scaler.object_storage.bytes``: object IDs the server holds, the distinct payloads behind them, and their bytes
+- ``scaler.object_storage.pending_requests`` and ``scaler.object_storage.pending_objects``: get and duplicate requests waiting for an object not set yet, and the distinct objects they wait for
+- ``scaler.object_storage.oldest_pending``: seconds the oldest of those requests has waited
+
 Logs
 ----
 
-- Every process exports the records of the ``scaler`` logger at its configured logging level.
+- Every process exports the records of the ``scaler`` logger at its configured logging level; the object storage server exports its own log records the same way.
 - The scheduler's lifecycle records carry an ``event.name`` attribute and the IDs involved:
 
   - ``scaler.worker.connected``, ``scaler.worker.draining``, ``scaler.worker.disconnected`` (with ``scaler.worker.disconnect_reason``)

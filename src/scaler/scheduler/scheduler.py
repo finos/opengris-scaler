@@ -3,8 +3,8 @@ import dataclasses
 import logging
 from typing import Callable, Optional
 
-from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET
-from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
+from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET, RELAY_SEND_INTERVAL_SECONDS
+from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS, STORAGE_TOTALS_TIMEOUT_SECONDS
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher
@@ -43,6 +43,7 @@ from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.exceptions import ClientShutdownException, ObjectStorageException
 from scaler.utility.identifiers import ClientID, WorkerID
 from scaler.utility.network_util import OS_PICKED_PORT, resolve_port_zero
+from scaler.utility.telemetry import is_export_configured
 from scaler.utility.telemetry_forwarder import TelemetryForwarder
 
 logger = logging.getLogger(__name__)
@@ -272,6 +273,26 @@ class Scheduler:
 
         logger.error(f"{self.__class__.__name__}: unknown message from {source=}: {message}")
 
+    async def __relay_object_storage_telemetry(self) -> None:
+        """Forward the telemetry the object storage server buffered; the first pull makes it start recording."""
+        # not wait_for, as in routine_storage_totals: before Python 3.12 it can drop a cancel
+        request = asyncio.ensure_future(self._connector_storage.take_telemetry())
+        try:
+            done, _ = await asyncio.wait({request}, timeout=STORAGE_TOTALS_TIMEOUT_SECONDS)
+        finally:
+            request.cancel()  # a no-op once answered
+
+        # a storage server that is gone or slow keeps its telemetry until the next pull
+        if not done:
+            return
+        try:
+            batches = request.result()
+        except ObjectStorageException:
+            return
+
+        for batch in batches:
+            self._telemetry_forwarder.forward(batch)
+
     async def get_loops(self, on_ready: Optional[Callable[[BoundSchedulerAddresses], None]] = None) -> None:
         await self.__initialize_network()
         if on_ready is not None:
@@ -313,6 +334,12 @@ class Scheduler:
             ),
             create_async_loop_routine(self._event_loop_lag_monitor.routine, 0, swallow_routine_errors=True),
         ]
+        if is_export_configured():
+            loops.append(
+                create_async_loop_routine(
+                    self.__relay_object_storage_telemetry, RELAY_SEND_INTERVAL_SECONDS, swallow_routine_errors=True
+                )
+            )
 
         loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
         try:

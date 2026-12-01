@@ -15,6 +15,7 @@
 #include "scaler/object_storage/defs.h"
 #include "scaler/object_storage/message.h"
 #include "scaler/object_storage/object_manager.h"
+#include "scaler/object_storage/telemetry.h"
 #include "scaler/ymq/address.h"
 #include "scaler/ymq/buffered_bytes.h"
 #include "scaler/ymq/future/binder_socket.h"
@@ -41,7 +42,9 @@ public:
         std::function<bool()> running                   = []() { return true; },
         std::optional<scaler::ymq::TLSConfig> tlsConfig = std::nullopt,
         // called on this thread with the bound address, which differs from `address` where that names port 0
-        std::function<void(const scaler::ymq::Address&)> onReady = [](const scaler::ymq::Address&) {});
+        std::function<void(const scaler::ymq::Address&)> onReady = [](const scaler::ymq::Address&) {},
+        // none exports nothing
+        std::optional<TelemetryConfig> telemetryConfig = std::nullopt);
 
     void shutdown();
 
@@ -53,6 +56,7 @@ private:
     struct PendingRequest {
         std::shared_ptr<Client> client;
         ObjectRequestHeader requestHeader;
+        RequestTiming timing;
         // getObject blocks until the object is created, so the oldest of these is how long one has waited.
         std::chrono::steady_clock::time_point waitingSince {std::chrono::steady_clock::now()};
     };
@@ -73,25 +77,48 @@ private:
     std::set<std::pair<std::chrono::steady_clock::time_point, ObjectID>> _pendingObjectsByAge;
 
     scaler::ymq::Logger _logger;
+    std::unique_ptr<ObjectStorageTelemetry> _telemetry;
 
     std::vector<SendMessageFuture> _pendingSendMessageFuts;
 
     void processRequests(std::function<bool()> stopCondition);
 
-    void processSetRequest(
-        std::shared_ptr<Client> client, std::pair<ObjectRequestHeader, std::unique_ptr<scaler::ymq::Bytes>> request);
+    // A request as it arrives: its header, then for a set or duplicate its payload.
+    struct FullRequest {
+        ObjectRequestHeader header;
+        std::unique_ptr<scaler::ymq::Bytes> payload;
+        RequestTiming timing;
+    };
 
-    void processGetRequest(std::shared_ptr<Client> client, const ObjectRequestHeader& requestHeader);
+    void processSetRequest(std::shared_ptr<Client> client, FullRequest request);
 
-    void processDeleteRequest(std::shared_ptr<Client> client, ObjectRequestHeader& requestHeader);
+    void processGetRequest(std::shared_ptr<Client> client, FullRequest request);
 
-    void processDuplicateRequest(
-        std::shared_ptr<Client> client, std::pair<ObjectRequestHeader, std::unique_ptr<scaler::ymq::Bytes>> request);
+    void processDeleteRequest(std::shared_ptr<Client> client, FullRequest request);
 
-    void processInfoGetTotalRequest(std::shared_ptr<Client> client, const ObjectRequestHeader& requestHeader);
+    void processDuplicateRequest(std::shared_ptr<Client> client, FullRequest request);
+
+    void processInfoGetTotalRequest(std::shared_ptr<Client> client, FullRequest request);
+
+    void processTelemetryGetRequest(std::shared_ptr<Client> client, FullRequest request);
 
     void addPendingRequest(
-        const ObjectID& objectID, std::shared_ptr<Client> client, const ObjectRequestHeader& requestHeader);
+        const ObjectID& objectID,
+        std::shared_ptr<Client> client,
+        const ObjectRequestHeader& requestHeader,
+        RequestTiming timing);
+
+    // Writes everything a request leaves the telemetry: its totals for the gauges.
+    void updateTelemetryTotals();
+
+    template <typename... Args>
+    void log(scaler::ymq::Logger::LoggingLevel level, Args&&... args)
+    {
+        _logger.log(level, args...);
+        if (_telemetry) {
+            _telemetry->log(level, std::forward<Args>(args)...);
+        }
+    }
 
     // Returns the object's pending requests, empty if it has none, and forgets them.
     std::vector<PendingRequest> removePendingRequests(const ObjectID& objectID);
@@ -123,9 +150,11 @@ private:
     void sendGetResponse(
         std::shared_ptr<Client> client,
         const ObjectRequestHeader& requestHeader,
-        std::shared_ptr<const ObjectPayload> objectPtr);
+        std::shared_ptr<const ObjectPayload> objectPtr,
+        RequestTiming& timing);
 
-    void sendDuplicateResponse(std::shared_ptr<Client> client, const ObjectRequestHeader& requestHeader);
+    void sendDuplicateResponse(
+        std::shared_ptr<Client> client, const ObjectRequestHeader& requestHeader, RequestTiming& timing);
 
     void optionallySendPendingRequests(const ObjectID& objectID, std::shared_ptr<const ObjectPayload> objectPtr);
 };

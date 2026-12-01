@@ -264,6 +264,7 @@ def main() -> None:
                 logging_config_file=oss_logging.config_file,
                 logging_level=oss_logging.level,
                 security_config=config.object_storage.security,
+                otlp_endpoint=config.object_storage.otlp_endpoint,
             )
             processes.append(oss_process)
             oss_process.start()

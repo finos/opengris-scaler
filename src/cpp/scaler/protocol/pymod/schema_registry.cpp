@@ -99,6 +99,7 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModObjectStorage, ObjectRequestHeader);
     REG_STRUCT(kModObjectStorage, ObjectID);
     REG_STRUCT(kModObjectStorage, ObjectResponseHeader);
+    REG_STRUCT(kModObjectStorage, TelemetryBatchList);
 
     for (const auto& schema: _loader.getAllLoaded()) {
         _schemasById.emplace(schema.getProto().getId(), schema);

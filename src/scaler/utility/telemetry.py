@@ -7,11 +7,14 @@ import dataclasses
 import enum
 import logging
 import os
+import socket
+import uuid
 from typing import Any, Awaitable, Dict, List, Optional, Tuple
 
 from opentelemetry import propagate
 from opentelemetry.context import Context
 
+from scaler.about import __version__
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
     BAGGAGE_ENV,
@@ -29,7 +32,12 @@ from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import TraceContext
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.logging.utility import LoggingLevel
-from scaler.utility.semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
+from scaler.utility.semantic_conventions import (
+    HOST_NAME_ATTRIBUTE,
+    SERVICE_NAMESPACE,
+    UNIT_ID_ATTRIBUTE,
+    WORKER_MANAGER_ID_ATTRIBUTE,
+)
 from scaler.utility.telemetry_relay import TelemetryRelayBuffer, TelemetryRelaySender
 
 logger = logging.getLogger(__name__)
@@ -54,6 +62,7 @@ class ServiceName(enum.Enum):
     WORKER = "scaler-worker"
     PROCESSOR = "scaler-processor"
     WORKER_MANAGER = "scaler-worker-manager"
+    OBJECT_STORAGE = "scaler-object-storage"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,6 +78,31 @@ class TelemetryService:
 
 # a process with no endpoint of its own, kept until its parent says whether it forwards: see relay_to_parent()
 _deferred_service: Optional[Tuple[TelemetryService, str]] = None
+
+
+def resource_attributes(service: TelemetryService) -> Dict[str, str]:
+    """What every Scaler process reports itself as; the SDK adds the process ID."""
+    return {
+        "service.name": service.name.value,
+        "service.namespace": SERVICE_NAMESPACE,
+        "service.version": __version__,
+        "service.instance.id": uuid.uuid4().hex,
+        HOST_NAME_ATTRIBUTE: socket.gethostname(),
+        **service.attributes,
+    }
+
+
+def object_storage_telemetry(otlp_endpoint: Optional[str]) -> Optional[Tuple[Dict[str, str], bool]]:
+    """The object storage server's resource attributes, and whether it exports directly; `None` exports nothing.
+
+    Without an endpoint, the server relays once the scheduler first pulls its telemetry, which only an exporting
+    scheduler does. The server's C++ SDK reads every other setting from `OTEL_*` variables.
+    """
+    if otlp_endpoint is not None:
+        os.environ[OTLP_ENDPOINT_ENV] = otlp_endpoint
+    if os.environ.get(SDK_DISABLED_ENV, "").lower() == "true":
+        return None
+    return resource_attributes(TelemetryService(ServiceName.OBJECT_STORAGE)), is_export_configured()
 
 
 def worker_manager_service(worker_manager_config: WorkerManagerConfig, unit_id: Optional[str]) -> TelemetryService:
@@ -192,7 +226,7 @@ def _install(service: TelemetryService, logging_level: str) -> None:
 
     if _installed_sdk is None:
         _relay_buffer = TelemetryRelayBuffer() if service.relay else None
-        _installed_sdk = telemetry_sdk.install_sdk(service.name.value, service.attributes, _relay_buffer)
+        _installed_sdk = telemetry_sdk.install_sdk(resource_attributes(service), _relay_buffer)
         if service.name == ServiceName.WORKER_MANAGER:
             telemetry_sdk.instrument_aws_api_calls()
         destination = "its parent" if service.relay else repr(os.environ[OTLP_ENDPOINT_ENV])

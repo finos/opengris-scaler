@@ -3,11 +3,15 @@
 using Cxx = import "/capnp/c++.capnp";
 $Cxx.namespace("scaler::protocol");
 
+using CommonType = import "common.capnp";
+using Message = import "message.capnp";
+
 struct ObjectRequestHeader {
     objectID @0: ObjectID; # 32 bytes
     payloadLength @1: UInt64; # 8 bytes
     requestID @2: UInt64; # 8 bytes
     requestType @3: ObjectRequestType; # 2 bytes
+    traceContext @4: CommonType.TraceContext; # the requester's span, which a traced request's span nests under
 
     enum ObjectRequestType {
         # Set or override an object to the message's payload.
@@ -38,6 +42,10 @@ struct ObjectRequestHeader {
         # A reader takes the fields the payload actually carries and treats the rest as zero, so a server
         # that answers with fewer fields than the reader knows about stays readable.
         infoGetTotal @4;
+
+        # Take the telemetry the server buffered to relay, as a TelemetryBatchList payload.
+        # The first one makes a server without an OTLP endpoint of its own start recording telemetry.
+        telemetryGet @5;
     }
 }
 
@@ -61,5 +69,10 @@ struct ObjectResponseHeader {
         delNotExists @3;
         duplicateOK @4;
         infoGetTotalOK @5;
+        telemetryGetOK @6;
     }
+}
+
+struct TelemetryBatchList {
+    batches @0: List(Message.TelemetryBatch);
 }
