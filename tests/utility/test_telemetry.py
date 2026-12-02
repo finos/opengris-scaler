@@ -447,7 +447,7 @@ class TestTelemetryRelay(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
     def test_relayed_spans_still_buffered_when_the_manager_stops_reach_the_collector(self) -> None:
-        """Worker spans held in the SDK's batch pass up through the manager as it stops its workers."""
+        """Worker and processor spans held in the SDK's batch pass up through the manager as it stops its workers."""
         # the default 5s batch delay holds the worker spans in its SDK until the worker exits
         with mock.patch.dict(os.environ, {"OTEL_BSP_SCHEDULE_DELAY": "5000"}):
             manager = start_native_worker_manager(self.cluster, "relay-test")
@@ -460,6 +460,10 @@ class TestTelemetryRelay(unittest.TestCase):
         wait_for(
             lambda: len(self.receiver.spans_named("scaler.worker.task")) >= TASK_COUNT,
             f"{TASK_COUNT} worker task spans",
+        )
+        wait_for(
+            lambda: len(self.receiver.spans_named("scaler.processor.execute")) >= TASK_COUNT,
+            f"{TASK_COUNT} processor execute spans",
         )
 
 
