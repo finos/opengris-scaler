@@ -363,22 +363,20 @@ class Client:
         self.__assert_client_not_stopped()
 
         function_object_id = self._object_buffer.buffer_send_function(fn).object_id
-        tasks, futures = zip(
-            *[
-                self.__submit(
-                    function_object_id, args, {}, delayed=False, capabilities=capabilities, reserialize=reserialize
-                )
-                for args in iterable_list
-            ]
-        )
+        submissions = [
+            self.__submit(
+                function_object_id, args, {}, delayed=False, capabilities=capabilities, reserialize=reserialize
+            )
+            for args in iterable_list
+        ]
 
         self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
-        for task in tasks:
+        for task, _ in submissions:
             self._connector_agent.send(task)
 
         try:
-            results = [fut.result() for fut in futures]
+            results = [future.result() for _, future in submissions]
         except Exception as e:
             logger.exception(f"Error occured during scaler client.starmap:\n{e}")
             self.disconnect()

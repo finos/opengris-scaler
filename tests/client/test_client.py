@@ -254,6 +254,12 @@ class TestClient(unittest.TestCase):
             result = client.starmap(func, [(1, 2), (3, 4), (5, 6), (7, 8)])
             self.assertEqual(result, [2, 12, 30, 56])
 
+    def test_map_of_nothing(self) -> None:
+        """map() and starmap() of an empty iterable return an empty list."""
+        with Client(self.address) as client:
+            self.assertEqual(client.map(noop, []), [])
+            self.assertEqual(client.starmap(noop, []), [])
+
     def test_more_tasks(self) -> None:
         def func(a: int) -> int:
             time.sleep(random.randint(1, 10))
