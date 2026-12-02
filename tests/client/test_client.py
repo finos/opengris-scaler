@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from multiprocessing.context import SpawnProcess
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -26,6 +26,8 @@ from scaler.utility.logging.utility import setup_logger
 from scaler.worker.preload import PreloadSpecError, _parse_preload_spec, execute_preload
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
+
+RESULT_TIMEOUT_SECONDS = 60
 
 
 def noop(sec: int) -> int:
@@ -114,6 +116,22 @@ class TestClient(unittest.TestCase):
                 results = client.map(noop, tasks)
 
             self.assertEqual(results, tasks)
+
+    def test_several_threads_submit(self) -> None:
+        """Threads that submit through one client at the same time all get their results, as with an Executor."""
+        n_threads, n_tasks = 8, 200
+
+        with Client(self.address) as client, ThreadPoolExecutor(n_threads) as threads:
+
+            def submit_all(thread_i: int) -> List[int]:
+                futures = [client.submit(noop, thread_i * n_tasks + task_i) for task_i in range(n_tasks)]
+                return [future.result(timeout=RESULT_TIMEOUT_SECONDS) for future in futures]
+
+            results = list(threads.map(submit_all, range(n_threads)))
+
+        self.assertEqual(
+            [result for thread_results in results for result in thread_results], list(range(n_threads * n_tasks))
+        )
 
     def test_noop_cancel(self) -> None:
         with Client(self.address) as client:
