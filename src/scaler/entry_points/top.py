@@ -22,7 +22,7 @@ SORT_BY_OPTIONS = {
     ord("M"): "agt_rss",
     ord("c"): "cpu",
     ord("m"): "rss",
-    ord("F"): "rss_free",
+    ord("F"): "os_rss_free",
     ord("f"): "free",
     ord("w"): "sent",
     ord("d"): "queued",
