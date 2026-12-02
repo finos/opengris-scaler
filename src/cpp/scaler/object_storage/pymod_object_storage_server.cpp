@@ -97,7 +97,11 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
             PyErr_SetString(PyExc_TypeError, "logging_paths must be a tuple of strings");
             return nullptr;
         }
-        logging_paths.push_back(PyUnicode_AsUTF8(path_obj));
+        const char* path = PyUnicode_AsUTF8(path_obj);
+        if (path == nullptr) {
+            return nullptr;  // PyUnicode_AsUTF8 set a UnicodeEncodeError
+        }
+        logging_paths.push_back(path);
     }
 
     int res {};
