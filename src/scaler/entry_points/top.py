@@ -260,19 +260,6 @@ def __merge_tables(left: List[List[Any]], right: List[List[Any]], padding: str =
     return result
 
 
-def __concat_tables(up: List[List[Any]], down: List[List[Any]], padding: int = 1) -> List[List[Any]]:
-    max_cols = max([len(row) for row in up] + [len(row) for row in down])
-    for row in up:
-        row.extend([""] * (max_cols - len(row)))
-
-    padding_rows = [[""] * max_cols] * padding
-
-    for row in down:
-        row.extend([""] * (max_cols - len(row)))
-
-    return up + padding_rows + down
-
-
 def __truncate(string: str, number: int, how: Literal["left", "right"] = "left") -> str:
     if number <= 0:
         return string

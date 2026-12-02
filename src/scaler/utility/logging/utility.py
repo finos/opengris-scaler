@@ -135,22 +135,6 @@ def __create_time_rotating_file_handler(logging_level: str, file_path: str):
     }
 
 
-def __create_size_rotating_file_handler(log_path: str) -> typing.Dict[str, typing.Any]:
-    return {
-        "class": "logging.handlers.RotatingFileHandler",
-        "level": "INFO",
-        "formatter": "verbose",
-        "filename": os.path.expandvars(os.path.expanduser(log_path)),
-        "maxBytes": 10485760,
-        "backupCount": 20,
-        "encoding": "utf8",
-    }
-
-
-def __parse_logging_level(value: int):
-    return LoggingLevel(value).value
-
-
 def get_logger_info(logger: logging.Logger) -> typing.Tuple[str, str, typing.Tuple[str, ...]]:
     """
     Retrieves the format string, level string, and all active log paths from a logger's handlers.
