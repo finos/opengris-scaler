@@ -43,8 +43,9 @@ class TaskState(IntEnum):
     failedSchedulerFault = 9
 
 class WorkerState(IntEnum):
-    connected = 0
+    active = 0
     disconnected = 1
+    draining = 2
 
 class TaskCapability(CapnpStruct):
     name: str
@@ -132,7 +133,7 @@ class WorkerStatus(CapnpStruct):
     hostname: str
     netSentBytes: int
     netRecvBytes: int
-    draining: bool
+    state: WorkerState
 
 class WorkerManagerStatus(CapnpStruct):
     workers: Any
@@ -243,7 +244,7 @@ class WorkerHeartbeat(BaseMessage):
     hostname: str
     netSentBytes: int
     netRecvBytes: int
-    draining: bool
+    state: WorkerState
 
 class WorkerHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress

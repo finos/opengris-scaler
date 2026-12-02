@@ -124,7 +124,7 @@ def show_status(status: BaseMessage, screen):
                 "lag": worker.lagMicroseconds,
                 "last": worker.lastSeenSeconds,
                 "ITL": worker.itl,
-                "drain": "yes" if worker.draining else "",
+                "state": worker.state.name,
             }
             for worker in status.workerManager.workers
         ],

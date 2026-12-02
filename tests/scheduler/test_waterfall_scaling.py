@@ -4,7 +4,7 @@ from typing import Dict, Optional
 
 from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat
+from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerState
 from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -871,7 +871,7 @@ def _create_mock_worker_heartbeat(
         processors=[],
         capabilities=capabilities or {},
         workerManagerID=b"test",
-        draining=draining,
+        state=WorkerState.draining if draining else WorkerState.active,
     )
 
 

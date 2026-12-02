@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
-from scaler.protocol.capnp import Task, WorkerDisconnectNotification, WorkerHeartbeat
+from scaler.protocol.capnp import Task, WorkerDisconnectNotification, WorkerHeartbeat, WorkerState
 from scaler.scheduler.controllers.mixins import ConfigController, TaskController
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
@@ -22,7 +22,15 @@ _TASK_ID = TaskID(b"0" * 16)
 
 def _received_heartbeat(draining: bool) -> WorkerHeartbeat:
     """A heartbeat as the binder delivers it: decoded from the wire, not built in memory."""
-    message = deserialize(serialize(WorkerHeartbeat(queueSize=10, workerManagerID=_MANAGER_ID, draining=draining)))
+    message = deserialize(
+        serialize(
+            WorkerHeartbeat(
+                queueSize=10,
+                workerManagerID=_MANAGER_ID,
+                state=WorkerState.draining if draining else WorkerState.active,
+            )
+        )
+    )
     assert isinstance(message, WorkerHeartbeat)
     return message
 
@@ -63,7 +71,7 @@ class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTes
         """The monitor reads a draining worker as draining, not as an ordinary busy one."""
         await self.controller.on_heartbeat(_WORKER_ID, _received_heartbeat(draining=True))
         (status,) = self.controller.get_status().workers
-        self.assertTrue(status.draining)
+        self.assertEqual(status.state, WorkerState.draining)
 
     async def test_later_draining_heartbeats_do_not_take_back_tasks_again(self) -> None:
         """A task the worker refused to give up stays with it: later draining heartbeats send no new cancel."""

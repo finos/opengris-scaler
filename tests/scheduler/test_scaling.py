@@ -34,7 +34,14 @@ from scaler.config.section.native_worker_manager import NativeWorkerManagerConfi
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.worker import WorkerCapabilities
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerManagerHeartbeat
+from scaler.protocol.capnp import (
+    Resource,
+    Task,
+    WorkerHeartbeat,
+    WorkerManagerCommand,
+    WorkerManagerHeartbeat,
+    WorkerState,
+)
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
@@ -609,7 +616,7 @@ def _create_mock_worker_heartbeat(capabilities: dict, queued_tasks: int = 0, dra
         processors=[],
         capabilities=capabilities,
         workerManagerID=WorkerManagerID(b"test"),
-        draining=draining,
+        state=WorkerState.draining if draining else WorkerState.active,
     )
 
 

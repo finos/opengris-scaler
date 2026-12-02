@@ -13,6 +13,7 @@ from scaler.protocol.capnp import (
     WorkerManagerCommand,
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
+    WorkerState,
 )
 from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
@@ -187,7 +188,7 @@ class WorkerManagerController(Looper, Reporter):
                 worker_count=sum(
                     1
                     for worker_id in self._worker_controller.get_workers_by_manager_id(manager_id)
-                    if not workers[worker_id].draining
+                    if workers[worker_id].state != WorkerState.draining
                 ),
                 capabilities=MappingProxyType(holder.capabilities),
             )

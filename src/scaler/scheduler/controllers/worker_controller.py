@@ -71,9 +71,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             logger.info(f"worker {worker_id!r} connected")
             await self._binder_monitor.send(
                 StateWorker(
-                    workerId=worker_id,
-                    state=WorkerState.connected,
-                    capabilities=dict_to_capabilities(info.capabilities),
+                    workerId=worker_id, state=WorkerState.active, capabilities=dict_to_capabilities(info.capabilities)
                 )
             )
             await self._task_controller.on_worker_connect(worker_id)
@@ -84,7 +82,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
 
         self._worker_alive_since[worker_id] = (time.time(), info)
 
-        if info.draining:
+        if info.state == WorkerState.draining:
             await self.__drain_worker(worker_id)
 
         object_storage_address = self._config_controller.get_config("advertised_object_storage_address")
@@ -157,7 +155,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             hostname=info.hostname,
             netSentBytes=info.netSentBytes,
             netRecvBytes=info.netRecvBytes,
-            draining=info.draining,
+            state=info.state,
         )
 
     def has_available_worker(self) -> bool:

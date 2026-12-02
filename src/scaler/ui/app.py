@@ -490,7 +490,7 @@ class TaskStreamState:
         now = datetime.datetime.now()
 
         with self._lock:
-            if worker_state == WorkerState.connected:
+            if worker_state == WorkerState.active:
                 self._ensure_worker(worker_id, now)
                 self._worker_capabilities[worker_id] = set(capabilities_to_dict(state_worker.capabilities).keys())
             elif worker_state == WorkerState.disconnected:
@@ -1209,7 +1209,7 @@ class WebUIApp:
                 "id": worker_name,
                 "name": _format_worker_name(worker_name),
                 "full_name": worker_name,
-                "state": "draining" if worker_data.draining else "serving",
+                "state": worker_data.state.name,
                 "manager_id": self._worker_manager_map.get(worker_name, "\u2014"),
                 "agt_cpu": round(worker_data.agent.cpu / 10, 1),
                 "agt_rss": agt_rss,
@@ -1466,7 +1466,7 @@ class WebUIApp:
         worker_id = state_worker.workerId.decode()
         state = state_worker.state
 
-        if state == WorkerState.connected:
+        if state == WorkerState.active:
             # Store capabilities as a {name: value} dict so downstream consumers
             # (e.g. _process_scheduler -> _display_capabilities) can call .keys() on them.
             self._worker_capabilities[worker_id] = capabilities_to_dict(state_worker.capabilities)

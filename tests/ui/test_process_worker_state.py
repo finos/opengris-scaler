@@ -25,7 +25,7 @@ class TestProcessWorkerStateExposesCapabilityKeys(unittest.TestCase):
         wire_message = StateWorker.from_bytes(
             StateWorker(
                 workerId=b"worker-1",
-                state=WorkerState.connected,
+                state=WorkerState.active,
                 capabilities=[TaskCapability(name="gpu", value=4), TaskCapability(name="linux", value=-1)],
             ).to_bytes()
         )

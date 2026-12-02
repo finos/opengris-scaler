@@ -49,7 +49,7 @@ class TestDeserializedEnumSetMembership(unittest.TestCase):
             self.assertFalse(any(st.state == s for s in completed), f"{ts} should NOT match completed")
 
     def test_deserialized_worker_state_equality(self):
-        for ws in (WorkerState.connected, WorkerState.disconnected):
+        for ws in (WorkerState.active, WorkerState.disconnected):
             sw = _roundtrip_state_worker(state=ws, workerId=b"w1", capabilities=[])
             self.assertEqual(sw.state, ws)
 
@@ -75,7 +75,7 @@ class TestEnumNameCamelCase(unittest.TestCase):
             self.assertEqual(st.state.name, expected_str)
 
     def test_worker_state_name(self):
-        expected = {WorkerState.connected: "connected", WorkerState.disconnected: "disconnected"}
+        expected = {WorkerState.active: "active", WorkerState.disconnected: "disconnected"}
         for ws, expected_str in expected.items():
             sw = _roundtrip_state_worker(state=ws, workerId=b"w1", capabilities=[])
             self.assertEqual(sw.state.name, expected_str)
@@ -94,7 +94,7 @@ class TestCapabilitiesToDict(unittest.TestCase):
 
     def test_state_worker_capabilities(self):
         caps = [TaskCapability(name="gpu", value=4)]
-        sw = _roundtrip_state_worker(state=WorkerState.connected, workerId=b"w1", capabilities=caps)
+        sw = _roundtrip_state_worker(state=WorkerState.active, workerId=b"w1", capabilities=caps)
         result = capabilities_to_dict(sw.capabilities)
         self.assertEqual(result, {"gpu": 4})
 

@@ -2,6 +2,7 @@
 
 using Cxx = import "/capnp/c++.capnp";
 $Cxx.namespace("scaler::protocol");
+using CommonType = import "common.capnp";
 
 struct Resource {
     cpu @0 :UInt16;   # 99.2% will be represented as 992 as integer
@@ -74,7 +75,7 @@ struct WorkerStatus {
     hostname @12 :Text;          # machine this worker runs on, so the UI can group by host
     netSentBytes @13 :UInt64;    # host-wide network counters; identical for workers sharing a host,
     netRecvBytes @14 :UInt64;    # so the UI reads them once per hostname
-    draining @15 :Bool;          # takes no new task, and exits once its running tasks finish
+    state @15 :CommonType.WorkerState;  # active or draining
 }
 
 struct WorkerManagerStatus {
