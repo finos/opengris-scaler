@@ -20,6 +20,3 @@ class ObjectReference:
             return NotImplemented
 
         return self.object_id == other.object_id
-
-    def __ne__(self, other: object):
-        return not self.__eq__(other)
