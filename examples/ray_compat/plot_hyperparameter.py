@@ -5,7 +5,7 @@ Like in `highly_parallel.py`, only minimal changes are needed for the example to
 """
 
 import os
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import ray
@@ -34,7 +34,7 @@ def generate_hyperparameters():
     }
 
 
-def get_data_loaders(batch_size: int):
+def get_data_loaders(batch_size: int) -> Tuple[torch.utils.data.DataLoader, torch.utils.data.DataLoader]:
     mnist_transforms = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
 
     # We add FileLock here because multiple workers will want to
@@ -72,7 +72,7 @@ def train(
     optimizer: optim.Optimizer,
     train_loader: torch.utils.data.DataLoader,
     device: torch.device = torch.device("cpu"),
-):
+) -> None:
     """Optimize the model with one pass over the data.
 
     Cuts off at 1024 samples to simplify training.
@@ -89,7 +89,9 @@ def train(
         optimizer.step()
 
 
-def test(model: nn.Module, test_loader: torch.utils.data.DataLoader, device: torch.device = torch.device("cpu")):
+def test(
+    model: nn.Module, test_loader: torch.utils.data.DataLoader, device: torch.device = torch.device("cpu")
+) -> float:
     """Checks the validation accuracy of the model.
 
     Cuts off at 512 samples for simplicity.
@@ -112,7 +114,7 @@ def test(model: nn.Module, test_loader: torch.utils.data.DataLoader, device: tor
 
 def main():
     @ray.remote
-    def evaluate_hyperparameters(config: Dict[str, Any]):
+    def evaluate_hyperparameters(config: Dict[str, Any]) -> float:
         model = ConvNet()
         train_loader, test_loader = get_data_loaders(config["batch_size"])
         optimizer = optim.SGD(model.parameters(), lr=config["learning_rate"], momentum=config["momentum"])

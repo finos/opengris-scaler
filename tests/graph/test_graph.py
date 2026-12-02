@@ -3,7 +3,7 @@ import logging
 import math
 import time
 import unittest
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, NoReturn, Tuple
 
 from typing_extensions import override
 
@@ -14,25 +14,25 @@ from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 
-def inc(i: int):
+def inc(i: int) -> int:
     return i + 1
 
 
-def add(a: int, b: int):
+def add(a: int, b: int) -> int:
     return a + b
 
 
-def minus(a: float, b: float):
+def minus(a: float, b: float) -> float:
     return a - b
 
 
-def inc_error(i: int):
+def inc_error(i: int) -> NoReturn:
     assert isinstance(i, int)
     time.sleep(1)
     raise ValueError("Compute Error")
 
 
-def add_sleep(a: int, b: int):
+def add_sleep(a: int, b: int) -> int:
     time.sleep(5)
     return a + b
 
@@ -155,7 +155,7 @@ class TestGraph(unittest.TestCase):
                 self.assertEqual(results, {"e": 1, "d": 4, "c": 3})
 
     def test_get_data_key(self):
-        def func(a: List[int]):
+        def func(a: List[int]) -> List[int]:
             return a
 
         # If we don't sleep, then cluster will shutdown before OSS address get exchanged
@@ -184,7 +184,7 @@ class TestGraph(unittest.TestCase):
                 self.assertEqual(results, {"e": 4, "d": 7, "c": 3})
 
     def test_none_value(self):
-        def func(a: int, optional_param_can_be_none: None):
+        def func(a: int, optional_param_can_be_none: None) -> int:
             return a
 
         with Client(address=self.address) as client:
@@ -201,7 +201,7 @@ class TestGraph(unittest.TestCase):
                 self.assertEqual(results, {"b": 1})
 
     def test_cancel(self):
-        def func(a: int):
+        def func(a: int) -> int:
             time.sleep(5)
             return a
 
@@ -240,7 +240,7 @@ class TestGraph(unittest.TestCase):
         combo.shutdown()
 
     def test_client_quit(self):
-        def func(a: int):
+        def func(a: int) -> int:
             time.sleep(10)
             return a
 
@@ -270,7 +270,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        def filter_keys(_graph: Dict[str, Tuple[Any, ...]], keys: List[str]):
+        def filter_keys(_graph: Dict[str, Tuple[Any, ...]], keys: List[str]) -> Dict[str, Tuple[Any, ...]]:
             return {key: value for key, value in _graph.items() if key in keys}
 
         self.assertEqual(cull_graph(graph, ["d"]), filter_keys(graph, ["a", "b", "d"]))
@@ -279,7 +279,7 @@ class TestGraph(unittest.TestCase):
         self.assertEqual(cull_graph(graph, ["d", "e", "f"]), graph)
 
     def test_graph_error(self):
-        def raise_exception(*args: object):
+        def raise_exception(*args: object) -> NoReturn:
             raise ValueError("some error")
 
         # fmt: off

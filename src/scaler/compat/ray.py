@@ -49,7 +49,7 @@ def _no_op(*_args, **_kwargs) -> None:
 
 
 class NotImplementedMock(Mock):
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> Any:
         raise NotImplementedError("this module is not supported in Scaler compatibility layer.")
 
 

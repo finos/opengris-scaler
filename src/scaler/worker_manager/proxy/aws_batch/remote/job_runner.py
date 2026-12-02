@@ -18,7 +18,7 @@ import signal
 import sys
 import traceback
 from types import FrameType
-from typing import Any, Dict, Optional
+from typing import Any, Dict, NoReturn, Optional
 
 import boto3
 import cloudpickle
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 COMPRESSION_THRESHOLD_BYTES: int = 4096
 
 
-def signal_handler(signum: int, frame: Optional[FrameType]):
+def signal_handler(signum: int, frame: Optional[FrameType]) -> NoReturn:
     """Handle signals to log before crash."""
     sig_name = signal.Signals(signum).name
     logger.error(f"Received signal {sig_name} ({signum})")

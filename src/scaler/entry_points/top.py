@@ -1,7 +1,7 @@
 # PYTHON_ARGCOMPLETE_OK
 import curses
 import functools
-from typing import Any, Dict, List, Literal, TypedDict
+from typing import Any, Dict, List, Literal, Tuple, TypedDict
 
 from scaler.config.section.top import TopConfig
 from scaler.io.network_backends import get_network_backend_from_env
@@ -44,7 +44,7 @@ def main():
     curses.wrapper(poke, TopConfig.parse("A Top-like Application for Scaler Monitoring", "top"))
 
 
-def poke(screen: curses.window, config: TopConfig):
+def poke(screen: curses.window, config: TopConfig) -> None:
     screen.nodelay(True)
 
     identity = generate_identity_from_name("top")
@@ -65,7 +65,7 @@ def poke(screen: curses.window, config: TopConfig):
         backend.destroy()
 
 
-def show_status(status: BaseMessage, screen: curses.window):
+def show_status(status: BaseMessage, screen: curses.window) -> None:
     if not isinstance(status, StateScheduler):
         return
 
@@ -147,14 +147,10 @@ def show_status(status: BaseMessage, screen: curses.window):
 
     screen.clear()
     try:
-        table1_end = __print_table(screen, 0, table1, padding=1)
+        new_row, max_cols = __print_table(screen, 0, table1, padding=1)
     except curses.error:
         __print_too_small(screen)
         return
-
-    # table1 is never empty: every keyword table has a title row
-    assert table1_end is not None
-    new_row, max_cols = table1_end
 
     try:
         screen.addstr(new_row, 0, "-" * max_cols)
@@ -176,10 +172,10 @@ def show_status(status: BaseMessage, screen: curses.window):
 
 def __generate_keyword_data(
     title: str, data: Dict[str, Any], key_col_length: int = 0, format_integer_flag: bool = False
-):
+) -> List[List[Any]]:
     table = [[title, ""]]
 
-    def format_integer_func(value: Any):
+    def format_integer_func(value: Any) -> Any:
         if format_integer_flag:
             return format_integer(value)
 
@@ -216,10 +212,7 @@ def __generate_worker_manager_table(
     return worker_manager_table
 
 
-def __print_table(screen: curses.window, line_number: int, data: List[List[Any]], padding: int = 1):
-    if not data:
-        return
-
+def __print_table(screen: curses.window, line_number: int, data: List[List[Any]], padding: int = 1) -> Tuple[int, int]:
     col_widths = [max(len(str(row[i])) for row in data) for i in range(len(data[0]))]
 
     for i, header in enumerate(data[0]):
@@ -273,7 +266,7 @@ def __truncate(string: str, number: int, how: Literal["left", "right"] = "left")
         return f"+{string[-number:]}"
 
 
-def __print_too_small(screen: curses.window):
+def __print_too_small(screen: curses.window) -> None:
     screen.clear()
     screen.addstr(0, 0, "Your terminal is too small to show")
     screen.refresh()

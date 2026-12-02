@@ -18,11 +18,11 @@ class AsyncPriorityQueue(Queue[Sequence[Any]]):
         return len(self._queue)
 
     @override
-    def _init(self, maxsize: int):
+    def _init(self, maxsize: int) -> None:
         self._queue: StablePriorityQueue[PriorityType, Any] = StablePriorityQueue()
 
     @override
-    def _put(self, item: Sequence[Any]):
+    def _put(self, item: Sequence[Any]) -> None:
         if not isinstance(item, list):
             item = list(item)
 
@@ -33,10 +33,10 @@ class AsyncPriorityQueue(Queue[Sequence[Any]]):
     def _get(self):
         return self._queue.get()
 
-    def remove(self, data: Any):
+    def remove(self, data: Any) -> None:
         self._queue.remove(data)
 
-    def decrease_priority(self, data: Any):
+    def decrease_priority(self, data: Any) -> None:
         # Decrease the priority *value* of an item in the queue, effectively move data closer to the front.
         # Notes:
         #     - *priority* in the signature means the priority *value* of the item.

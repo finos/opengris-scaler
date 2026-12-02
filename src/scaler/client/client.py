@@ -178,7 +178,7 @@ class Client:
 
     def __exit__(
         self, exc_type: Optional[Type[BaseException]], exc_val: Optional[BaseException], exc_tb: Optional[TracebackType]
-    ):
+    ) -> None:
         self.disconnect()
 
     def __getstate__(self) -> Dict[str, Any]:

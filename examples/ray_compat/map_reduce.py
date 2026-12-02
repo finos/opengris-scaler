@@ -5,7 +5,7 @@ Like in `highly_parallel.py`, only minimal changes are needed for the example to
 """
 
 import subprocess
-from typing import Iterator, List, Tuple
+from typing import Dict, Iterator, List, Tuple
 
 import ray
 
@@ -27,7 +27,7 @@ def map_function(document: bytes) -> Iterator[Tuple[bytes, int]]:
 
 def main():
     @ray.remote
-    def apply_map(corpus: List[bytes], num_partitions: int = 3):
+    def apply_map(corpus: List[bytes], num_partitions: int = 3) -> List[List[Tuple[bytes, int]]]:
         map_results = [list() for _ in range(num_partitions)]
         for document in corpus:
             for result in map_function(document):
@@ -44,7 +44,7 @@ def main():
             print(f"Mapper {i}, return value {j}: {result[:2]}")
 
     @ray.remote
-    def apply_reduce(*results: List[Tuple[bytes, int]]):
+    def apply_reduce(*results: List[Tuple[bytes, int]]) -> Dict[bytes, int]:
         reduce_results = dict()
         for res in results:
             for key, value in res:

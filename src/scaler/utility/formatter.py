@@ -12,7 +12,7 @@ def format_bytes(number: float) -> str:
     return f"{number:.1f}T"
 
 
-def format_integer(number: int):
+def format_integer(number: int) -> str:
     return f"{number:,}"
 
 

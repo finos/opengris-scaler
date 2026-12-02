@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 COMPRESSION_THRESHOLD_BYTES: int = 4096
 
 
-def signal_handler(signum: int, frame: typing.Optional[types.FrameType]):
+def signal_handler(signum: int, frame: typing.Optional[types.FrameType]) -> typing.NoReturn:
     """Log before exit on signal."""
     sig_name = signal.Signals(signum).name
     logger.error(f"Received signal {sig_name} ({signum})")

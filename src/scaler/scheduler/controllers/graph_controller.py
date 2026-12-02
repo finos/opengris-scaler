@@ -118,7 +118,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
     async def on_graph_task(self, client_id: ClientID, graph_task: GraphTask):
         await self._unassigned.put((client_id, graph_task))
 
-    async def on_graph_task_cancel(self, graph_task_cancel: TaskCancel):
+    async def on_graph_task_cancel(self, graph_task_cancel: TaskCancel) -> None:
         graph_task_id = self._task_id_to_graph_task_id.get(graph_task_cancel.taskId)
         if graph_task_id is None or graph_task_id not in self._graph_task_id_to_graph:
             logger.info(f"{graph_task_cancel.taskId!r}: ignoring cancel, its graph is already gone")

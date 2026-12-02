@@ -139,7 +139,7 @@ class TestObjectBufferDedup(unittest.TestCase):
     def test_function_dedup(self) -> None:
         buf, _agent, storage = _make_buffer()
 
-        def fn(x: Any):  # noqa: D401
+        def fn(x: Any) -> Any:  # noqa: D401
             return x
 
         c1 = buf.buffer_send_function(fn)

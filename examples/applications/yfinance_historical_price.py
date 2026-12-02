@@ -28,7 +28,7 @@ def get_option_data(stock_symbol: str, expiration_date: Optional[str], option_ty
     return option_data
 
 
-def get_option_history_data(contract_symbol: str, days_before_expiration: int = 30):
+def get_option_history_data(contract_symbol: str, days_before_expiration: int = 30) -> pd.DataFrame:
     option = yf.Ticker(contract_symbol)
     option_info = option.info
     option_expiration_date = datetime.datetime.fromtimestamp(option_info["expireDate"])

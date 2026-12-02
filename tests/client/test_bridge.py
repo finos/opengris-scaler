@@ -9,6 +9,7 @@ connector pair can be driven from plain CPython (no JSPI required).
 import asyncio
 import threading
 import unittest
+from types import ModuleType
 from typing import Any, List, Optional
 from unittest.mock import Mock, patch
 
@@ -65,7 +66,7 @@ class InProcessConnectorPairTest(unittest.TestCase):
         incoming, outgoing = asyncio.Queue[Optional[BaseMessage]](), asyncio.Queue[Optional[BaseMessage]]()
         received: List[Any] = []
 
-        async def callback(msg: BaseMessage):
+        async def callback(msg: BaseMessage) -> None:
             received.append(msg)
 
         async_conn = _InProcessAsyncConnector(
@@ -296,7 +297,7 @@ class CheckBrowserRuntimeTest(unittest.TestCase):
 
         real_import = builtins.__import__
 
-        def fake_import(name: str, *args: Any, **kwargs: Any):
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> ModuleType:
             if name == "pyodide.ffi" or name.startswith("pyodide"):
                 raise ImportError("simulated: no pyodide module")
             return real_import(name, *args, **kwargs)

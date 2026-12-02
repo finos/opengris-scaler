@@ -205,7 +205,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
 
         await self.__route(event)
 
-    async def on_task_result(self, worker_id: WorkerID, result: TaskResult):
+    async def on_task_result(self, worker_id: WorkerID, result: TaskResult) -> None:
         await self.__route(TaskResultReceived(task_id=result.taskId, worker_id=worker_id, task_result=result))
 
     async def on_worker_connect(self, worker_id: WorkerID):

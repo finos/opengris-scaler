@@ -21,7 +21,7 @@ class ClientFutureManager(FutureManager):
 
         self._task_id_to_future: Dict[TaskID, ScalerFuture] = dict()
 
-    def add_future(self, future: Future[Any]):
+    def add_future(self, future: Future[Any]) -> None:
         assert isinstance(future, ScalerFuture)
         with self._lock:
             future.set_running_or_notify_cancel()

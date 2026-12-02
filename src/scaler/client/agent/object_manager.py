@@ -20,7 +20,7 @@ class ClientObjectManager(ObjectManager):
         self._connector_internal = connector_internal
         self._connector_external = connector_external
 
-    async def on_object_instruction(self, object_instruction: ObjectInstruction):
+    async def on_object_instruction(self, object_instruction: ObjectInstruction) -> None:
         if object_instruction.instructionType == ObjectInstruction.ObjectInstructionType.create:
             await self.__send_object_creation(object_instruction)
         elif object_instruction.instructionType == ObjectInstruction.ObjectInstructionType.delete:
@@ -28,10 +28,10 @@ class ClientObjectManager(ObjectManager):
         elif object_instruction.instructionType == ObjectInstruction.ObjectInstructionType.clear:
             await self.clear_all_objects(clear_serializer=False)
 
-    def on_task_result(self, result: TaskResult):
+    def on_task_result(self, result: TaskResult) -> None:
         self._sent_object_ids.update((ObjectID(object_id_bytes) for object_id_bytes in result.results))
 
-    async def clear_all_objects(self, clear_serializer: bool):
+    async def clear_all_objects(self, clear_serializer: bool) -> None:
         cleared_object_ids = self._sent_object_ids.copy()
 
         if clear_serializer:

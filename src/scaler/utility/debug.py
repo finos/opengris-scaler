@@ -1,12 +1,12 @@
 import functools
 import pdb
 import sys
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NoReturn, Optional
 
 
-def pdb_wrapped(func: Callable[..., Optional[int]]):
+def pdb_wrapped(func: Callable[..., Optional[int]]) -> Callable[..., NoReturn]:
     @functools.wraps(func)
-    def pdb_wrapper(*args: Any, **kwargs: Any):
+    def pdb_wrapper(*args: Any, **kwargs: Any) -> NoReturn:
         try:
             exit_code = func(*args, **kwargs)
             sys.exit(exit_code)

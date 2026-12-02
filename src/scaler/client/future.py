@@ -252,7 +252,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
             concurrent.futures._base.LOGGER.exception(f"exception calling callback for {self!r}")
             raise
 
-    def _on_waiters_updated(self, waiters: EventList[concurrent.futures._base._Waiter]):
+    def _on_waiters_updated(self, waiters: EventList[concurrent.futures._base._Waiter]) -> None:
         with self._condition:
             # if it's delayed future, get the result when waiter gets added
             if self._is_delayed and len(self._waiters) > 0:

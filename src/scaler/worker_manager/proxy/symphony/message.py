@@ -17,9 +17,9 @@ class SoamMessage(soamapi.Message):
     def get_payload(self) -> bytes:
         return self.__payload
 
-    def on_serialize(self, stream: Any):
+    def on_serialize(self, stream: Any) -> None:
         payload_array = array.array("b", self.get_payload())
         stream.write_byte_array(payload_array, 0, len(payload_array))
 
-    def on_deserialize(self, stream: Any):
+    def on_deserialize(self, stream: Any) -> None:
         self.set_payload(stream.read_byte_array("b"))

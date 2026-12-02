@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import CancelledError
+from multiprocessing.context import SpawnProcess
 from typing import List, Tuple
 
 from typing_extensions import override
@@ -222,7 +223,7 @@ class TestClient(unittest.TestCase):
                 client.submit(func_args2, a=3, b=4).result()
 
     def test_map(self):
-        def func(x: int, y: int):
+        def func(x: int, y: int) -> int:
             return x * y
 
         with Client(self.address) as client:
@@ -230,7 +231,7 @@ class TestClient(unittest.TestCase):
             self.assertEqual(result, [2, 12, 30, 56])
 
     def test_more_tasks(self):
-        def func(a: int):
+        def func(a: int) -> int:
             time.sleep(random.randint(1, 10))
             return a * 2
 
@@ -262,14 +263,14 @@ class TestClient(unittest.TestCase):
                 client.submit(func).result()
 
     def test_non_hashable_client(self):
-        def func(a: List[int]):
+        def func(a: List[int]) -> List[int]:
             return a * 2
 
         with Client(self.address) as client:
             client.submit(func, [1, 2, 3, 4, 5])
 
     def test_send_object(self):
-        def func(a: str):
+        def func(a: str) -> int:
             return len(a)
 
         with Client(self.address) as client:
@@ -280,7 +281,7 @@ class TestClient(unittest.TestCase):
             self.assertEqual(client.map(func, [ref1, ref2]), [6, 9])
 
     def test_send_object2(self):
-        def add(a: List[int], b: List[int]):
+        def add(a: List[int], b: List[int]) -> List[int]:
             return a + b
 
         with Client(address=self.address) as client:
@@ -376,7 +377,7 @@ class TestClientPreload(unittest.TestCase):
     def tearDown(self) -> None:
         self.combo.shutdown()
 
-    def _create_preload_cluster(self, preload: str, logging_paths: Tuple[str, ...] = ("/dev/stdout",)):
+    def _create_preload_cluster(self, preload: str, logging_paths: Tuple[str, ...] = ("/dev/stdout",)) -> SpawnProcess:
         base_config = self.combo._worker_manager.config
         base_worker_config = base_config.worker_config
         base_logging_config = base_config.logging_config

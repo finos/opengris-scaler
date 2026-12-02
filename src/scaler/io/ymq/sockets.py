@@ -67,7 +67,7 @@ class ConnectorSocket:
     ) -> "ConnectorSocket":
         base_socket: Optional[_ymq.ConnectorSocket] = None
 
-        def create(callback: Callable[[Optional[Exception]], None], *args: Any, **kwargs: Any):
+        def create(callback: Callable[[Optional[Exception]], None], *args: Any, **kwargs: Any) -> None:
             nonlocal base_socket
             base_socket = _ymq.ConnectorSocket.connect(callback, *args, **kwargs)
 
@@ -87,7 +87,7 @@ class ConnectorSocket:
     ) -> "ConnectorSocket":
         base_socket: Optional[_ymq.ConnectorSocket] = None
 
-        def create(callback: Callable[[Optional[Exception]], None], *args: Any, **kwargs: Any):
+        def create(callback: Callable[[Optional[Exception]], None], *args: Any, **kwargs: Any) -> None:
             nonlocal base_socket
             base_socket = _ymq.ConnectorSocket.connect(callback, *args, **kwargs)
 
@@ -102,7 +102,7 @@ class ConnectorSocket:
     ) -> "ConnectorSocket":
         base_socket: Optional[_ymq.ConnectorSocket] = None
 
-        def create(callback: Callable[[Union[_ymq.Address, Exception]], None], *args: Any, **kwargs: Any):
+        def create(callback: Callable[[Union[_ymq.Address, Exception]], None], *args: Any, **kwargs: Any) -> None:
             nonlocal base_socket
             base_socket = _ymq.ConnectorSocket.bind(callback, *args, **kwargs)
 

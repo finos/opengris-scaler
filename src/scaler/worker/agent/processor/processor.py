@@ -183,12 +183,12 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         else:
             self.__register_signal(SUSPEND_SIGNAL, self.__suspend)
 
-    def __interrupt(self, *args: object):
+    def __interrupt(self, *args: object) -> None:
         self._interrupted = True
         self._connector_agent.destroy()  # interrupts any blocking socket.
         self._connector_storage.destroy()
 
-    def __suspend(self, *args: object):
+    def __suspend(self, *args: object) -> None:
         assert self._resume_event is not None
         assert self._resumed_event is not None
 

@@ -1,7 +1,7 @@
 import os
 import tempfile
 import unittest
-from typing import Optional
+from typing import Any, ContextManager, Dict, Optional
 from unittest import mock
 
 import psutil
@@ -62,7 +62,7 @@ class TestGetMemoryLimitAndAvailable(unittest.TestCase):
         v2_current: Optional[str] = None,
         v1_limit: Optional[str] = None,
         v1_usage: Optional[str] = None,
-    ):
+    ) -> ContextManager[Dict[str, Any]]:
         missing = os.path.join(self._tmp_dir, "does_not_exist")
         return mock.patch.multiple(
             memory,

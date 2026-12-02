@@ -23,7 +23,7 @@ class AsyncIndexedQueue(Queue[ItemType]):
         return self._queue.__len__()
 
     @override
-    def _init(self, maxsize: int):
+    def _init(self, maxsize: int) -> None:
         self._queue: IndexedQueue[ItemType] = IndexedQueue()
 
     @override

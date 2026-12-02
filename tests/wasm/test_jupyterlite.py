@@ -225,7 +225,7 @@ def _make_handler(directory: str):
             super().__init__(*args, directory=directory, **kwargs)
 
         @override
-        def log_message(self, format: str, *args: Any):  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             # Suppress per-request stderr noise during the test.
             pass
 

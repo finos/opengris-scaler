@@ -28,7 +28,7 @@ def load_model():
 
 def main():
     @ray.remote
-    def make_prediction(model: Callable[[pd.DataFrame], pd.DataFrame], shard_path: str):
+    def make_prediction(model: Callable[[pd.DataFrame], pd.DataFrame], shard_path: str) -> int:
         df = pq.read_table(shard_path).to_pandas()
         result = model(df)
 

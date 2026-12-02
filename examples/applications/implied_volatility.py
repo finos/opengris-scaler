@@ -11,7 +11,7 @@ Usage:
 """
 
 from timeit import default_timer
-from typing import List, Union
+from typing import List, TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -21,16 +21,16 @@ from scipy.stats import norm
 from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 
-FloatOrArray = Union[float, npt.NDArray[np.number]]
+FloatOrArray = TypeVar("FloatOrArray", float, npt.NDArray[np.number])
 
 
-def bs_call(S: FloatOrArray, K: FloatOrArray, T: FloatOrArray, r: FloatOrArray, vol: FloatOrArray):
+def bs_call(S: FloatOrArray, K: FloatOrArray, T: FloatOrArray, r: FloatOrArray, vol: FloatOrArray) -> FloatOrArray:
     d1 = (np.log(S / K) + (r + 0.5 * vol**2) * T) / (vol * np.sqrt(T))
     d2 = d1 - vol * np.sqrt(T)
     return S * norm.cdf(d1) - np.exp(-r * T) * K * norm.cdf(d2)
 
 
-def bs_vega(S: FloatOrArray, K: FloatOrArray, T: FloatOrArray, r: FloatOrArray, sigma: FloatOrArray):
+def bs_vega(S: FloatOrArray, K: FloatOrArray, T: FloatOrArray, r: FloatOrArray, sigma: FloatOrArray) -> FloatOrArray:
     d1 = (np.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * np.sqrt(T))
     return S * norm.pdf(d1) * np.sqrt(T)
 
@@ -49,11 +49,11 @@ def find_volatility(target_value: float, S: float, K: float, T: float, r: float)
     return sigma  # value wasn't found, return best guess so far
 
 
-def find_volatilities(dataset: npt.NDArray[np.float64]) -> List[float]:
+def find_volatilities(dataset: npt.NDArray[np.number]) -> List[float]:
     return [find_volatility(*sample) for sample in dataset]
 
 
-def generate_synthetic_data(n_samples: int) -> npt.NDArray[np.float64]:
+def generate_synthetic_data(n_samples: int) -> npt.NDArray[np.number]:
     S = np.random.randint(100, 200, n_samples)  # stock prices
     K = S * 1.25  # strike prices
     T = np.ones(n_samples)  # time maturity (year)

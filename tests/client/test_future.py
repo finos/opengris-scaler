@@ -42,7 +42,7 @@ class TestFuture(unittest.TestCase):
     def test_callback(self):
         done_called_event = Event()
 
-        def on_done_callback(fut: ScalerFuture):
+        def on_done_callback(fut: ScalerFuture) -> None:
             self.assertTrue(fut.done())
             self.assertAlmostEqual(fut.result(), 4.0)
             done_called_event.set()
