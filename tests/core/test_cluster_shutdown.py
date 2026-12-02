@@ -23,7 +23,7 @@ SHUTDOWN_DEADLINE_SECONDS = 30
 
 
 def noop_sleep(seconds: float) -> float:
-    # a Python function: Python 3.10 cannot read the signature of the builtin time.sleep, which submit needs
+    # a Python function: before 3.13, Python cannot read the signature of the builtin time.sleep, which submit needs
     time.sleep(seconds)
     return seconds
 

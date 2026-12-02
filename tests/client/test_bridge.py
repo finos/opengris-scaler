@@ -9,7 +9,7 @@ connector pair can be driven from plain CPython (no JSPI required).
 import asyncio
 import threading
 import unittest
-from typing import Any, List
+from typing import Any, List, Optional
 from unittest.mock import Mock, patch
 
 from typing_extensions import override
@@ -56,21 +56,13 @@ class InProcessConnectorPairTest(unittest.TestCase):
     def setUp(self) -> None:
         self._driver = _ImmediateRunSync()
         self._loop = self._driver.loop
-        # On Python 3.8 asyncio.Queue() binds to the current loop at construction
-        # time; make sure that's the loop we drive in these tests.
-        asyncio.set_event_loop(self._loop)
 
     @override
     def tearDown(self) -> None:
         self._driver.close()
-        asyncio.set_event_loop(None)
 
     def _make_pair(self):
-        async def _new_queues() -> Any:
-            return asyncio.Queue(), asyncio.Queue()
-
-        incoming, outgoing = self._loop.run_until_complete(_new_queues())
-
+        incoming, outgoing = asyncio.Queue[Optional[BaseMessage]](), asyncio.Queue[Optional[BaseMessage]]()
         received: List[Any] = []
 
         async def callback(msg: BaseMessage):

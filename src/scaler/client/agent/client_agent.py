@@ -251,9 +251,7 @@ class ClientAgent(threading.Thread):
 
         public_exception: BaseException
         if isinstance(exception, asyncio.CancelledError):
-            # asyncio.CancelledError is a BaseException (not Exception) in Python 3.8+, so it
-            # cannot go into set_all_futures_with_exception directly. Translate to the
-            # public-facing ClientCancelledException.
+            # set_all_futures_with_exception takes an Exception, which asyncio.CancelledError is not
             logger.error("ClientAgent: async. loop cancelled")
             cancelled = ClientCancelledException("client cancelled")
             self._future_manager.set_all_futures_with_exception(cancelled)

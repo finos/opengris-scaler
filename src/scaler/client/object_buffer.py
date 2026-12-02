@@ -47,7 +47,7 @@ class ObjectBuffer:
         #    reusing the object ID first minted for that payload. IDs are random, not derived
         #    from content, so an ID minted after clear() can't collide with one a concurrent
         #    clear()-driven delete is removing.
-        self._dedup_alive: "weakref.WeakValueDictionary[int, Any]" = weakref.WeakValueDictionary()
+        self._dedup_alive: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         self._dedup_cache: Dict[int, ObjectCache] = {}
         self._cycle_dedup_cache: Dict[int, ObjectCache] = {}
         self._payload_hash_to_object_id: Dict[bytes, ObjectID] = {}

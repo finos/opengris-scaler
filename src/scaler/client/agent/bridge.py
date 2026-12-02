@@ -614,8 +614,8 @@ class _InProcessAsyncConnector(AsyncConnector):
         self,
         identity: bytes,
         callback: Callable[[BaseMessage], Awaitable[None]],
-        incoming: "asyncio.Queue[Optional[BaseMessage]]",
-        outgoing: "asyncio.Queue[Optional[BaseMessage]]",
+        incoming: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: asyncio.Queue[Optional[BaseMessage]],
     ) -> None:
         self._identity = identity
         self._callback = callback
@@ -682,8 +682,8 @@ class _InProcessSyncConnector(SyncConnector):
         self,
         identity: bytes,
         address: AddressConfig,
-        incoming: "asyncio.Queue[Optional[BaseMessage]]",
-        outgoing: "asyncio.Queue[Optional[BaseMessage]]",
+        incoming: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: asyncio.Queue[Optional[BaseMessage]],
     ) -> None:
         self._identity = identity
         self._address = address
@@ -751,7 +751,7 @@ class _InProcessFuture(concurrent.futures.Future[T]):
         # reported by the base class' methods below.
         _run_sync(asyncio.wait([self._task], timeout=timeout))
 
-    def __on_task_done(self, task: "asyncio.Future[T]") -> None:
+    def __on_task_done(self, task: asyncio.Future[T]) -> None:
         if task.cancelled():
             super().cancel()
             return
