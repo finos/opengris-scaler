@@ -451,6 +451,20 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
                     (detail,) = self.controller.get_status().workerManagerDetails
                     self.assertEqual(detail.lastSeenSeconds, age)
 
+    async def test_status_reports_the_units_of_the_latest_heartbeat(self) -> None:
+        """Each heartbeat replaces the unit counts the status reports, not only the first one."""
+        manager_id = WorkerManagerID(b"mgr-id")
+        self.scaling_policy.get_scaling_commands.return_value = []
+        self.worker_controller.get_workers_by_manager_id.return_value = []
+
+        for pending, active, draining, stopping in ((1, 2, 3, 4), (5, 6, 7, 8)):
+            units = UnitCounts(pending=pending, active=active, draining=draining, stopping=stopping)
+            await self.controller.on_heartbeat(b"mgr-src", _create_worker_manager_heartbeat(manager_id, units=units))
+
+            (detail,) = self.controller.get_status().workerManagerDetails
+            reported = (detail.units.pending, detail.units.active, detail.units.draining, detail.units.stopping)
+            self.assertEqual(reported, (pending, active, draining, stopping))
+
     async def test_heartbeat_capacity_reaches_commands_and_status(self) -> None:
         """Zero capacity heart-beats prevent bootstrap, while positive and unlimited capacity allow it."""
         manager_id = WorkerManagerID(b"mgr")
@@ -564,13 +578,16 @@ def _create_mock_worker_heartbeat(capabilities: dict, queued_tasks: int = 0, dra
 
 
 def _create_worker_manager_heartbeat(
-    worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, capabilities: Optional[Dict[str, int]] = None
+    worker_manager_id: WorkerManagerID,
+    max_task_concurrency: int = 10,
+    capabilities: Optional[Dict[str, int]] = None,
+    units: Optional[UnitCounts] = None,
 ) -> WorkerManagerHeartbeat:
     return WorkerManagerHeartbeat(
         maxTaskConcurrency=max_task_concurrency,
         capabilities=capabilities or {},
         workerManagerID=worker_manager_id,
-        units=UnitCounts(),
+        units=units or UnitCounts(),
     )
 
 
