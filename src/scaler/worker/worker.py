@@ -434,6 +434,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         # Guarded with `is not None` throughout: this runs even when __initialize failed partway
         # through, so some of these may never have been created.
         self.__end_start_span(StatusCode.ERROR)  # still open: the worker never reached the scheduler
+        if self._task_manager is not None:
+            self._task_manager.end_task_spans()
         await send_remaining_telemetry(self._connector_manager)  # ahead of the exit notification, on the same socket
         await self.__notify_of_exit()
 

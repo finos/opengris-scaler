@@ -38,6 +38,7 @@ WORKER_START_SPAN = "scaler.worker.start"
 # events on the worker task span; the scheduler task span names its events after the task event classes
 WORKER_TASK_SUSPENDED_EVENT = "suspended"
 WORKER_TASK_CANCELED_EVENT = "canceled"
+WORKER_EXITED_EVENT = "worker_exited"  # the worker left holding the task
 
 # log records carry the event name in this attribute
 EVENT_NAME_ATTRIBUTE = "event.name"

@@ -1,7 +1,7 @@
 import asyncio
 import dataclasses
 import enum
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -15,6 +15,7 @@ from scaler.utility.mixins import Looper
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
 from scaler.utility.semantic_conventions import (
     TASK_ID_ATTRIBUTE,
+    WORKER_EXITED_EVENT,
     WORKER_QUEUED_SPAN,
     WORKER_TASK_CANCELED_EVENT,
     WORKER_TASK_SPAN,
@@ -70,6 +71,9 @@ class _TaskTable:
 
     def get(self, task_id: TaskID) -> Optional[_TaskEntry]:
         return self._entries.get(task_id)
+
+    def entries(self) -> List[_TaskEntry]:
+        return list(self._entries.values())
 
     def waiting_count(self) -> int:
         return len(self._waiting_task_ids)
@@ -202,6 +206,11 @@ class VanillaTaskManager(Looper, TaskManager):
 
     async def routine(self):
         await self.__processing_task()
+
+    def end_task_spans(self) -> None:
+        """End the span of every task still held, as the worker exits without sending their results."""
+        for entry in self._tasks.entries():
+            self.__end_spans(entry, StatusCode.ERROR, WORKER_EXITED_EVENT)
 
     def get_queued_size(self):
         return self._tasks.waiting_count()

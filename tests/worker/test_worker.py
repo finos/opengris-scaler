@@ -59,6 +59,9 @@ class _StubCollaborator:
     def destroy(self, *args: object) -> None:
         self.destroyed = True
 
+    def end_task_spans(self) -> None:
+        return None
+
     def is_draining(self) -> bool:
         return False
 
