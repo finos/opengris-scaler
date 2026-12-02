@@ -1,12 +1,7 @@
 import asyncio
 import concurrent.futures
 import logging
-from typing import Any, Awaitable, Callable, Optional, TypeVar, Union
-
-try:
-    from typing import Concatenate, ParamSpec
-except ImportError:
-    from typing_extensions import Concatenate, ParamSpec  # type: ignore[assignment]
+from typing import Any, Awaitable, Callable, Concatenate, Optional, ParamSpec, TypeVar, Union
 
 from scaler.config.common.security import SecurityConfig
 from scaler.io.ymq import (

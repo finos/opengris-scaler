@@ -139,9 +139,7 @@ class ProcessorSendResultTest(unittest.TestCase):
         self.processor._current_task = self.task
 
         # a failing hand-off is retried with a backoff; the retries themselves are covered below
-        patcher = mock.patch.object(processor_module.time, "sleep")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(processor_module.time, "sleep"))
 
     def __send_result(self) -> None:
         self.processor._Processor__send_result(
@@ -176,9 +174,7 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
         self.processor._current_task = self.task
 
         # the retries sleep between attempts; nothing here depends on wall-clock time
-        patcher = mock.patch.object(processor_module.time, "sleep")
-        self.sleep = patcher.start()
-        self.addCleanup(patcher.stop)
+        self.sleep = self.enterContext(mock.patch.object(processor_module.time, "sleep"))
 
     def __send_result(self) -> None:
         self.processor._Processor__send_result(

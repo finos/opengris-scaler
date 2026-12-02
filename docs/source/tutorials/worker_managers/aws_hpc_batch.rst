@@ -11,7 +11,7 @@ Prerequisites
 * An AWS account
 * `AWS CLI <https://docs.aws.amazon.com/cli/latest/userguide/install-cliv2.html>`_ installed and configured (``aws configure``)
 * `Docker <https://docs.docker.com/get-docker/>`_ installed (for building the worker container image)
-* Python 3.10+ with ``pip install opengris-scaler[aws]``
+* Python 3.11+ with ``pip install opengris-scaler[aws]``
 
 .. note::
    Building from source requires C++ build tools (``cmake``, ``ninja``, ``pkg-config``, and a C++20 compiler).

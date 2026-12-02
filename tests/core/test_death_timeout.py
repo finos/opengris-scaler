@@ -32,8 +32,7 @@ class TestDeathTimeout(unittest.TestCase):
     def test_no_scheduler(self):
         """A worker that never reaches a scheduler quits once its death timeout passes."""
         # a bound socket that never listens refuses every connection, and no other process can take its port
-        refusing_socket = socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM)
-        self.addCleanup(refusing_socket.close)
+        refusing_socket = self.enterContext(socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM))
         refusing_socket.bind(("127.0.0.1", OS_PICKED_PORT))
         refusing_port = refusing_socket.getsockname()[1]
 

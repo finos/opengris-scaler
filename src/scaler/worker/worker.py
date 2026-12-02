@@ -425,7 +425,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             if e.code not in _EXPECTED_TEARDOWN_ERROR_CODES:
                 raise
             logger.info(f"{self.identity!r}: could not notify the {peer} of exit: {e}")
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 f"{self.identity!r}: could not notify the {peer} of exit within "
                 f"{WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS}s, quitting anyway"

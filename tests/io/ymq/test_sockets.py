@@ -243,7 +243,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         msg1 = await connector1.recv_message()
         self.assertEqual(msg1.payload.data, b"filtered")
 
-        with self.assertRaises(asyncio.TimeoutError):
+        with self.assertRaises(TimeoutError):
             await asyncio.wait_for(connector2.recv_message(), timeout=0.2)  # connector2 should not receive anything
 
     async def test_tls(self):
