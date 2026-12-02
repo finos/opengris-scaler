@@ -1671,6 +1671,11 @@ function buildWorkerIdentity(worker) {
     host.addEventListener("click", filterWorkersHost.bind(null, worker.host));
     cell.appendChild(host);
     cell.appendChild(makeElement("div", "worker-detail", "seen " + worker.last_seen + " ago", "Its last heartbeat"));
+    if (worker.state === "draining") {
+        cell.appendChild(
+            makeElement("div", "worker-detail", "draining", "Takes no new task, and exits once its running tasks finish")
+        );
+    }
     if (worker.capabilities && worker.capabilities !== "<no capabilities>") {
         cell.appendChild(makeElement("div", "worker-detail", worker.capabilities, "Capabilities"));
     }

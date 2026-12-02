@@ -1938,6 +1938,7 @@ class WebUIApp:
             "free": worker.get("free", 0),
             "sent": worker.get("sent", 0),
             "last_seen": worker.get("last_seen", "\u2014"),
+            "state": worker.get("state", "\u2014"),
             "capabilities": worker.get("capabilities", ""),
         }
 
