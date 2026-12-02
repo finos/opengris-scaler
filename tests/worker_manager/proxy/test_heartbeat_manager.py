@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import WorkerHeartbeat
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.mixins import TimeoutManager
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
@@ -18,7 +19,7 @@ def _make_heartbeat_manager() -> HeartbeatManager:
         object_storage_address=None,
         capabilities={},
         task_queue_size=10,
-        worker_manager_id=b"test_manager",
+        worker_manager_id=WorkerManagerID(b"test_manager"),
         processor_status_provider=provider,
     )
 
@@ -29,11 +30,19 @@ class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
         logging_test_name(self)
         self.hm = _make_heartbeat_manager()
         self.connector_external = AsyncMock(spec=AsyncConnector)
+        self.connector_manager = AsyncMock(spec=AsyncConnector)
         self.connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
         self.task_manager = MagicMock(spec=TaskManager)
         self.task_manager.get_queued_size.return_value = 0
         self.timeout_manager = MagicMock(spec=TimeoutManager)
-        self.hm.register(self.connector_external, self.connector_storage, self.task_manager, self.timeout_manager)
+        self.task_manager.is_draining.return_value = False
+        self.hm.register(
+            self.connector_external,
+            self.connector_manager,
+            self.connector_storage,
+            self.task_manager,
+            self.timeout_manager,
+        )
 
     async def test_task_lock_false_when_semaphore_free(self) -> None:
         self.task_manager.can_accept_task.return_value = True
@@ -57,7 +66,13 @@ class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(sent, WorkerHeartbeat)
         self.assertTrue(sent.taskLock)
 
-    async def test_routine_skipped_when_timestamp_nonzero(self) -> None:
+    async def test_the_manager_gets_a_heartbeat_while_the_scheduler_has_not_echoed(self) -> None:
+        """The manager judges liveness by these heartbeats, so a silent scheduler must not silence them."""
+        self.task_manager.can_accept_task.return_value = True
         self.hm._start_timestamp_nanoseconds = 12345
-        await self.hm.routine()
+        with patch("psutil.virtual_memory") as mock_vm, patch("psutil.Process"):
+            mock_vm.return_value.available = 0
+            await self.hm.routine()
+
+        self.connector_manager.send.assert_called_once()
         self.connector_external.send.assert_not_called()

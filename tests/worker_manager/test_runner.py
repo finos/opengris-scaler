@@ -1,55 +1,140 @@
+import asyncio
 import logging
+import time
 import unittest
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
+from scaler.config.common.worker_manager import WorkerManagerConfig
+from scaler.config.types.address import AddressConfig
+from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
-    ClientDisconnect,
     ObjectInstruction,
     ObjectMetadata,
     Task,
     TaskCancel,
+    TaskCapability,
+    UnitShutdown,
+    WorkerDisconnectNotification,
+    WorkerHeartbeat,
     WorkerHeartbeatEcho,
     WorkerManagerCommand,
+    WorkerManagerDisconnectNotification,
+    WorkerManagerHeartbeat,
 )
-from scaler.utility.exceptions import ClientShutdownException
-from scaler.utility.identifiers import ClientID, ObjectID, TaskID
+from scaler.protocol.helpers import dict_to_capabilities
+from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.worker_manager.mixins import DeclarativeWorkerProvisioner
+from scaler.worker_manager.mixins import UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import Unit, UnitState
 from tests.utility.utility import logging_test_name
+
+TASK_CONCURRENCY_PER_UNIT = 4
+
+
+class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+        provisioner = MagicMock(spec=UnitProvisioner)
+        provisioner.create_unit = AsyncMock(side_effect=lambda unit_id: unit_id)
+        provisioner.max_units.return_value = -1
+        provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
+        provisioner.startup_timeout_seconds.return_value = 60
+        self.runner = WorkerManagerRunner(
+            name="test_runner",
+            worker_manager_config=WorkerManagerConfig(
+                scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+                worker_manager_id=WorkerManagerID(b"mgr"),
+                scale_down_cooldown_seconds=60,
+            ),
+            heartbeat_interval_seconds=5,
+            capabilities={},
+            create_provisioner=lambda _children_address: provisioner,
+            children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
+        )
+        # _get_loops creates the controller after the bind, which never runs here
+        self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
+        self.binder = AsyncMock()
+        self.runner._binder_children = self.binder
+
+    async def __child_heartbeat(self, unit_id: str, assigned_tasks: int) -> int:
+        """Send a child manager heartbeat from `unit_id`, and return the task concurrency the runner asks of it."""
+        heartbeat = WorkerManagerHeartbeat(
+            maxTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
+            capabilities=dict_to_capabilities({}),
+            workerManagerID=WorkerManagerID(unit_id.encode()),
+            activeTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
+            assignedTasks=assigned_tasks,
+            activeUnits=0,
+            pendingUnits=0,
+        )
+        self.binder.send.reset_mock()
+        await self.runner._on_receive_child(unit_id.encode(), deserialize(serialize(heartbeat)))
+        (command,) = [
+            call.args[1] for call in self.binder.send.call_args_list if isinstance(call.args[1], WorkerManagerCommand)
+        ]
+        return command.setDesiredTaskConcurrencyRequests[0].taskConcurrency
+
+    async def test_every_child_manager_runs_a_whole_unit_while_the_fleet_shrinks(self) -> None:
+        """A unit the shed keeps never drains first: every child is asked for the task concurrency of a whole unit."""
+        controller = self.runner._unit_controller
+        controller.set_desired_task_concurrency(3 * TASK_CONCURRENCY_PER_UNIT)
+        await controller.routine()
+        await asyncio.sleep(0)
+        first, second, busiest = list(controller._units)
+        for unit_id in (first, second):
+            await self.__child_heartbeat(unit_id, assigned_tasks=0)
+        await self.__child_heartbeat(busiest, assigned_tasks=TASK_CONCURRENCY_PER_UNIT)
+
+        controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT // 2)
+        await controller.routine()
+
+        for unit_id in (first, second, busiest):
+            self.assertEqual(await self.__child_heartbeat(unit_id, assigned_tasks=0), TASK_CONCURRENCY_PER_UNIT)
 
 
 class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
-        self.provisioner = MagicMock(spec=DeclarativeWorkerProvisioner)
-        self.provisioner.set_desired_task_concurrency = AsyncMock()
+        self.provisioner = MagicMock(spec=UnitProvisioner)
+        self.provisioner.max_units.return_value = 4
+        self.provisioner.task_concurrency_per_unit.return_value = 1
         self.send_mock = AsyncMock()
         self.runner = WorkerManagerRunner(
-            address=MagicMock(),
             name="test_runner",
+            worker_manager_config=WorkerManagerConfig(
+                scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+                worker_manager_id=WorkerManagerID(b"mgr"),
+            ),
             heartbeat_interval_seconds=5,
             capabilities={"cpu": 4},
-            max_provisioner_units=4,
-            worker_manager_id=b"mgr",
-            worker_provisioner=self.provisioner,
+            create_provisioner=lambda _children_address: self.provisioner,
+            children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
         connector = AsyncMock()
         connector.send = self.send_mock
-        self.runner._connector_external = connector
+        self.runner._connector_parent = connector
+        # _get_loops creates the controller after the bind, which never runs here
+        self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
 
-    async def test_set_desired_task_concurrency_calls_declarative_provisioner(self) -> None:
-        requests = [MagicMock()]
-        cmd = MagicMock(spec=WorkerManagerCommand)
-        cmd.setDesiredTaskConcurrencyRequests = requests
+    async def test_command_sets_the_matching_desired_task_concurrency(self) -> None:
+        cmd = WorkerManagerCommand(
+            setDesiredTaskConcurrencyRequests=[
+                WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=3, capabilities=[]),
+                WorkerManagerCommand.DesiredTaskConcurrencyRequest(
+                    taskConcurrency=5, capabilities=[TaskCapability(name="gpu", value=-1)]
+                ),
+            ]
+        )
 
         await self.runner._handle_command(cmd)
 
-        self.provisioner.set_desired_task_concurrency.assert_called_once_with(requests)
+        self.assertEqual(self.runner._unit_controller._desired_task_concurrency, 3)
         self.send_mock.assert_not_called()
 
     async def test_unknown_command_payload_logs_warning_without_crashing(self) -> None:
@@ -62,7 +147,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
             await self.runner._handle_command(cmd)
 
         self.assertTrue(any("Unknown action" in m for m in captured.output))
-        self.provisioner.set_desired_task_concurrency.assert_not_called()
+        self.assertEqual(self.runner._unit_controller._desired_task_concurrency, 0)
         self.send_mock.assert_not_called()
 
     async def test_unknown_message_type_logs_warning_without_crashing(self) -> None:
@@ -70,10 +155,49 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
             pass
 
         with self.assertLogs("scaler", level=logging.WARNING) as captured:
-            await self.runner._on_receive_external(_Unknown())  # type: ignore[arg-type]
+            await self.runner._on_receive_parent(_Unknown())  # type: ignore[arg-type]
 
         self.assertTrue(any("Unknown action" in m or "unrecognized" in m for m in captured.output))
         self.send_mock.assert_not_called()
+
+    async def test_a_disconnect_notification_from_a_unit_reaches_the_controller(self) -> None:
+        """A worker and a child manager report their exit with their own notification; both end the unit."""
+        for notification in (WorkerDisconnectNotification(), WorkerManagerDisconnectNotification()):
+            with self.subTest(notification=type(notification).__name__):
+                self.runner._unit_controller.on_unit_disconnect = MagicMock()  # type: ignore[method-assign]
+
+                await self.runner._on_receive_child(b"unit-1", notification)
+
+                self.runner._unit_controller.on_unit_disconnect.assert_called_once_with("unit-1")
+
+    async def test_a_worker_heartbeat_gets_an_echo(self) -> None:
+        binder = AsyncMock()
+        self.runner._binder_children = binder
+
+        heartbeat = deserialize(serialize(WorkerHeartbeat()))  # a field read needs a struct off the wire
+        await self.runner._on_receive_child(b"unit-1", heartbeat)
+
+        echo_call = binder.send.call_args_list[0]
+        self.assertEqual(echo_call.args[0], b"unit-1")
+        self.assertIsInstance(echo_call.args[1], WorkerHeartbeatEcho)
+
+    async def test_a_shutdown_tells_each_connected_unit_at_once(self) -> None:
+        """A UnitShutdown from the parent reaches every unit that sent a heartbeat, before its next one."""
+        unit_ids = ["unit-a", "unit-b"]
+        for unit_id in unit_ids:
+            self.runner._unit_controller._units[unit_id] = Unit(
+                unit_id=unit_id, handle=unit_id, state=UnitState.active, state_since=time.monotonic()
+            )
+            self.runner._unit_controller.on_unit_heartbeat(unit_id, active_task_concurrency=1, assigned_tasks=0)
+        binder = AsyncMock()
+        self.runner._binder_children = binder
+
+        await self.runner._on_receive_parent(UnitShutdown())
+
+        sent = {call.args[0]: call.args[1] for call in binder.send.call_args_list}
+        self.assertEqual(set(sent), {unit_id.encode() for unit_id in unit_ids})
+        for message in sent.values():
+            self.assertIsInstance(message, UnitShutdown)
 
 
 class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
@@ -104,7 +228,9 @@ class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
             task_queue_size=10,
             io_threads=1,
             event_loop="asyncio",
-            worker_manager_id=b"mgr",
+            worker_manager_id=WorkerManagerID(b"mgr"),
+            worker_manager_address=MagicMock(),
+            unit_id="unit",
             processor_status_provider_factory=MagicMock(),
             execution_backend_factory=MagicMock(),
         )
@@ -158,12 +284,6 @@ class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
         instruction = _make_object_instruction()
         await self._dispatch(instruction)
         self.on_object_instruction.assert_called_once_with(instruction)
-
-    async def test_client_disconnect_shutdown_raises_client_shutdown_exception(self) -> None:
-        self.wp._heartbeat_received = True
-        msg = ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.shutdown)
-        with self.assertRaises(ClientShutdownException):
-            await self._dispatch(msg)
 
     async def test_unknown_message_type_raises_type_error(self) -> None:
         self.wp._heartbeat_received = True

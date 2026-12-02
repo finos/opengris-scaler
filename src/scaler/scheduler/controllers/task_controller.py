@@ -242,9 +242,19 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             logger.error(f"{event.task_id!r}: received {type(event).__name__} for non-existent state machine")
             return None
 
+        # not wait_for: before Python 3.12 it drops a cancel landing as the lock is taken, and the routine never stops
+        acquire = asyncio.ensure_future(state_machine.lock.acquire())
         try:
-            await asyncio.wait_for(state_machine.lock.acquire(), timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
-        except asyncio.TimeoutError:
+            await asyncio.wait({acquire}, timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
+        except asyncio.CancelledError:
+            if acquire.done():
+                state_machine.lock.release()  # taken as the cancel landed, and this event will not release it
+            else:
+                acquire.cancel()
+            raise
+
+        if not acquire.done():
+            acquire.cancel()
             logger.error(
                 f"{event.task_id!r}: lock not acquired in {LOCK_ACQUIRE_TIMEOUT_SECONDS}s, dropping "
                 f"{type(event).__name__}, path: {state_machine.get_path()}"
@@ -376,12 +386,13 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             logger.exception(f"{event.task_id!r}: could not release the worker of a faulted task")
 
         # commit before removing: the machine is being dropped either way, and without a commit the source state keeps
-        # its count in _statistics forever. failed is what the client was just told
-        self._task_state_manager.commit(event.task_id, type(event), TaskState.failed)
+        # its count in _statistics forever. the state is the scheduler's own, so that a fault of the scheduler is not
+        # counted as a task that raised, even though the client is told the ordinary failed
+        self._task_state_manager.commit(event.task_id, type(event), TaskState.failedSchedulerFault)
         self._task_state_manager.remove_state_machine(event.task_id)
 
         try:
-            await self.__send_monitor(event.task_id, TaskState.failed, type(event).__name__)
+            await self.__send_monitor(event.task_id, TaskState.failedSchedulerFault, type(event).__name__)
         except Exception:
             logger.exception(f"{event.task_id!r}: could not report the faulted task to the monitor")
 
@@ -437,6 +448,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # the task already holds a worker, or it finished before the acquired worker could be used
                 return None
@@ -478,6 +490,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # a cancel is already in flight, or the task already finished
                 return None
@@ -510,6 +523,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # balance advice is stale: the task no longer runs where the balancer believed it did
                 return None
@@ -532,6 +546,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # the task has no worker, or it already reported its outcome to the client
                 return None
@@ -558,6 +573,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # no cancel is in flight, or the task already reported its outcome to the client
                 return None
@@ -579,6 +595,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # no cancel is in flight, or the task already reported its outcome to the client
                 return None
@@ -613,6 +630,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # no cancel is in flight, or the task already reported its outcome to the client
                 return None
@@ -638,6 +656,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 | TaskState.failedWorkerDied
                 | TaskState.canceled
                 | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
             ):
                 # the task holds no worker to lose, or it already reported its outcome to the client
                 return None
@@ -660,7 +679,17 @@ class VanillaTaskController(TaskController, Looper, Reporter):
 
     async def __send_task_to_worker(self, worker_id: WorkerID, task_id: TaskID) -> None:
         task = self._task_id_to_task[task_id]
-        await self._binder.send(worker_id, task, detached=True)
+
+        # on_task_new made capabilities a dict, which capnp serializes as empty entries
+        task_message = Task(
+            taskId=task.taskId,
+            source=task.source,
+            metadata=task.metadata,
+            funcObjectId=task.funcObjectId,
+            functionArgs=task.functionArgs,
+            capabilities=dict_to_capabilities(task.capabilities),
+        )
+        await self._binder.send(worker_id, task_message, detached=True)
 
     async def __send_task_cancel_to_worker(self, task_cancel: TaskCancel) -> bool:
         """Send a cancel to the worker that holds the task, return False if no worker holds it anymore."""
@@ -694,8 +723,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         client = self._client_controller.on_task_finish(task_cancel_confirm.taskId)
         if client is None:
             logger.warning(
-                f"{task_cancel_confirm.taskId!r}: dropping task cancel confirm, owning client is no "
-                f"longer registered"
+                f"{task_cancel_confirm.taskId!r}: dropping task cancel confirm, owning client is no longer registered"
             )
         else:
             await self._binder.send(client, task_cancel_confirm, detached=True)

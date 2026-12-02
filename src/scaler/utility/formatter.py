@@ -21,7 +21,7 @@ def format_integer(number):
 
 
 def format_percentage(number: int):
-    return f"{(number/1000):.1%}"
+    return f"{(number / 1000):.1%}"
 
 
 def format_microseconds(number: int) -> str:
@@ -33,7 +33,7 @@ def format_microseconds(number: int) -> str:
             continue
 
         if unit == "us":
-            return f"{number/TIME_MODULUS:.1f}ms"
+            return f"{number / TIME_MODULUS:.1f}ms"
 
         return f"{int(number)}{unit}"
 

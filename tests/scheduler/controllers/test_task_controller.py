@@ -46,6 +46,11 @@ SNAPSHOT_HEADER = (
 SOURCE_COLUMN_WIDTH = 17
 SCENARIO_COLUMN_WIDTH = 38
 
+# asyncio.wait_for on Python 3.10 drops a cancel landing 1 to 3 loop iterations into the event
+LOOP_ITERATIONS_BEFORE_THE_CANCEL = 6
+
+SHORT_TIMEOUT_SECONDS = 0.01
+
 
 def format_snapshot_line(source_name: str, scenario_name: str, target_name: str) -> str:
     return f"{source_name:<{SOURCE_COLUMN_WIDTH}} {scenario_name:<{SCENARIO_COLUMN_WIDTH}} -> {target_name}"
@@ -112,7 +117,9 @@ class TestTaskStateGraph(unittest.IsolatedAsyncioTestCase):
                     reachable.add(target_name)
                     pending.append(target_name)
 
-        self.assertEqual(reachable, {state.name for state in TaskState})
+        # failedSchedulerFault is not an edge of the graph: it is committed by the router's except path, which no
+        # (state, event) pair can drive, so it is reachable from every live state rather than from a listed target
+        self.assertEqual(reachable, {state.name for state in TaskState} - {TaskState.failedSchedulerFault.name})
 
     def test_every_live_state_reaches_a_terminal_state(self):
         edges = self.__snapshot_edges()
@@ -193,7 +200,7 @@ class TestTaskStateMonitoring(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(harness.monitored_transitions(), [(TaskState.inactive, "")])
 
-    async def test_a_faulted_task_is_reported_failed_even_when_its_client_is_gone(self):
+    async def test_a_faulted_task_is_reported_as_a_scheduler_fault_even_when_its_client_is_gone(self):
         harness = TaskControllerHarness()
         await harness.enter_state(TaskState.canceling)
         harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
@@ -203,7 +210,7 @@ class TestTaskStateMonitoring(unittest.IsolatedAsyncioTestCase):
             WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
         )
 
-        self.assertEqual(harness.monitored_transitions(), [(TaskState.failed, "CancelConfirmCanceled")])
+        self.assertEqual(harness.monitored_transitions(), [(TaskState.failedSchedulerFault, "CancelConfirmCanceled")])
 
 
 class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
@@ -571,6 +578,18 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
         payload = self.harness.connector_storage.set_object.await_args.args[1]
         self.assertIsInstance(deserialize_failure(payload), SchedulerError)
 
+    async def test_a_faulted_task_is_reported_to_the_monitor_as_a_scheduler_fault(self):
+        """The client sees an ordinary failure, the monitor must see that the scheduler is the one that failed."""
+
+        await self.harness.enter_state(TaskState.canceling)
+        self.harness.worker_controller.on_task_done.side_effect = RuntimeError("the action failed")
+
+        await self.harness.controller.on_task_cancel_confirm(
+            WORKER_ID, make_task_cancel_confirm(TaskCancelConfirmType.canceled)
+        )
+
+        self.assertEqual(self.harness.monitored_task_states(), [TaskState.failedSchedulerFault])
+
     async def test_a_faulted_teardown_still_does_not_escape_the_router(self):
         """The teardown runs from the router's except, so its own failure must not propagate either."""
 
@@ -616,7 +635,8 @@ class TestTaskControllerBehavior(unittest.IsolatedAsyncioTestCase):
 
         statistics = self.harness.controller._task_state_manager.get_statistics()
         self.assertEqual(statistics[TaskState.canceling], 0, "the source state must not leak a count")
-        self.assertEqual(statistics[TaskState.failed], 1, "the task is counted where the client was told it landed")
+        self.assertEqual(statistics[TaskState.failedSchedulerFault], 1, "the fault is counted as the scheduler's own")
+        self.assertEqual(statistics[TaskState.failed], 0, "a fault must not be counted as a task that raised")
 
 
 class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
@@ -750,6 +770,43 @@ class TestTaskStateExclusion(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertFalse(state_machine.lock.locked(), "the lock must not survive a faulted transition")
+
+    async def test_a_cancel_landing_as_the_lock_is_taken_stops_the_event(self):
+        """A dropped cancel lets the event go on, and the scheduler routine that dispatched it then never stops."""
+
+        for iterations in range(LOOP_ITERATIONS_BEFORE_THE_CANCEL):
+            with self.subTest(iterations=iterations):
+                harness = TaskControllerHarness()
+                state_machine = await harness.enter_state(TaskState.running)
+
+                event = asyncio.create_task(
+                    harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+                )
+                for _ in range(iterations):
+                    await asyncio.sleep(0)
+
+                accepted = event.cancel()
+                await asyncio.gather(event, return_exceptions=True)
+
+                self.assertEqual(event.cancelled(), accepted, "a cancel the event accepted must end it")
+                self.assertFalse(state_machine.lock.locked(), "a cancelled event must not strand the lock")
+
+    async def test_an_event_that_waits_out_the_lock_timeout_is_dropped(self):
+        """A transition stuck holding the lock must not block the routine that dispatched the next event forever."""
+
+        state_machine = await self.harness.enter_state(TaskState.running)
+        await state_machine.lock.acquire()
+
+        with unittest.mock.patch.object(task_controller, "LOCK_ACQUIRE_TIMEOUT_SECONDS", SHORT_TIMEOUT_SECONDS):
+            with self.assertLogs("scaler.scheduler.controllers.task_controller", level="ERROR") as logs:
+                await self.harness.controller.on_task_result(WORKER_ID, make_task_result(TaskResultType.success))
+
+        self.assertTrue(any("lock not acquired" in line for line in logs.output), "the drop must name its cause")
+        self.assertEqual(state_machine.current_state(), TaskState.running, "the dropped event must not transition")
+
+        state_machine.lock.release()
+        await asyncio.sleep(0)  # a waiter still queued would take the lock in this iteration
+        self.assertFalse(state_machine.lock.locked(), "the timed-out event must not take the lock later")
 
 
 class TestTaskControllerStatistics(unittest.IsolatedAsyncioTestCase):

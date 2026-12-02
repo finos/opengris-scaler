@@ -1,9 +1,8 @@
 from enum import IntEnum
 from typing import Any, ClassVar
 
-from scaler.utility.identifiers import ClientID
+from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
-from scaler.utility.identifiers import TaskID, WorkerID
 
 class CapnpStruct:
     def __init__(self, **kwargs: Any) -> None: ...
@@ -41,6 +40,7 @@ class TaskState(IntEnum):
     failedWorkerDied = 6
     canceled = 7
     canceledNotFound = 8
+    failedSchedulerFault = 9
 
 class WorkerState(IntEnum):
     connected = 0
@@ -138,11 +138,11 @@ class WorkerManagerStatus(CapnpStruct):
 
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
-        workerManagerID: bytes
+        workerManagerID: WorkerManagerID
         workerIDs: Any
 
     class WorkerManagerDetail(CapnpStruct):
-        workerManagerID: bytes
+        workerManagerID: WorkerManagerID
         identity: str
         lastSeenSeconds: int
         maxTaskConcurrency: int
@@ -234,11 +234,12 @@ class WorkerHeartbeat(BaseMessage):
     taskLock: bool
     processors: Any
     capabilities: Any
-    workerManagerID: bytes
+    workerManagerID: WorkerManagerID
     memLimit: int
     hostname: str
     netSentBytes: int
     netRecvBytes: int
+    draining: bool
 
 class WorkerHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
@@ -246,7 +247,12 @@ class WorkerHeartbeatEcho(BaseMessage):
 class WorkerManagerHeartbeat(BaseMessage):
     maxTaskConcurrency: int
     capabilities: Any
-    workerManagerID: bytes
+    workerManagerID: WorkerManagerID
+    activeTaskConcurrency: int
+    assignedTasks: int
+    activeUnits: int
+    pendingUnits: int
+    drainingUnits: int
 
 class WorkerManagerHeartbeatEcho(BaseMessage): ...
 
@@ -268,6 +274,8 @@ class ObjectInstruction(BaseMessage):
         clear = 2
 
 class WorkerDisconnectNotification(BaseMessage): ...
+class UnitShutdown(BaseMessage): ...
+class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class ClientDisconnect(BaseMessage):
     disconnectType: "ClientDisconnect.DisconnectType"
@@ -369,6 +377,8 @@ class Message(CapnpUnionStruct):
     workerManagerHeartbeatEcho: WorkerManagerHeartbeatEcho
     workerManagerCommand: WorkerManagerCommand
     workerDisconnectNotification: WorkerDisconnectNotification
+    unitShutdown: UnitShutdown
+    workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]

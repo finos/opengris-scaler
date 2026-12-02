@@ -1,17 +1,15 @@
 import asyncio
 import multiprocessing
-from typing import TYPE_CHECKING, Optional, Tuple
+from typing import Callable, Optional, Tuple
 
+from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.common.security import SecurityConfig
 from scaler.config.section.scheduler import PolicyConfig, SchedulerConfig
 from scaler.config.types.address import AddressConfig
-from scaler.scheduler.scheduler import Scheduler
+from scaler.scheduler.scheduler import BoundSchedulerAddresses, Scheduler
 from scaler.utility.event_loop import register_event_loop, run_task_forever
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.signal_handler import install_async_shutdown_handler
-
-if TYPE_CHECKING:
-    from multiprocessing.synchronize import Event as EventType
 
 
 def run_scheduler(
@@ -19,10 +17,11 @@ def run_scheduler(
     logging_paths: Tuple[str, ...],
     logging_config_file: Optional[str],
     logging_level: str,
-    shutdown_event: Optional["EventType"] = None,
+    on_ready: Optional[Callable[[BoundSchedulerAddresses], None]] = None,
 ) -> None:
-    """Run the scheduler in the current process until SIGINT/SIGTERM (or the optional
-    `shutdown_event`) triggers a graceful shutdown. Blocks until the scheduler exited."""
+    """Run the scheduler in the current process until SIGINT/SIGTERM stops it at once, or a UnitShutdown message
+    shuts the cluster down through its worker managers. Blocks until the scheduler exited.
+    Calls the optional `on_ready` with the bound addresses once the scheduler listens."""
 
     loop = asyncio.new_event_loop()
 
@@ -31,12 +30,12 @@ def run_scheduler(
         register_event_loop(scheduler_config.event_loop)
 
         scheduler = Scheduler(scheduler_config)
-        task = loop.create_task(scheduler.get_loops())
+        task = loop.create_task(scheduler.get_loops(on_ready))
 
         def _cancel_scheduler_task() -> None:
             loop.call_soon_threadsafe(task.cancel)
 
-        install_async_shutdown_handler(loop, _cancel_scheduler_task, shutdown_event)
+        install_async_shutdown_handler(loop, _cancel_scheduler_task)
         await task
 
     run_task_forever(loop, _run())
@@ -62,7 +61,6 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
         logging_paths: Tuple[str, ...],
         logging_config_file: Optional[str],
         logging_level: str,
-        shutdown_event: Optional["EventType"] = None,
         security_config: Optional[SecurityConfig] = None,
     ):
         super().__init__(name="Scheduler")
@@ -91,7 +89,17 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
         self._logging_config_file = logging_config_file
         self._logging_level = logging_level
 
-        self._shutdown_event = shutdown_event
+        self._ready_receiver, self._ready_sender = multiprocessing.get_context("spawn").Pipe(duplex=False)
+        # the process reports once, so later waits return this first report
+        self._bound_addresses: Optional[BoundSchedulerAddresses] = None
+
+    def wait_until_ready(self) -> BoundSchedulerAddresses:
+        """Blocks until the scheduler listens, so a client connecting next does not race its startup."""
+        if self._bound_addresses is None:
+            self._bound_addresses = wait_for_ready_report(
+                self._ready_receiver, self, "Scheduler", self._scheduler_config.bind_address, BoundSchedulerAddresses
+            )
+        return self._bound_addresses
 
     def run(self) -> None:
         run_scheduler(
@@ -99,5 +107,5 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
             self._logging_paths,
             self._logging_config_file,
             self._logging_level,
-            self._shutdown_event,
+            self._ready_sender.send,
         )
