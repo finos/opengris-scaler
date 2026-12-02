@@ -308,9 +308,6 @@ class VanillaProcessorManager(ProcessorManager):
         await self._connector_external.send(instruction, detached=True)
 
     def destroy(self, reason: str):
-        if self._connector_storage is not None:
-            self._connector_external.destroy()
-
         self.__kill_all_processors(reason)
 
     def current_processor_is_initialized(self) -> bool:
