@@ -4,6 +4,9 @@ Client Submit Tasks
 Use :py:func:`~Client.submit()` for one task (function + arguments).
 Call ``result()`` to retrieve the value.
 
+``submit(fn, *args, **kwargs)`` runs ``fn(*args, **kwargs)`` on a worker, as ``concurrent.futures.Executor.submit()`` does.
+When the arguments do not fit the function, ``result()`` raises the ``TypeError``.
+
 .. literalinclude:: ../../../../examples/simple_client.py
    :language: python
 
@@ -57,7 +60,7 @@ Because reuse is deduplicated automatically (above), you rarely need to send obj
 returns a lightweight reference, avoiding the per-call re-serialization that the automatic cache
 cannot skip for non-weakref-able built-ins (``bytes``, ``str``, ``list``, ``dict``, ``tuple``) reused
 across many separate :py:func:`~Client.submit()` calls. It is also an explicit handle you can pass
-wherever a positional argument is expected.
+wherever an argument is expected.
 
 .. testcode:: python
 
@@ -91,14 +94,17 @@ Notes for :py:func:`~Client.send_object()`:
 
 * The payload is serialized and uploaded once; each task then carries only a small reference.
 * Unlike passing the object directly, the reference is not re-serialized per task.
-* The returned reference must be passed as a positional function argument.
+* Pass the returned reference as a function argument of its own, positional or by keyword.
 * Do not nest object references inside other containers (for example lists or dicts).
 
 Task profiling
 --------------
 
-To measure per-task runtime and memory, enable profiling when submitting the task.
-Task profiling values are available after the task completes.
+Once a task completes, ``profiling_info()`` of its future says what it used:
+
+* ``duration_s``: the runtime in seconds.
+* ``cpu_time_s``: the CPU time in seconds.
+* ``memory_peak``: the memory growth in bytes. It is sampled every second, so a short task can show 0.
 
 .. code:: python
 
@@ -110,13 +116,8 @@ Task profiling values are available after the task completes.
 
 
     client = Client(address="tcp://127.0.0.1:2345")
-    fut = client.submit(calculate, 1, profiling=True)
+    future = client.submit(calculate, 1)
+    future.result()
 
-    # Ensure task execution is complete
-    fut.result()
-
-    # Runtime in microseconds
-    fut.profiling_info().duration_us
-
-    # Peak task memory usage in bytes (sampled periodically)
-    fut.profiling_info().peak_memory
+    info = future.profiling_info()
+    print(info.duration_s, info.cpu_time_s, info.memory_peak)

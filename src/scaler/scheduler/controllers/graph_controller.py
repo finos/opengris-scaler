@@ -255,6 +255,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
                                 else ObjectID(argument.data)
                             ),
                         ),
+                        keyword=argument.keyword,
                     )
                     for argument in task_info.task.functionArgs
                 ],

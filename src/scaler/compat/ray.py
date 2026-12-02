@@ -6,7 +6,6 @@ including remote function execution, object referencing, and waiting for task co
 
 import atexit
 import concurrent.futures
-import inspect
 from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
@@ -299,8 +298,6 @@ def _wrap_remote_fn(fn: Callable[P, T], client: Client) -> Callable[P, T]:
 
         scaler.compat.ray.client = client
         return fn(*args, **kwargs)
-
-    forward_client.__signature__ = inspect.signature(fn)  # type: ignore[attr-defined]
 
     return forward_client
 

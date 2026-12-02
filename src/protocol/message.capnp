@@ -17,6 +17,7 @@ struct Task {
     struct Argument {
         type @0 :ArgumentType;
         data @1 :Data;
+        keyword @2 :Text;   # the parameter that takes this argument, empty for a positional argument
 
         enum ArgumentType {
             task @0;

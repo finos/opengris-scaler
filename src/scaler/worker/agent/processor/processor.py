@@ -30,6 +30,7 @@ from scaler.protocol.capnp import (
     TaskResult,
     TaskResultType,
 )
+from scaler.protocol.helpers import split_arguments
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import LogType, detect_log_type
@@ -342,7 +343,9 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         try:
             function = self._object_cache.get_object(ObjectID(task.funcObjectId))
 
-            args = [self._object_cache.get_object(ObjectID(argument.data)) for argument in task.functionArgs]
+            args, kwargs = split_arguments(
+                task, [self._object_cache.get_object(ObjectID(argument.data)) for argument in task.functionArgs]
+            )
 
             if task_flags.stream_output:
                 with (
@@ -352,10 +355,10 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                     redirect_stdout(cast(IO[str], stdout_buf)),
                     redirect_stderr(cast(IO[str], stderr_buf)),
                 ):
-                    result = function(*args)
+                    result = function(*args, **kwargs)
             else:
                 with self.__processor_context():
-                    result = function(*args)
+                    result = function(*args, **kwargs)
 
             result_bytes = self._object_cache.serialize(task.source, result)
             task_result_type = TaskResultType.success

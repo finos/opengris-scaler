@@ -181,6 +181,7 @@ class Task(BaseMessage):
     class Argument(CapnpStruct):
         type: Any
         data: bytes
+        keyword: str
 
         class ArgumentType(IntEnum):
             task = 0

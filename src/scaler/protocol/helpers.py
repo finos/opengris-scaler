@@ -1,5 +1,5 @@
 import struct
-from typing import Dict
+from typing import Any, Dict, List, Tuple
 
 import bidict
 
@@ -46,6 +46,18 @@ def dict_to_capabilities(capabilities: dict[str, int] | list[capnp.TaskCapabilit
     if isinstance(capabilities, dict):
         return [capnp.TaskCapability(name=name, value=value) for name, value in capabilities.items()]
     return [capnp.TaskCapability(name=c.name, value=c.value) for c in capabilities]
+
+
+def split_arguments(task: capnp.Task, values: List[Any]) -> Tuple[List[Any], Dict[str, Any]]:
+    """Split the values of a task's arguments into the positional ones and the keyword ones."""
+    args: List[Any] = []
+    kwargs: Dict[str, Any] = {}
+    for argument, value in zip(task.functionArgs, values, strict=True):
+        if argument.keyword:
+            kwargs[argument.keyword] = value
+        else:
+            args.append(value)
+    return args, kwargs
 
 
 PROTOCOL: bidict.bidict[str, type] = bidict.bidict(

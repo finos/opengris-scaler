@@ -4,7 +4,6 @@ import logging
 import sys
 import threading
 from collections import Counter
-from inspect import signature
 from types import TracebackType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
@@ -229,7 +228,7 @@ class Client:
             capabilities=state["capabilities"],
         )
 
-    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> ScalerFuture:
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> ScalerFuture:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future.
 
@@ -277,10 +276,8 @@ class Client:
         self.__assert_client_not_stopped()
 
         function_object_id = self._object_buffer.buffer_send_function(fn).object_id
-        all_args = Client.__convert_kwargs_to_args(fn, args, kwargs)
-
         task, future = self.__submit(
-            function_object_id, all_args, delayed=True, capabilities=capabilities, reserialize=reserialize
+            function_object_id, args, kwargs, delayed=True, capabilities=capabilities, reserialize=reserialize
         )
 
         self._object_buffer.commit_send_objects()
@@ -369,7 +366,7 @@ class Client:
         tasks, futures = zip(
             *[
                 self.__submit(
-                    function_object_id, args, delayed=False, capabilities=capabilities, reserialize=reserialize
+                    function_object_id, args, {}, delayed=False, capabilities=capabilities, reserialize=reserialize
                 )
                 for args in iterable_list
             ]
@@ -593,6 +590,7 @@ class Client:
         self,
         function_object_id: ObjectID,
         args: Tuple[Any, ...],
+        kwargs: Dict[str, Any],
         delayed: bool,
         capabilities: Optional[Dict[str, int]],
         reserialize: bool,
@@ -602,17 +600,21 @@ class Client:
         if capabilities is None:
             capabilities = self._capabilities
 
-        function_args: List[Union[ObjectID, TaskID]] = []
-        for arg in args:
+        function_args: List[Task.Argument] = []
+        for keyword, arg in [*(("", arg) for arg in args), *kwargs.items()]:
             if isinstance(arg, ObjectReference):
                 if not self._object_buffer.is_valid_object_id(arg.object_id):
                     raise MissingObjects(f"unknown object: {arg.object_id!r}.")
 
-                function_args.append(arg.object_id)
+                object_id = arg.object_id
             else:
-                function_args.append(
-                    self._object_buffer.buffer_send_object(arg, None, reserialize=reserialize, dedup=True).object_id
-                )
+                object_id = self._object_buffer.buffer_send_object(
+                    arg, None, reserialize=reserialize, dedup=True
+                ).object_id
+
+            function_args.append(
+                Task.Argument(type=Task.Argument.ArgumentType.objectID, data=object_id, keyword=keyword)
+            )
 
         task_flags_bytes = self.__get_task_flags().serialize()
 
@@ -621,44 +623,13 @@ class Client:
             source=self._identity,
             metadata=task_flags_bytes,
             funcObjectId=function_object_id,
-            functionArgs=[
-                Task.Argument(type=Task.Argument.ArgumentType.objectID, data=argument) for argument in function_args
-            ],
+            functionArgs=function_args,
             capabilities=dict_to_capabilities(capabilities),
         )
 
         future = self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
         self._future_manager.add_future(future)
         return task, future
-
-    @staticmethod
-    def __convert_kwargs_to_args(
-        fn: Callable[..., Any], args: Tuple[Any, ...], kwargs: Dict[str, Any]
-    ) -> Tuple[Any, ...]:
-        all_params = [p for p in signature(fn).parameters.values()]
-
-        params = [p for p in all_params if p.kind in {p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD}]
-
-        if len(args) >= len(params):
-            return args
-
-        number_of_required = len([p for p in params if p.default is p.empty])
-
-        args_list = list(args)
-        kwargs = kwargs.copy()
-        kwargs.update({p.name: p.default for p in all_params if p.kind == p.KEYWORD_ONLY if p.default != p.empty})
-
-        for p in params[len(args_list) : number_of_required]:
-            try:
-                args_list.append(kwargs.pop(p.name))
-            except KeyError:
-                missing = tuple(p.name for p in params[len(args_list) : number_of_required])
-                raise TypeError(f"{fn} missing {len(missing)} arguments: {missing}")
-
-        for p in params[len(args_list) :]:
-            args_list.append(kwargs.pop(p.name, p.default))
-
-        return tuple(args_list)
 
     def __split_data_and_graph(
         self, graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]], reserialize: bool

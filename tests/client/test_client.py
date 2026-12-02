@@ -9,7 +9,7 @@ import time
 import unittest
 from concurrent.futures import CancelledError
 from multiprocessing.context import SpawnProcess
-from typing import List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from typing_extensions import override
 
@@ -213,14 +213,38 @@ class TestClient(unittest.TestCase):
             with ScopedLogger("test partial function"):
                 self.assertEqual(client.submit(functools.partial(func_args, 5, 6), 1, 2).result(), (5, 6, 1, 2))
 
-            with ScopedLogger("test insufficient arguments"), self.assertRaises(TypeError):
-                client.submit(func_args, 1)
+            with ScopedLogger("test keyword only arguments"):
+                self.assertEqual(client.submit(func_args2, 1, c=4, b=2, d=6).result(), (1, 2, 4, 6))
 
-            with ScopedLogger("test not allow keyword only arguments even assigned"), self.assertRaises(TypeError):
-                client.submit(func_args2, 1, c=4, b=2, d=6).result()
+    def test_submit_passes_arguments_as_given(self) -> None:
+        """submit(fn, *args, **kwargs) returns what fn(*args, **kwargs) returns."""
 
-            with ScopedLogger("test not allow keyword only arguments"), self.assertRaises(TypeError):
-                client.submit(func_args2, a=3, b=4).result()
+        def variadic(*args: Any, **kwargs: Any) -> Tuple[Tuple[Any, ...], Dict[str, Any]]:
+            return args, kwargs
+
+        calls: List[Tuple[Callable[..., Any], Tuple[Any, ...], Dict[str, Any]]] = [
+            (variadic, (1, 2), {"fn": 3, "self": 4}),
+            (sorted, ([1, 3, 2],), {"reverse": True}),
+            (int, ("ff",), {"base": 16}),  # inspect.signature() cannot read this builtin on every Python version
+        ]
+        with Client(self.address) as client:
+            for fn, args, kwargs in calls:
+                with self.subTest(fn=fn.__name__):
+                    self.assertEqual(client.submit(fn, *args, **kwargs).result(), fn(*args, **kwargs))
+
+    def test_arguments_that_do_not_fit_fail_the_task(self) -> None:
+        """As with an Executor, submit() returns a future whatever the arguments, and result() raises the TypeError."""
+
+        def func(a: int, b: int = 0) -> int:
+            return a + b
+
+        calls: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = [((), {}), ((1, 2), {"b": 3}), ((1, 2), {"typo": 3})]
+        with Client(self.address) as client:
+            for args, kwargs in calls:
+                with self.subTest(args=args, kwargs=kwargs):
+                    future = client.submit(func, *args, **kwargs)
+                    with self.assertRaises(TypeError):
+                        future.result()
 
     def test_map(self) -> None:
         def func(x: int, y: int) -> int:
@@ -289,6 +313,7 @@ class TestClient(unittest.TestCase):
 
             fut = client.submit(add, ref, [6])
             self.assertEqual(fut.result(), [1, 2, 3, 4, 5, 6])
+            self.assertEqual(client.submit(add, b=ref, a=[0]).result(), [0, 1, 2, 3, 4, 5])
 
     @unittest.skipIf(
         sys.platform == "win32",
