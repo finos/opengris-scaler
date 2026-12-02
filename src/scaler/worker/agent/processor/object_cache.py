@@ -23,7 +23,7 @@ class ObjectCache(threading.Thread):
     def __init__(self, garbage_collect_interval_seconds: int, trim_memory_threshold_bytes: int) -> None:
         threading.Thread.__init__(self)
 
-        self._serializers: Dict[ClientID, Serializer] = dict()
+        self._serializers: Dict[ObjectID, Serializer] = dict()
 
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
         self._previous_garbage_collect_time = time.time()
@@ -53,7 +53,7 @@ class ObjectCache(threading.Thread):
         self._stop_event.set()
 
     def add_serializer(self, client: ClientID, serializer: Serializer) -> None:
-        self._serializers[client] = serializer
+        self._serializers[ObjectID.generate_serializer_object_id(client)] = serializer
 
     def serialize(self, client: ClientID, obj: Any) -> bytes:
         return self.get_serializer(client).serialize(obj)
@@ -78,6 +78,7 @@ class ObjectCache(threading.Thread):
             self._cached_objects_alive_since[object_id] = time.time()
 
     def del_object(self, object_id: ObjectID) -> None:
+        self._serializers.pop(object_id, None)
         self._cached_objects_alive_since.pop(object_id, None)
         self._cached_objects.pop(object_id, None)
 
@@ -98,7 +99,7 @@ class ObjectCache(threading.Thread):
         return obj
 
     def get_serializer(self, client: ClientID) -> Serializer:
-        serializer = self._serializers.get(client)
+        serializer = self._serializers.get(ObjectID.generate_serializer_object_id(client))
 
         if serializer is None:
             raise DeserializeObjectError(f"cannot get serializer for {client!r}")
