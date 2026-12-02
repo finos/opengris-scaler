@@ -134,7 +134,7 @@ def inject_trace_context(context: Optional[Context] = None) -> TraceContext:
 
 
 def trace_context_field(context: Optional[Context] = None) -> Dict[str, TraceContext]:
-    """The `traceContext` field of an outgoing message: none when there is nothing to carry, which costs nothing."""
+    """The `traceContext` field of an outgoing message: none when the context holds no span and no baggage."""
     carrier: Dict[str, str] = {}
     propagate.inject(carrier, context=context)
     return {"traceContext": _carrier_to_trace_context(carrier)} if carrier else {}
