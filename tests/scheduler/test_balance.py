@@ -134,6 +134,7 @@ class TestBalance(unittest.TestCase):
             load_balance_trigger_times=1,
             logging_paths=(log_path,),
         )
+        assert combo._worker_manager_process is not None and combo._scheduler is not None
         address = combo.get_address()
 
         client = Client(address=address)
@@ -245,6 +246,7 @@ class TestBalance(unittest.TestCase):
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
             logging_paths=(log_path,),
         )
+        assert combo._worker_manager_process is not None and combo._scheduler is not None
         address = combo.get_address()
 
         client = Client(address=address)

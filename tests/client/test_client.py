@@ -299,6 +299,7 @@ class TestClient(unittest.TestCase):
         with Client(address=self.address, timeout_seconds=client_timeout_seconds) as client:
             future = client.submit(noop, 10)
 
+            assert self.combo._scheduler is not None
             self.combo._scheduler.kill()
 
             time.sleep(5)

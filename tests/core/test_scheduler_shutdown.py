@@ -36,6 +36,7 @@ class TestSchedulerShutdown(unittest.TestCase):
             client.submit(noop_sleep, 0).result()  # the cluster is up
             client.shutdown()
 
+        assert cluster._scheduler is not None
         cluster._scheduler.join(SCHEDULER_EXIT_TIMEOUT_SECONDS)
         self.assertFalse(cluster._scheduler.is_alive(), "the scheduler did not exit")
 

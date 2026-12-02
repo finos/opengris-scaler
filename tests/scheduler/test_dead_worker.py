@@ -44,6 +44,7 @@ class TestDeadWorker(unittest.TestCase):
             # Ensures the workers are connected and registered by the scheduler.
             self.assertEqual(client.submit(round, 3.14).result(), 3)
 
+            assert combo._worker_manager_process is not None and combo._worker_manager_process.pid is not None
             worker_processes = self.__wait_for_worker_processes(combo._worker_manager_process.pid, N_WORKERS)
 
             # Kill the first worker

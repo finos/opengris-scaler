@@ -6,7 +6,7 @@ import threading
 from collections import Counter
 from inspect import signature
 from types import TracebackType
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union
 
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
@@ -391,7 +391,7 @@ class Client:
 
     def get(
         self,
-        graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
+        graph: Mapping[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
         keys: List[str],
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
@@ -409,7 +409,7 @@ class Client:
             }
 
         :param graph: dictionary presentation of task graphs
-        :type graph: Dict[str, Union[Any, Tuple[Union[Callable, Any]]
+        :type graph: Mapping[str, Union[Any, Tuple[Union[Callable, str], ...]]]
         :param keys: list of keys want to get results from computed graph
         :type keys: List[str]
         :param block: if True, it will directly return a dictionary that maps from keys to results
