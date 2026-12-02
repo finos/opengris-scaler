@@ -245,15 +245,8 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         with self._condition:
             if self.done():
                 self._start_result_object_fetch()
-            else:
-                self._done_callbacks.append(fn)  # type: ignore[attr-defined]
-                return
 
-        try:
-            fn(self)
-        except Exception:
-            concurrent.futures._base.LOGGER.exception(f"exception calling callback for {self!r}")
-            raise
+        super().add_done_callback(fn)  # type: ignore[arg-type]
 
     def _invoke_callbacks(self) -> None:
         if self._done_callbacks:  # type: ignore[attr-defined]
