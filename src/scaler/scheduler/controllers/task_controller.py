@@ -225,6 +225,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
     async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID):
         await self.__route(WorkerDisconnected(task_id=task_id, worker_id=worker_id))
 
+    def end_task_spans(self) -> None:
+        """End the span of every task still held, as the scheduler exits."""
+        self._task_state_manager.end_task_spans()
+
     def get_status(self) -> TaskManagerStatus:
         statistics = self._task_state_manager.get_statistics()
 

@@ -39,6 +39,7 @@ WORKER_START_SPAN = "scaler.worker.start"
 WORKER_TASK_SUSPENDED_EVENT = "suspended"
 WORKER_TASK_CANCELED_EVENT = "canceled"
 WORKER_EXITED_EVENT = "worker_exited"  # the worker left holding the task
+SCHEDULER_EXITED_EVENT = "scheduler_exited"  # the scheduler stopped holding the task
 
 # log records carry the event name in this attribute
 EVENT_NAME_ATTRIBUTE = "event.name"

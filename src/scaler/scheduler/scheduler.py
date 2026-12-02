@@ -376,6 +376,7 @@ class Scheduler:
             loop_task.cancel()
         await asyncio.gather(*loop_tasks, return_exceptions=True)
 
+        self._task_controller.end_task_spans()
         self._telemetry_forwarder.stop()
         self._binder.destroy()
         self._binder_monitor.destroy()

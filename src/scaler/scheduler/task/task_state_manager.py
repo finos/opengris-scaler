@@ -12,6 +12,7 @@ from scaler.scheduler.task.task_state_machine import TaskStateMachine
 from scaler.utility.identifiers import TaskID
 from scaler.utility.semantic_conventions import (
     FUNCTION_NAME_ATTRIBUTE,
+    SCHEDULER_EXITED_EVENT,
     SCHEDULER_QUEUED_SPAN,
     SCHEDULER_TASK_SPAN,
     TASK_ID_ATTRIBUTE,
@@ -91,6 +92,15 @@ class TaskStateManager:
         span.set_attribute(TASK_STATE_ATTRIBUTE, final_state.name)
         span.set_status(Status(TERMINAL_STATE_STATUS.get(final_state, StatusCode.UNSET)))
         span.end()
+
+    def end_task_spans(self) -> None:
+        """End the span of every task still held, as the scheduler exits before they reach a terminal state."""
+        for record in self._task_id_to_record.values():
+            self.__end_queued_span(record)
+            span = trace.get_current_span(record.context)
+            span.add_event(SCHEDULER_EXITED_EVENT)
+            span.set_status(Status(StatusCode.ERROR))
+            span.end()
 
     def get_state_machine(self, task_id: TaskID) -> Optional[TaskStateMachine]:
         record = self._task_id_to_record.get(task_id)

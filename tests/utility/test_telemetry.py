@@ -9,6 +9,7 @@ from unittest import mock
 
 from opentelemetry import baggage, context, trace
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.trace.v1.trace_pb2 import Status
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 from scaler import Client, SchedulerClusterCombo
@@ -465,6 +466,21 @@ class TestTelemetryRelay(unittest.TestCase):
             lambda: len(self.receiver.spans_named("scaler.processor.execute")) >= TASK_COUNT,
             f"{TASK_COUNT} processor execute spans",
         )
+
+    def test_a_scheduler_that_stops_holding_a_task_ends_its_task_span_as_an_error(self) -> None:
+        client = Client(address=self.cluster.get_address())
+        try:
+            client.submit(pow, 2, 3)  # no worker connects, so the task is still queued when the scheduler stops
+            wait_for(lambda: bool(self.receiver.logs_with_event("scaler.client.connected")), "the client to connect")
+            self.cluster.shutdown()
+        finally:
+            client.disconnect()
+
+        wait_for(lambda: bool(self.receiver.spans_named("scaler.scheduler.task")), "the scheduler task span")
+        (scheduler_task,) = self.receiver.spans_named("scaler.scheduler.task")
+        self.assertEqual(scheduler_task.span.status.code, Status.STATUS_CODE_ERROR)
+        self.assertEqual(scheduler_task.span.events[-1].name, "scheduler_exited")
+        wait_for(lambda: bool(self.receiver.spans_named("scaler.scheduler.queued")), "the scheduler queued span")
 
 
 class TestConfiguredEndpoints(unittest.TestCase):
