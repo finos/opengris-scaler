@@ -77,7 +77,7 @@ class Client:
         :param address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
                        when running inside a worker context.
         :type address: Optional[str]
-        :param profiling: If True, the returned futures will have the `task_duration()` property enabled.
+        :param profiling: No effect: every task is profiled, see `ScalerFuture.profiling_info()`.
         :type profiling: bool
         :param timeout_seconds: Seconds until heartbeat times out
         :type timeout_seconds: int

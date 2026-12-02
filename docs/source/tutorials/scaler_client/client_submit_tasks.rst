@@ -7,6 +7,9 @@ Call ``result()`` to retrieve the value.
 ``submit(fn, *args, **kwargs)`` runs ``fn(*args, **kwargs)`` on a worker, as ``concurrent.futures.Executor.submit()`` does.
 When the arguments do not fit the function, ``result()`` raises the ``TypeError``.
 
+Read the results before the client disconnects, which the end of a ``with Client(...)`` block does.
+Unfinished tasks are cancelled then, and a result that ``result()`` did not fetch yet is lost.
+
 .. literalinclude:: ../../../../examples/simple_client.py
    :language: python
 
@@ -28,8 +31,8 @@ and reuses that upload for every task that references it -- whether the tasks co
 :py:func:`~Client.submit()` calls. This happens automatically; no code change is required.
 
 Two layers cooperate here. A client-side cache keyed by object identity (``id(obj)``) avoids
-re-serializing the same object, and object IDs are *content-addressed* (derived from the serialized
-bytes), so the upload itself is skipped whenever the server already holds identical content.
+re-serializing the same object. Identical serialized bytes are uploaded once, also when they come from
+different objects.
 
 There is one caveat: if you **mutate an object in place** and submit it again, the identity cache
 returns the pre-mutation snapshot and the task receives the stale bytes. Pass ``reserialize=True`` to
@@ -43,9 +46,9 @@ re-serialize that call's arguments and refresh the cache:
     data.drop(columns=["unused"], inplace=True)                  # mutated in place
     client.submit_verbose(train, (data,), {}, reserialize=True)  # re-serialized and re-uploaded
 
-Because IDs are content-addressed, ``reserialize`` re-serializes the call's arguments but only
-re-uploads the ones whose content actually changed -- passing it for an object that turned out not to
-have changed costs a re-serialization, not a re-upload.
+``reserialize`` re-serializes the call's arguments but only re-uploads the ones whose content actually
+changed -- passing it for an object that turned out not to have changed costs a re-serialization, not a
+re-upload.
 
 ``reserialize`` is available on :py:func:`~Client.submit_verbose()`, :py:func:`~Client.map()`,
 :py:func:`~Client.starmap()` and :py:func:`~Client.get()`. :py:func:`~Client.submit()` forwards its

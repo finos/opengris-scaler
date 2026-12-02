@@ -307,9 +307,7 @@ Or use the Scaler client directly:
        return x ** 2
 
    with Client(address="tcp://<SCHEDULER_IP>:2345") as client:
-       futures = client.map(heavy_computation, range(50))
-       results = [f.result() for f in futures]
-       print(results)
+       print(client.map(heavy_computation, range(50)))
 
 Cleanup
 ~~~~~~~
