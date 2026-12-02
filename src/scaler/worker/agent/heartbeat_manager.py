@@ -28,7 +28,7 @@ def _host_network_counters() -> Tuple[int, int]:
         return 0, 0
     if counters is None:
         return 0, 0
-    return int(counters.bytes_sent), int(counters.bytes_recv)
+    return counters.bytes_sent, counters.bytes_recv
 
 
 class VanillaHeartbeatManager(Looper, HeartbeatManager):

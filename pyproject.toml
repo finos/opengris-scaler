@@ -84,6 +84,7 @@ docs = [
 lint = [
     "pyrefly==1.5.1",
     "ruff==0.17.5",
+    "types-psutil==7.2.2.20261122",
 ]
 test = [
     "pytest>=9.1.1",
@@ -154,14 +155,12 @@ project-excludes = ["**/*.ipynb"]
 preset = "strict"
 # the first matching pattern decides: a missing third-party module reads as Any, a missing one of ours is an error
 ignore-missing-imports = ["!scaler.*", "!tests.*", "*"]
-# packages that ship no types, like psutil, read as Any
+# packages without types, like oci, read as Any
 replace-untyped-imports-with-any = ["*"]
 # scaler.compat.ray replaces ray's API at runtime, so ray's own types do not describe the calls that run
 replace-imports-with-any = ["ray", "ray.*"]
 
 [tool.pyrefly.errors]
-# replace-untyped-imports-with-any reads those packages as Any on purpose
-untyped-import = "ignore"
 unused-type-ignore = "error"
 
 [tool.ruff]

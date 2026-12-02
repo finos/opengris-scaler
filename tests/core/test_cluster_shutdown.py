@@ -40,7 +40,7 @@ def _worker_processes(manager_pid: int) -> List[psutil.Process]:
 def _is_resource_tracker(process: psutil.Process) -> bool:
     try:
         return "resource_tracker" in " ".join(process.cmdline())
-    except (psutil.NoSuchProcess, psutil.ZombieProcess):  # a worker that just exited
+    except psutil.NoSuchProcess:  # a worker that just exited, also as a zombie
         return False
 
 
