@@ -75,7 +75,12 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
                 PyErr_SetString(PyExc_TypeError, "telemetry resource attributes must map str to str");
                 return nullptr;
             }
-            telemetryConfig->resourceAttributes.emplace(PyUnicode_AsUTF8(key), PyUnicode_AsUTF8(value));
+            const char* attributeKey   = PyUnicode_AsUTF8(key);
+            const char* attributeValue = PyUnicode_AsUTF8(value);
+            if (attributeKey == nullptr || attributeValue == nullptr) {
+                return nullptr;  // PyUnicode_AsUTF8 set a UnicodeEncodeError
+            }
+            telemetryConfig->resourceAttributes.emplace(attributeKey, attributeValue);
         }
     }
 
