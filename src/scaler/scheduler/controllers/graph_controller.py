@@ -256,6 +256,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
                             ),
                         ),
                         keyword=argument.keyword,
+                        shared=argument.shared,
                     )
                     for argument in task_info.task.functionArgs
                 ],

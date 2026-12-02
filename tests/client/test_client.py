@@ -349,6 +349,47 @@ class TestClient(unittest.TestCase):
         with Client(self.address) as client:
             client.submit(func, [1, 2, 3, 4, 5])
 
+    def test_tasks_do_not_share_their_arguments(self) -> None:
+        """As with ProcessPoolExecutor, what a task changes in an argument stays in that task."""
+
+        def append(items: List[int], item: int) -> List[int]:
+            items.append(item)
+            return items
+
+        numbers = range(self._workers * 3)  # enough for a worker to run several of them
+        changed_once = [[number] for number in numbers]
+        items: List[int] = []
+        graph: Dict[str, Any] = {"items": items, **{str(number): number for number in numbers}}
+        graph.update({f"append {number}": (append, "items", str(number)) for number in numbers})
+
+        with Client(self.address) as client:
+            self.assertEqual(client.map(append, [items] * len(numbers), numbers), changed_once)
+            self.assertEqual(client.map(append, [[] for _ in numbers], numbers), changed_once)
+            self.assertEqual(list(client.get(graph, [f"append {number}" for number in numbers]).values()), changed_once)
+
+    def test_tasks_of_a_processor_share_a_sent_object(self) -> None:
+        """A reference saves deserializing a large object for every task."""
+
+        def count_calls(calls: List[None]) -> Tuple[int, int]:
+            calls.append(None)
+            return os.getpid(), len(calls)
+
+        with Client(self.address) as client:
+            counts = client.map(count_calls, [client.send_object([])] * self._workers * 3)
+
+        self.assertEqual(len(set(counts)), len(counts))
+
+    def test_tasks_of_a_processor_share_a_client(self) -> None:
+        """A nested task would otherwise wait for a new connection."""
+
+        def get_identity(client: Client) -> Tuple[int, bytes]:
+            return os.getpid(), client.identity
+
+        with Client(self.address) as client:
+            identities = client.map(get_identity, [client] * self._workers * 3)
+
+        self.assertEqual(len(set(identities)), len({pid for pid, _ in identities}))
+
     def test_send_object(self) -> None:
         def func(a: str) -> int:
             return len(a)

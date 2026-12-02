@@ -610,7 +610,12 @@ class Client:
                 ).object_id
 
             function_args.append(
-                Task.Argument(type=Task.Argument.ArgumentType.objectID, data=object_id, keyword=keyword)
+                Task.Argument(
+                    type=Task.Argument.ArgumentType.objectID,
+                    data=object_id,
+                    keyword=keyword,
+                    shared=Client.__is_shared(arg),
+                )
             )
 
         task_flags_bytes = self.__get_task_flags().serialize()
@@ -627,6 +632,11 @@ class Client:
         future = self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
         self._future_manager.add_future(future)
         return task, future
+
+    @staticmethod
+    def __is_shared(arg: Any) -> bool:
+        """Whether the tasks of a processor share the argument, where each gets its own copy otherwise."""
+        return isinstance(arg, (ObjectReference, Client))  # a client connects again for every copy
 
     def __split_data_and_graph(
         self, graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]], reserialize: bool
@@ -694,34 +704,27 @@ class Client:
             task_id = node_name_to_task_id[node_name]
             function_cache = self._object_buffer.buffer_send_function(node.func)
 
-            arguments: List[Union[TaskID, ObjectID]] = []
+            arguments: List[Task.Argument] = []
             for arg in node.args:
-                assert arg in call_graph or arg in node_name_to_arguments
-
                 if arg in call_graph:
-                    arguments.append(TaskID(node_name_to_task_id[arg]))
-                elif arg in node_name_to_arguments:
-                    argument, _ = node_name_to_arguments[arg]
-                    arguments.append(argument)
-                else:
-                    raise ValueError("Not possible")
+                    arguments.append(
+                        Task.Argument(type=Task.Argument.ArgumentType.task, data=node_name_to_task_id[arg])
+                    )
+                    continue
+
+                object_id, data = node_name_to_arguments[arg]
+                arguments.append(
+                    Task.Argument(
+                        type=Task.Argument.ArgumentType.objectID, data=object_id, shared=Client.__is_shared(data)
+                    )
+                )
 
             task_id_to_tasks[task_id] = Task(
                 taskId=task_id,
                 source=self._identity,
                 metadata=task_flags_bytes,
                 funcObjectId=function_cache.object_id,
-                functionArgs=[
-                    Task.Argument(
-                        type=(
-                            Task.Argument.ArgumentType.task
-                            if isinstance(argument, TaskID)
-                            else Task.Argument.ArgumentType.objectID
-                        ),
-                        data=argument,
-                    )
-                    for argument in arguments
-                ],
+                functionArgs=arguments,
                 capabilities=dict_to_capabilities(capabilities),
             )
 

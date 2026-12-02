@@ -10,7 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from contextvars import ContextVar, Token
 from multiprocessing.synchronize import Event as EventType
 from types import FrameType
-from typing import IO, Callable, Generator, List, Optional, Tuple, TypeVar, cast
+from typing import IO, Any, Callable, Generator, Optional, Tuple, TypeVar, cast
 
 import tblib.pickling_support
 
@@ -318,24 +318,25 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         self.__process_task(task)
 
     def __cache_required_object_ids(self, task: Task) -> None:
-        required_object_ids = self.__get_required_object_ids_for_task(task)
-
-        for object_id in required_object_ids:
-            if self._object_cache.has_object(object_id):
-                continue
-
-            object_content = self._connector_storage.get_object(object_id)
-            self._object_cache.add_object(task.source, object_id, object_content)
-
-    @staticmethod
-    def __get_required_object_ids_for_task(task: Task) -> List[ObjectID]:
-        serializer_id = ObjectID.generate_serializer_object_id(task.source)
-        object_ids = [
-            serializer_id,
+        shared_object_ids = [
+            ObjectID.generate_serializer_object_id(task.source),
             ObjectID(task.funcObjectId),
-            *(ObjectID(argument.data) for argument in task.functionArgs),
+            *(ObjectID(argument.data) for argument in task.functionArgs if argument.shared),
         ]
-        return object_ids
+        for object_id in shared_object_ids:
+            if not self._object_cache.has_object(object_id):
+                self._object_cache.add_object(task.source, object_id, self._connector_storage.get_object(object_id))
+
+        for object_id in [ObjectID(argument.data) for argument in task.functionArgs if not argument.shared]:
+            if not self._object_cache.has_payload(object_id):
+                self._object_cache.add_payload(object_id, self._connector_storage.get_object(object_id))
+
+    def __get_argument(self, task: Task, argument: Task.Argument) -> Any:
+        object_id = ObjectID(argument.data)
+        if argument.shared:
+            return self._object_cache.get_object(object_id)
+
+        return self._object_cache.copy_object(task.source, object_id)
 
     def __process_task(self, task: Task) -> None:
         task_flags = retrieve_task_flags_from_task(task)
@@ -344,7 +345,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             function = self._object_cache.get_object(ObjectID(task.funcObjectId))
 
             args, kwargs = split_arguments(
-                task, [self._object_cache.get_object(ObjectID(argument.data)) for argument in task.functionArgs]
+                task, [self.__get_argument(task, argument) for argument in task.functionArgs]
             )
 
             if task_flags.stream_output:

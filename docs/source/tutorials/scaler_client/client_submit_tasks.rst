@@ -30,6 +30,9 @@ and reuses that upload for every task that references it -- whether the tasks co
 :py:func:`~Client.map()` / :py:func:`~Client.get()` call or from many separate
 :py:func:`~Client.submit()` calls. This happens automatically; no code change is required.
 
+Every task gets its own copy of an argument, so it can change the argument without another task seeing it.
+The tasks that run on the same processor share the function, with everything it is bound to, and a client argument.
+
 Two layers cooperate here. A client-side cache keyed by object identity (``id(obj)``) avoids
 re-serializing the same object. Identical serialized bytes are uploaded once, also when they come from
 different objects.
@@ -58,12 +61,14 @@ flag. It affects only the objects in that one call; every other cached object is
 Sending a heavy object explicitly
 ---------------------------------
 
-Because reuse is deduplicated automatically (above), you rarely need to send objects by hand.
-:py:func:`~Client.send_object()` still helps in one case: it serializes a large payload **once** and
-returns a lightweight reference, avoiding the per-call re-serialization that the automatic cache
-cannot skip for non-weakref-able built-ins (``bytes``, ``str``, ``list``, ``dict``, ``tuple``) reused
-across many separate :py:func:`~Client.submit()` calls. It is also an explicit handle you can pass
-wherever an argument is expected.
+Use :py:func:`~Client.send_object()` for a large object that many tasks only read.
+It returns a lightweight reference that you can pass wherever an argument is expected, and saves:
+
+* **Deserialization**: each processor deserializes the object once, and its tasks share it.
+  A plain argument is deserialized for every task.
+* **Serialization**: the client serializes the object once.
+  The automatic cache cannot do that for built-ins (``bytes``, ``str``, ``list``, ``dict``, ``tuple``) that many
+  separate :py:func:`~Client.submit()` calls reuse.
 
 .. testcode:: python
 
@@ -96,7 +101,7 @@ wherever an argument is expected.
 Notes for :py:func:`~Client.send_object()`:
 
 * The payload is serialized and uploaded once; each task then carries only a small reference.
-* Unlike passing the object directly, the reference is not re-serialized per task.
+* Do not change the object in a task: the next task on the same processor would see the change.
 * Pass the returned reference as a function argument of its own, positional or by keyword.
 * Do not nest object references inside other containers (for example lists or dicts).
 

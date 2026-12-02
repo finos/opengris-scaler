@@ -59,6 +59,14 @@ class ObjectCacheDeserializeFailureTest(unittest.TestCase):
         self.assertIn("ModuleNotFoundError", str(ctx.exception))
         self.assertIn("numpy", str(ctx.exception))
 
+    def test_copy_object_raises_deserialize_error(self) -> None:
+        self.serializer.deserialize.side_effect = ModuleNotFoundError("No module named 'numpy'")
+        self.cache.add_payload(self.object_id, b"payload-bytes")
+
+        with self.assertRaises(DeserializeObjectError) as ctx:
+            self.cache.copy_object(self.client, self.object_id)
+        self.assertIn("ModuleNotFoundError", str(ctx.exception))
+
     def test_get_object_after_successful_deserialize_returns_value(self) -> None:
         self.serializer.deserialize.return_value = {"hello": "world"}
         self.cache.add_object(self.client, self.object_id, b"payload-bytes")
