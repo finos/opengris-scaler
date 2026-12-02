@@ -155,7 +155,6 @@ class ScalingManagerStatus(CapnpStruct):
         lastSeenSeconds: int
         maxTaskConcurrency: int
         capabilities: str
-        pendingWorkers: int
         units: UnitCounts
 
     managedWorkers: Any

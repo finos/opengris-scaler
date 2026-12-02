@@ -1165,7 +1165,6 @@ class WebUIApp:
                 "last_seen": format_seconds(detail.lastSeenSeconds),
                 "max_task_concurrency": detail.maxTaskConcurrency,
                 "worker_count": manager_worker_counts.get(manager_id, 0),
-                "pending_workers": detail.pendingWorkers,
                 "units": f"{detail.units.active} / {detail.units.pending} / {detail.units.draining}",
                 "capabilities": detail.capabilities,
             }

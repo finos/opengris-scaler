@@ -40,7 +40,6 @@ class _WorkerManagerHolder:
     capabilities: Dict[str, int]
     max_task_concurrency: int  # NO_LIMIT = unlimited
     units: UnitCounts
-    last_desired_total: int = 0
 
 
 class WorkerManagerController(Looper, Reporter):
@@ -112,8 +111,6 @@ class WorkerManagerController(Looper, Reporter):
         for command in commands:
             await self._send_command(source, command)
 
-        holder.last_desired_total = _sum_desired_for_manager(commands, capabilities)
-
     async def begin_shutdown(self) -> None:
         """Drain every worker manager, then quit. The scheduler stays up to cancel the queued tasks of draining
         workers, and owns no worker's lifecycle."""
@@ -144,8 +141,6 @@ class WorkerManagerController(Looper, Reporter):
         details = []
         for manager_id, holder in self._managers.items():
             caps_str = " ".join(sorted(holder.capabilities.keys())) if holder.capabilities else ""
-            connected = len(self._worker_controller.get_workers_by_manager_id(manager_id))
-            pending = max(0, holder.last_desired_total - connected)
             details.append(
                 {
                     "worker_manager_id": manager_id,
@@ -153,7 +148,6 @@ class WorkerManagerController(Looper, Reporter):
                     "last_seen_seconds": min(int(now - holder.last_seen_at), UINT16_MAX),
                     "max_task_concurrency": holder.max_task_concurrency,
                     "capabilities": caps_str,
-                    "pending_workers": pending,
                     "units": holder.units,
                 }
             )
@@ -214,19 +208,3 @@ class WorkerManagerController(Looper, Reporter):
 
         del self._source_to_manager[holder.source]
         logger.info(f"{manager_id!r} disconnected")
-
-
-def _sum_desired_for_manager(commands: List[WorkerManagerCommand], manager_capabilities: Dict[str, int]) -> int:
-    """Sum taskConcurrency across requests whose capability set is a subset of the manager's capabilities.
-
-    Mirrors the rule the worker manager itself applies to translate the declarative command into a
-    concrete worker count. An empty capability set on a request acts as a wildcard.
-    """
-    manager_items = manager_capabilities.items()
-    total = 0
-    for command in commands:
-        for request in getattr(command, "setDesiredTaskConcurrencyRequests", ()):
-            req_caps = capabilities_to_dict(request.capabilities)
-            if req_caps.items() <= manager_items:
-                total += request.taskConcurrency
-    return total

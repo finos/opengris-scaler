@@ -131,7 +131,6 @@ class TestScalingManagerStatusRoundTrip(unittest.TestCase):
                 "last_seen_seconds": 5,
                 "max_task_concurrency": 4,
                 "capabilities": "gpu",
-                "pending_workers": 2,
             }
         ]
         sms = ScalingManagerStatus.from_bytes(
@@ -148,7 +147,6 @@ class TestScalingManagerStatusRoundTrip(unittest.TestCase):
         self.assertEqual(d.lastSeenSeconds, 5)
         self.assertEqual(d.maxTaskConcurrency, 4)
         self.assertEqual(d.capabilities, "gpu")
-        self.assertEqual(d.pendingWorkers, 2)
 
     def test_worker_manager_id_not_empty(self):
         """Worker manager ID must not be empty bytes after round-trip."""
@@ -162,7 +160,6 @@ class TestScalingManagerStatusRoundTrip(unittest.TestCase):
                         "last_seen_seconds": 1,
                         "max_task_concurrency": 2,
                         "capabilities": "",
-                        "pending_workers": 0,
                     }
                 ],
             ).to_bytes()

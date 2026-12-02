@@ -1,3 +1,5 @@
+from scaler.protocol.capnp import UnitCounts
+
 STORAGE_SIZE_MODULUS = 1024.0
 TIME_MODULUS = 1000
 
@@ -47,3 +49,9 @@ def format_seconds(number: int) -> str:
 
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h{minutes}m" if minutes else f"{hours}h"
+
+
+def format_unit_counts(units: UnitCounts) -> str:
+    """The non-zero states, such as "1 active, 3 draining", or "none"."""
+    counts = {"pending": units.pending, "active": units.active, "draining": units.draining, "stopping": units.stopping}
+    return ", ".join(f"{count} {state}" for state, count in counts.items() if count) or "none"

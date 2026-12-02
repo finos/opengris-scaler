@@ -105,10 +105,7 @@ struct ScalingManagerStatus {
         lastSeenSeconds @2 :UInt16;
         maxTaskConcurrency @3 :UInt32;
         capabilities @4 :Text;
-        # Workers the scheduler has requested but that have not yet connected.
-        # Computed each tick as max(0, total_requested - connected_count).
-        pendingWorkers @5 :UInt32;
-        units @6 :UnitCounts;  # as the manager reports them
+        units @5 :UnitCounts;  # as the manager reports them
     }
 }
 
