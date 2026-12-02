@@ -99,6 +99,12 @@ class IPCAgentBridge(ClientAgentBridge):
 
         self._connector: Optional[SyncConnector] = None
 
+        # One thread, which starts with the first callback: a client's callbacks run one after the other.
+        self._callback_thread_id: Optional[int] = None
+        self._callback_executor = concurrent.futures.ThreadPoolExecutor(
+            1, thread_name_prefix="client-callbacks", initializer=self.__note_callback_thread
+        )
+
     def start(self) -> None:
         self._agent.start()
 
@@ -118,6 +124,17 @@ class IPCAgentBridge(ClientAgentBridge):
 
     def join(self) -> None:
         self._agent.join()
+        # a callback that disconnects the client cannot wait for its own thread
+        self._callback_executor.shutdown(wait=threading.get_ident() != self._callback_thread_id)
+
+    def run_callbacks(self, callbacks: Callable[[], None]) -> None:
+        try:
+            self._callback_executor.submit(callbacks)
+        except RuntimeError:  # no thread can start while the interpreter exits
+            callbacks()
+
+    def __note_callback_thread(self) -> None:
+        self._callback_thread_id = threading.get_ident()
 
     def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
         try:
@@ -863,6 +880,9 @@ class InProcessAgentBridge(ClientAgentBridge):
         # The agent runs on this very event loop, so the coroutine is scheduled directly instead of going through
         # `asyncio.run_coroutine_threadsafe()`, which would deadlock.
         return _InProcessFuture(coroutine)
+
+    def run_callbacks(self, callbacks: Callable[[], None]) -> None:
+        callbacks()
 
     async def object_storage_connector(self) -> AsyncObjectStorageConnector:
         return await self._agent.get_object_storage_connector()

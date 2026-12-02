@@ -1,8 +1,12 @@
 import math
+import operator
+import subprocess
+import sys
 import threading
 import time
 import unittest
 from concurrent.futures import CancelledError, Future, InvalidStateError, TimeoutError, as_completed
+from queue import SimpleQueue
 from threading import Event
 from typing import Any, Tuple
 from unittest.mock import Mock
@@ -10,6 +14,7 @@ from unittest.mock import Mock
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
@@ -20,6 +25,17 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.serialization import deserialize_failure
 from tests.utility.utility import logging_test_name
+
+RESULT_TIMEOUT_SECONDS = 60
+
+CALLBACK_AT_EXIT_SCRIPT = """
+import atexit, sys, time
+from scaler import Client
+
+client = Client(sys.argv[1])
+atexit.register(client.disconnect)
+client.submit(time.sleep, 60).add_done_callback(lambda future: print("cancelled:", future.cancelled()))
+"""
 
 
 def noop_sleep(sec: int) -> None:
@@ -51,6 +67,43 @@ class TestFuture(unittest.TestCase):
             fut = client.submit(math.sqrt, 16.0)
             fut.add_done_callback(on_done_callback)
             done_called_event.wait()  # wait for the callback to be called, DO NOT call result().
+
+    def test_callback_uses_client(self) -> None:
+        """A callback can submit a task and wait for its result, as with a ThreadPoolExecutor."""
+        results: SimpleQueue[float] = SimpleQueue()
+
+        with Client(address=self.address) as client:
+            client.submit(math.sqrt, 16.0).add_done_callback(
+                lambda future: results.put(client.submit(math.sqrt, future.result()).result())
+            )
+
+            self.assertEqual(results.get(timeout=RESULT_TIMEOUT_SECONDS), 2.0)
+
+    def test_callback_disconnects_the_client(self) -> None:
+        """A callback can disconnect its own client."""
+        outcomes: SimpleQueue[str] = SimpleQueue()
+
+        def disconnect(_: ScalerFuture) -> None:
+            try:
+                client.disconnect()
+                outcomes.put("disconnected")
+            except BaseException as e:
+                outcomes.put(repr(e))
+
+        client = Client(address=self.address)
+        client.submit(math.sqrt, 16.0).add_done_callback(disconnect)
+
+        self.assertEqual(outcomes.get(timeout=RESULT_TIMEOUT_SECONDS), "disconnected")
+
+    def test_callback_at_exit(self) -> None:
+        """The callbacks of cancelled tasks also run when the client disconnects while the interpreter exits."""
+        script = subprocess.run(
+            [sys.executable, "-c", CALLBACK_AT_EXIT_SCRIPT, self.address],
+            capture_output=True,
+            text=True,
+            timeout=RESULT_TIMEOUT_SECONDS,
+        )
+        self.assertEqual((script.returncode, script.stdout, script.stderr), (0, "cancelled: True\n", ""))
 
     def test_as_completed(self) -> None:
         with Client(address=self.address) as client:
@@ -299,6 +352,9 @@ class TestFuture(unittest.TestCase):
             capabilities={},
         )
 
+        bridge = Mock(spec=ClientAgentBridge)
+        bridge.run_callbacks.side_effect = operator.call
+
         future = ScalerFuture(
             task=task,
             is_delayed=is_delayed,
@@ -306,6 +362,7 @@ class TestFuture(unittest.TestCase):
             serializer=DefaultSerializer(),
             connector_agent=connector_agent,
             object_buffer=object_buffer,
+            bridge=bridge,
         )
 
         future.set_running_or_notify_cancel()

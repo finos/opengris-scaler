@@ -8,12 +8,14 @@ exercise only the await bridge.
 """
 
 import asyncio
+import operator
 import unittest
 from typing import Any
 from unittest.mock import Mock
 
 from typing_extensions import override
 
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
@@ -32,6 +34,8 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture:
         functionArgs=[],
         capabilities={},
     )
+    bridge = Mock(spec=ClientAgentBridge)
+    bridge.run_callbacks.side_effect = operator.call
     fut = ScalerFuture(
         task=task,
         is_delayed=is_delayed,
@@ -39,6 +43,7 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture:
         serializer=DefaultSerializer(),
         connector_agent=Mock(spec=SyncConnector),
         object_buffer=Mock(spec=ObjectBuffer),
+        bridge=bridge,
     )
     fut.set_running_or_notify_cancel()
     return fut

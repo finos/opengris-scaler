@@ -164,6 +164,7 @@ class Client:
             serializer=self._serializer,
             connector_agent=self._connector_agent,
             object_buffer=self._object_buffer,
+            bridge=self._bridge,
         )
 
     @property

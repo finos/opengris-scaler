@@ -6,6 +6,7 @@ from typing import Any, Callable, Generator, Optional, assert_never
 
 from typing_extensions import override
 
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.mixins import Serializer
 from scaler.io.mixins import SyncConnector
@@ -36,6 +37,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         serializer: Serializer,
         connector_agent: SyncConnector,
         object_buffer: ObjectBuffer,
+        bridge: ClientAgentBridge,
     ) -> None:
         super().__init__()
 
@@ -48,6 +50,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         self._serializer: Serializer = serializer
         self._connector_agent: SyncConnector = connector_agent
         self._object_buffer: ObjectBuffer = object_buffer
+        self._bridge: ClientAgentBridge = bridge
 
         self._result_object_id: Optional[ObjectID] = None
         self._result_received = False
@@ -110,7 +113,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
             self._condition.notify_all()
 
-        self._invoke_callbacks()  # type: ignore[attr-defined]
+        self._invoke_callbacks()
 
     def force_set_canceled(self) -> None:
         """Mark the future as cancelled regardless of its current state.
@@ -134,7 +137,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
             self._condition.notify_all()
 
-        self._invoke_callbacks()  # type: ignore[attr-defined]
+        self._invoke_callbacks()
 
     def _set_result_or_exception(
         self,
@@ -170,7 +173,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
             self._condition.notify_all()
 
-        self._invoke_callbacks()  # type: ignore[attr-defined]
+        self._invoke_callbacks()
 
     @override
     def set_result(self, result: Any, profiling_info: Optional[ProfileResult] = None) -> None:
@@ -251,6 +254,10 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         except Exception:
             concurrent.futures._base.LOGGER.exception(f"exception calling callback for {self!r}")
             raise
+
+    def _invoke_callbacks(self) -> None:
+        if self._done_callbacks:  # type: ignore[attr-defined]
+            self._bridge.run_callbacks(super()._invoke_callbacks)  # type: ignore[misc]
 
     def _on_waiters_updated(self, waiters: EventList[concurrent.futures._base._Waiter]) -> None:
         with self._condition:

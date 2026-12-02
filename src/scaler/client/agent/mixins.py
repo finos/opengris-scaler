@@ -1,6 +1,6 @@
 import abc
 from concurrent.futures import Future
-from typing import Any, Coroutine, TypeVar
+from typing import Any, Callable, Coroutine, TypeVar
 
 from scaler.io.mixins import AsyncObjectStorageConnector, SyncConnector
 from scaler.protocol.capnp import (
@@ -52,6 +52,13 @@ class ClientAgentBridge(abc.ABC):
         Can be called from any thread, including from the agent's event loop itself.
 
         Takes ownership of the coroutine, closing it if the agent is not running anymore.
+        """
+
+    @abc.abstractmethod
+    def run_callbacks(self, callbacks: Callable[[], None]) -> None:
+        """Run the done callbacks of a future, which may use the client or take longer than the client timeout.
+
+        Runs them outside of the agent's event loop wherever a thread can start.
         """
 
     @abc.abstractmethod
