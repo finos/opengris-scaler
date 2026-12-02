@@ -3,17 +3,13 @@ TIME_MODULUS = 1000
 
 
 def format_bytes(number: float) -> str:
-    for unit in ["B", "K", "M", "G", "T"]:
-        if number >= STORAGE_SIZE_MODULUS:
-            number /= STORAGE_SIZE_MODULUS
-            continue
+    for unit in ["B", "K", "M", "G"]:
+        if number < STORAGE_SIZE_MODULUS:
+            return f"{int(number)}{unit}" if unit in {"B", "K"} else f"{number:.1f}{unit}"
 
-        if unit in {"B", "K"}:
-            return f"{int(number)}{unit}"
+        number /= STORAGE_SIZE_MODULUS
 
-        return f"{number:.1f}{unit}"
-
-    raise ValueError("This should not happen")
+    return f"{number:.1f}T"
 
 
 def format_integer(number: int):
@@ -25,18 +21,14 @@ def format_percentage(number: int):
 
 
 def format_microseconds(number: int) -> str:
-    for unit in ["us", "ms", "s"]:
-        if number >= TIME_MODULUS and unit != "s":
-            number = int(number / TIME_MODULUS)
-            continue
+    if number < TIME_MODULUS:
+        return f"{number / TIME_MODULUS:.1f}ms"
 
-        if unit == "us":
-            return f"{number / TIME_MODULUS:.1f}ms"
+    milliseconds = number // TIME_MODULUS
+    if milliseconds < TIME_MODULUS:
+        return f"{milliseconds}ms"
 
-        too_big_sign = "+" if unit == "s" and number > TIME_MODULUS else ""
-        return f"{number}{too_big_sign}{unit}"
-
-    raise ValueError("This should not happen")
+    return f"{milliseconds // TIME_MODULUS}s"
 
 
 def format_seconds(number: int) -> str:
