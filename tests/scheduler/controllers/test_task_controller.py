@@ -46,7 +46,7 @@ SNAPSHOT_HEADER = (
 SOURCE_COLUMN_WIDTH = 17
 SCENARIO_COLUMN_WIDTH = 38
 
-# asyncio.wait_for on Python 3.10 drops a cancel landing 1 to 3 loop iterations into the event
+# asyncio.wait_for on Python 3.11 drops a cancel landing 1 to 3 loop iterations into the event
 LOOP_ITERATIONS_BEFORE_THE_CANCEL = 6
 
 SHORT_TIMEOUT_SECONDS = 0.01

@@ -1,7 +1,7 @@
 import argparse
 import dataclasses
 import sys
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, Self
 
 import argcomplete
 
@@ -10,8 +10,6 @@ from scaler.config.reconstruction import _from_args, _from_args_with_subcommands
 
 # Re-export parse_bool so existing imports from this module continue to work.
 from scaler.config.type_utils import get_optional_type, get_type_args, is_config_class, is_optional
-
-T = TypeVar("T", bound="ConfigClass")
 
 
 class ConfigClass:
@@ -264,7 +262,7 @@ class ConfigClass:
             parser.add_argument(*args, **kwargs)
 
     @classmethod
-    def parse(cls: Type[T], program_name: str, section: str, disable_config_flag: bool = False) -> T:
+    def parse(cls, program_name: str, section: str, disable_config_flag: bool = False) -> Self:
         subcommand_fields = [
             field
             for field in dataclasses.fields(cls)  # type: ignore[arg-type]
@@ -335,8 +333,8 @@ class ConfigClass:
 
     @classmethod
     def parse_with_section(
-        cls: Type[T], program_name: str, section_data: Dict[str, Any], argv: Optional[List[str]] = None
-    ) -> T:
+        cls, program_name: str, section_data: Dict[str, Any], argv: Optional[List[str]] = None
+    ) -> Self:
         """Parse CLI args using section_data as pre-loaded TOML defaults.
 
         Unlike parse(), this method does not load any config file - the caller

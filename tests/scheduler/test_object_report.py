@@ -15,7 +15,7 @@ from scaler.scheduler.controllers.mixins import ClientController, WorkerControll
 from scaler.scheduler.controllers.object_controller import VanillaObjectController
 from scaler.utility.identifiers import ClientID, ObjectID
 
-# asyncio.wait_for on Python 3.10 drops a cancel landing 0 to 2 loop iterations after the answer
+# asyncio.wait_for on Python 3.11 drops a cancel landing 0 to 2 loop iterations after the answer
 LOOP_ITERATIONS_AFTER_THE_ANSWER = 5
 
 SHORT_TIMEOUT_SECONDS = 0.01

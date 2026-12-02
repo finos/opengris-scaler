@@ -51,6 +51,7 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
         self.backend = _make_backend()
         self.confirms: List[Tuple[TaskID, TaskCancelConfirmType]] = []
         self.reported: List[Tuple[Task, asyncio.Future]] = []
+        self.on_drained = MagicMock()
 
         async def send_cancel_confirm(task_id: TaskID, confirm_type: TaskCancelConfirmType) -> None:
             self.confirms.append((task_id, confirm_type))
@@ -60,6 +61,7 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
             execution_backend=self.backend,
             send_cancel_confirm=send_cancel_confirm,
             report_result=lambda task, future, profile_result: self.reported.append((task, future)),
+            on_drained=self.on_drained,
         )
 
     async def _settle(self) -> None:
@@ -107,7 +109,13 @@ class TestTaskActorInit(unittest.TestCase):
         logging_test_name(self)
 
     def _make_actor(self, base_concurrency: int) -> TaskActor:
-        return TaskActor(base_concurrency, _make_backend(), send_cancel_confirm=AsyncMock(), report_result=MagicMock())
+        return TaskActor(
+            base_concurrency,
+            _make_backend(),
+            send_cancel_confirm=AsyncMock(),
+            report_result=MagicMock(),
+            on_drained=MagicMock(),
+        )
 
     def test_negative_concurrency_raises(self) -> None:
         with self.assertRaises(ValueError):
@@ -196,6 +204,40 @@ class TestTaskActorConcurrency(_TaskActorTestCase):
         self.backend.on_cleanup.assert_called_once_with(task.taskId)
         self.assertEqual(self.actor.processing_task_count, 0)
         self.assertTrue(self.actor.has_free_permit)
+
+    async def test_a_draining_actor_is_drained_once_its_last_result_is_sent(self) -> None:
+        task = _make_task()
+        future = await self._start_task(task)
+        self.actor.drain()
+
+        future.set_result("the_return_value")
+        await self._settle()
+        self.on_drained.assert_not_called()  # reported, but the result is not sent yet
+
+        self.actor.post_result_sent(task.taskId)
+        await self._settle()
+        self.on_drained.assert_called_once_with()
+
+    async def test_an_idle_actor_is_drained_at_once(self) -> None:
+        self.actor.drain()
+        self.on_drained.assert_called_once_with()
+
+    async def test_a_draining_actor_waits_for_its_running_task_after_its_queued_one_is_cancelled(self) -> None:
+        running = _make_task()
+        future = await self._start_task(running)
+        queued = _make_task()
+        self.actor.post_task_new(queued)
+        await self._settle()
+        self.actor.drain()
+
+        await self._cancel(queued.taskId, force=False)
+        self.on_drained.assert_not_called()
+
+        future.set_result("the_return_value")
+        await self._settle()
+        self.actor.post_result_sent(running.taskId)
+        await self._settle()
+        self.on_drained.assert_called_once_with()
 
     async def test_a_task_whose_execute_raises_fails_and_gives_back_its_permit(self) -> None:
         task = _make_task()

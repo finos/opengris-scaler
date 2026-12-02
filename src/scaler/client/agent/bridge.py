@@ -544,7 +544,7 @@ def jspi_as_completed(
     while pending:
         result = jspi_wait(pending, timeout=timeout, return_when=concurrent.futures.FIRST_COMPLETED)
         if not result.done:
-            raise concurrent.futures.TimeoutError(f"{len(pending)} (of {len(fs)}) futures unfinished")
+            raise TimeoutError(f"{len(pending)} (of {len(fs)}) futures unfinished")
         for f in result.done:
             pending.discard(f)
             yield f

@@ -44,8 +44,7 @@ class TestDefaultMonitorAddress(unittest.TestCase):
         self.addCleanup(object_storage.terminate)
         object_storage.start()
 
-        holder = socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM)
-        self.addCleanup(holder.close)
+        holder = self.enterContext(socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM))
         holder.bind((HOST, OS_PICKED_PORT))
         holder.listen()
         scheduler_port = holder.getsockname()[1] - DEFAULT_MONITOR_PORT_OFFSET
