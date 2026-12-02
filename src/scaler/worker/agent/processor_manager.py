@@ -2,8 +2,6 @@ import asyncio
 import logging
 from typing import Dict, List, Optional, Tuple
 
-import tblib.pickling_support
-
 # from scaler.utility.logging.utility import setup_logger
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
@@ -42,8 +40,6 @@ class VanillaProcessorManager(ProcessorManager):
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
-        tblib.pickling_support.install()
-
         self._identity = identity
         self._event_loop = event_loop
         self._scheduler_address = scheduler_address

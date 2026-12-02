@@ -363,7 +363,10 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             result_bytes = self._object_cache.serialize(task.source, result)
             task_result_type = TaskResultType.success
 
-        except Exception as e:
+        except (SystemExit, KeyboardInterrupt):
+            raise  # these end the processor, see __run_forever
+
+        except BaseException as e:
             logger.exception(f"exception when processing task_id={task.taskId.hex()}:")
             task_result_type = TaskResultType.failed
             result_bytes = serialize_failure(e)

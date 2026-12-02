@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import logging
 import multiprocessing
@@ -9,7 +10,7 @@ import time
 import unittest
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from multiprocessing.context import SpawnProcess
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple, Type
 
 from typing_extensions import override
 
@@ -116,6 +117,22 @@ class TestClient(unittest.TestCase):
                 results = client.map(noop, tasks)
 
             self.assertEqual(results, tasks)
+
+    def test_client_gets_the_exception_of_the_task(self) -> None:
+        """As with ProcessPoolExecutor, also when the client defines the class or when it is not an `Exception`."""
+
+        class LocallyDefinedError(Exception):
+            pass
+
+        def fail(error_type: Type[BaseException]) -> NoReturn:
+            raise error_type("boom")
+
+        with Client(self.address) as client:
+            for error_type in (LocallyDefinedError, asyncio.CancelledError):
+                with self.subTest(error_type=error_type.__name__):
+                    error = client.submit(fail, error_type).exception(timeout=RESULT_TIMEOUT_SECONDS)
+                    self.assertIsInstance(error, error_type)
+                    self.assertEqual(str(error), "boom")
 
     def test_several_threads_submit(self) -> None:
         """Threads that submit through one client at the same time all get their results, as with an Executor."""
