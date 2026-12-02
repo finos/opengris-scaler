@@ -24,7 +24,7 @@ from scaler.protocol.capnp import Task
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 
 
-def _make_future(is_delayed: bool = False) -> ScalerFuture:
+def _make_future(is_delayed: bool = False) -> ScalerFuture[Any]:
     client_id = ClientID.generate_client_id()
     task = Task(
         taskId=TaskID.generate_task_id(),

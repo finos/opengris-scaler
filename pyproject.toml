@@ -15,6 +15,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Topic :: System :: Distributed Computing",
+    "Typing :: Typed",
 ]
 dynamic = ["version"]
 dependencies = [

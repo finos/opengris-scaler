@@ -19,7 +19,7 @@ class ClientFutureManager(FutureManager):
         self._lock = threading.RLock()
         self._serializer = serializer
 
-        self._task_id_to_future: Dict[TaskID, ScalerFuture] = dict()
+        self._task_id_to_future: Dict[TaskID, ScalerFuture[Any]] = dict()
 
     def add_future(self, future: Future[Any]) -> None:
         assert isinstance(future, ScalerFuture)

@@ -58,7 +58,7 @@ class TestFuture(unittest.TestCase):
     def test_callback(self) -> None:
         done_called_event = Event()
 
-        def on_done_callback(fut: ScalerFuture) -> None:
+        def on_done_callback(fut: ScalerFuture[float]) -> None:
             self.assertTrue(fut.done())
             self.assertAlmostEqual(fut.result(), 4.0)
             done_called_event.set()
@@ -83,7 +83,7 @@ class TestFuture(unittest.TestCase):
         """A callback can disconnect its own client."""
         outcomes: SimpleQueue[str] = SimpleQueue()
 
-        def disconnect(_: ScalerFuture) -> None:
+        def disconnect(_: ScalerFuture[float]) -> None:
             try:
                 client.disconnect()
                 outcomes.put("disconnected")
@@ -108,7 +108,7 @@ class TestFuture(unittest.TestCase):
     def test_callback_error_is_ignored(self) -> None:
         """A callback's exception never reaches the caller, also when the future is already done."""
 
-        def fail(_: ScalerFuture) -> NoReturn:
+        def fail(_: ScalerFuture[int]) -> NoReturn:
             raise ValueError("this callback fails")
 
         _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=1)
@@ -341,7 +341,7 @@ class TestFuture(unittest.TestCase):
     @staticmethod
     def __create_mocked_future(
         future_result: Any, is_delayed: bool = True
-    ) -> Tuple[ClientID, ScalerFuture, Mock, Mock]:
+    ) -> Tuple[ClientID, ScalerFuture[Any], Mock, Mock]:
         client_id = ClientID.generate_client_id()
         connector_agent = Mock(spec=SyncConnector)
         object_buffer = Mock(spec=ObjectBuffer)

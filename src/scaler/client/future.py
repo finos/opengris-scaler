@@ -2,7 +2,7 @@ import asyncio
 import concurrent.futures
 import sys
 import time
-from typing import Any, Callable, Generator, Optional, assert_never
+from typing import Any, Callable, Generator, Optional, TypeVar, assert_never, cast
 
 from typing_extensions import override
 
@@ -15,8 +15,10 @@ from scaler.utility.event_list import EventList
 from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 
+_T = TypeVar("_T")
 
-class ScalerFuture(concurrent.futures.Future[Any]):
+
+class ScalerFuture(concurrent.futures.Future[_T]):
     """
     A drop-in replacement for Python's `concurrent.futures.Future`.
 
@@ -176,7 +178,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         self._invoke_callbacks()
 
     @override
-    def set_result(self, result: Any, profiling_info: Optional[ProfileResult] = None) -> None:
+    def set_result(self, result: _T, profiling_info: Optional[ProfileResult] = None) -> None:
         self._set_result_or_exception(result=result, profiling_info=profiling_info)
 
     @override
@@ -184,7 +186,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         self._set_result_or_exception(exception=exception, profiling_info=profiling_info)
 
     @override
-    def result(self, timeout: Optional[float] = None) -> Any:
+    def result(self, timeout: Optional[float] = None) -> _T:
         with self._condition:
             self._wait_result_object(timeout)
 
@@ -223,7 +225,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
         return self.cancelled()
 
-    def __await__(self) -> Generator[Any, None, Any]:
+    def __await__(self) -> Generator[Any, None, _T]:
         """Allow ``await scaler_future`` from any asyncio context.
 
         ``ScalerFuture`` is a :class:`concurrent.futures.Future` subclass, so
@@ -241,7 +243,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         return asyncio.wrap_future(self).__await__()
 
     @override
-    def add_done_callback(self, fn: Callable[["ScalerFuture"], Any]) -> None:
+    def add_done_callback(self, fn: Callable[["ScalerFuture[_T]"], Any]) -> None:
         with self._condition:
             if self.done():
                 self._start_result_object_fetch()
@@ -308,7 +310,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
             if is_exception:
                 self.set_exception(result_object)
             else:
-                self.set_result(result_object)
+                self.set_result(cast(_T, result_object))
         except concurrent.futures.InvalidStateError:
             # The future got canceled while its result object was being fetched, e.g. by `Client.disconnect()`.
             pass

@@ -231,7 +231,7 @@ class Client:
             capabilities=state["capabilities"],
         )
 
-    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> ScalerFuture:
+    def submit(self, fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future.
 
@@ -249,13 +249,13 @@ class Client:
 
     def submit_verbose(
         self,
-        fn: Callable[..., Any],
+        fn: Callable[..., _T],
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
         *,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> ScalerFuture:
+    ) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future. Possibly route the task to
         specific workers.
@@ -397,7 +397,7 @@ class Client:
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> Dict[str, Union[Any, ScalerFuture]]:
+    ) -> Dict[str, Union[Any, ScalerFuture[Any]]]:
         """
         .. code-block:: python
            :linenos:
@@ -591,7 +591,7 @@ class Client:
         delayed: bool,
         capabilities: Optional[Dict[str, int]],
         reserialize: bool,
-    ) -> Tuple[Task, ScalerFuture]:
+    ) -> Tuple[Task, ScalerFuture[Any]]:
         task_id = TaskID.generate_task_id()
 
         if capabilities is None:
@@ -681,7 +681,7 @@ class Client:
         keys: List[str],
         block: bool,
         capabilities: Dict[str, int],
-    ) -> Tuple[GraphTask, Dict[str, ScalerFuture], Dict[str, ScalerFuture]]:
+    ) -> Tuple[GraphTask, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
         graph_task_id = TaskID.generate_task_id()
 
         node_name_to_task_id = {node_name: TaskID.generate_task_id() for node_name in call_graph.keys()}
@@ -740,7 +740,7 @@ class Client:
 
             elif key in node_name_to_arguments:
                 argument, data = node_name_to_arguments[key]
-                future: ScalerFuture = self._future_factory(
+                future: ScalerFuture[Any] = self._future_factory(
                     task=Task(
                         taskId=TaskID.generate_task_id(),
                         source=self._identity,
