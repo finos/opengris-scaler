@@ -61,6 +61,13 @@ private:
         std::chrono::steady_clock::time_point waitingSince {std::chrono::steady_clock::now()};
     };
 
+    // A request as it arrives: its header, then for a set or duplicate its payload.
+    struct FullRequest {
+        ObjectRequestHeader header;
+        std::unique_ptr<scaler::ymq::Bytes> payload;
+        RequestTiming timing;
+    };
+
     using ObjectRequestType  = scaler::protocol::ObjectRequestHeader::ObjectRequestType;
     using ObjectResponseType = scaler::protocol::ObjectResponseHeader::ObjectResponseType;
 
@@ -82,13 +89,6 @@ private:
     std::vector<SendMessageFuture> _pendingSendMessageFuts;
 
     void processRequests(std::function<bool()> stopCondition);
-
-    // A request as it arrives: its header, then for a set or duplicate its payload.
-    struct FullRequest {
-        ObjectRequestHeader header;
-        std::unique_ptr<scaler::ymq::Bytes> payload;
-        RequestTiming timing;
-    };
 
     void processSetRequest(std::shared_ptr<Client> client, FullRequest request);
 
