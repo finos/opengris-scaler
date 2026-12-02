@@ -425,9 +425,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             return
 
         try:
-            await asyncio.wait_for(
-                connector.send(WorkerDisconnectNotification(), detached=False), WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
-            )
+            async with asyncio.timeout(WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS):
+                await connector.send(WorkerDisconnectNotification(), detached=False)
         except ymq.YMQException as e:
             if e.code not in _EXPECTED_TEARDOWN_ERROR_CODES:
                 raise

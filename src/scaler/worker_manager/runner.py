@@ -223,11 +223,9 @@ class WorkerManagerRunner:
         """Send the notification, but never let a parent that is gone block the exit."""
         assert self._connector_parent is not None
         try:
-            await asyncio.wait_for(
-                self._connector_parent.send(WorkerManagerDisconnectNotification(), detached=False),
-                WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS,
-            )
-        except (ymq.YMQException, asyncio.TimeoutError) as e:
+            async with asyncio.timeout(WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS):
+                await self._connector_parent.send(WorkerManagerDisconnectNotification(), detached=False)
+        except (ymq.YMQException, TimeoutError) as e:
             logger.warning(f"{self._ident!r}: could not notify the parent of exit, quitting anyway: {e!r}")
 
     async def _on_receive_parent(self, message: BaseMessage) -> None:
