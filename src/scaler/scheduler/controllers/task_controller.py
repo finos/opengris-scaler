@@ -91,7 +91,7 @@ def task_result_target(result_type: TaskResultType) -> TaskResultTargetStates:
 
 
 class VanillaTaskController(TaskController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
         self._binder: AsyncBinder
         self._binder_monitor: AsyncPublisher
@@ -119,7 +119,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         object_controller: ObjectController,
         worker_controller: WorkerController,
         graph_controller: GraphTaskController,
-    ):
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
         self._connector_storage = connector_storage
@@ -129,7 +129,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         self._worker_controller = worker_controller
         self._graph_controller = graph_controller
 
-    async def routine(self):
+    async def routine(self) -> None:
         # TODO: we don't need loop task anymore, but I will leave this routine API here in case we need in the future
         pass
 
@@ -137,7 +137,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         """How many live tasks name this object as their function or as an argument."""
         return self._object_task_counts.get(object_id, 0)
 
-    async def on_task_new(self, task: Task):
+    async def on_task_new(self, task: Task) -> None:
         task.capabilities = capabilities_to_dict(task.capabilities)
         if self._task_state_manager.get_state_machine(task.taskId) is not None:
             logger.error(
@@ -161,7 +161,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
 
         await self.__route(HasCapacity(task_id=task.taskId, worker_id=worker_id))
 
-    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel):
+    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel) -> None:
         if self._task_state_manager.get_state_machine(task_cancel.taskId) is None:
             logger.error(f"{task_cancel.taskId!r}: task not exists while received TaskCancel, send TaskCancelConfirm")
 
@@ -179,10 +179,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             TaskCancelRequested(task_id=task_cancel.taskId, client_id=client_id, task_cancel=task_cancel)
         )
 
-    async def on_task_balance_cancel(self, task_id: TaskID):
+    async def on_task_balance_cancel(self, task_id: TaskID) -> None:
         await self.__route(BalanceCancelRequested(task_id=task_id))
 
-    async def on_task_cancel_confirm(self, worker_id: WorkerID, task_cancel_confirm: TaskCancelConfirm):
+    async def on_task_cancel_confirm(self, worker_id: WorkerID, task_cancel_confirm: TaskCancelConfirm) -> None:
         task_id = task_cancel_confirm.taskId
         cancel_confirm_type = TaskCancelConfirmType(task_cancel_confirm.cancelConfirmType.value)
 
@@ -208,10 +208,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
     async def on_task_result(self, worker_id: WorkerID, result: TaskResult) -> None:
         await self.__route(TaskResultReceived(task_id=result.taskId, worker_id=worker_id, task_result=result))
 
-    async def on_worker_connect(self, worker_id: WorkerID):
+    async def on_worker_connect(self, worker_id: WorkerID) -> None:
         await self.__retry_unassignable()
 
-    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID):
+    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID) -> None:
         await self.__route(WorkerDisconnected(task_id=task_id, worker_id=worker_id))
 
     def get_status(self) -> TaskManagerStatus:
@@ -770,7 +770,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             else:
                 self._object_task_counts.pop(object_id)
 
-    async def __retry_unassignable(self):
+    async def __retry_unassignable(self) -> None:
         futures = [
             self.__route(HasCapacity(task_id=task_id, worker_id=worker_id))
             for task_id, worker_id in self.__acquire_workers()

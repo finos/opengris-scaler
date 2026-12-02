@@ -23,7 +23,7 @@ async def call_async(
     loop = asyncio.get_running_loop()
     future = loop.create_future()
 
-    def callback(result: Union[T, BaseException]):
+    def callback(result: Union[T, BaseException]) -> None:
         if loop.is_closed():
             return
 
@@ -44,7 +44,7 @@ def call_sync(
 ) -> T:
     future: concurrent.futures.Future[T] = concurrent.futures.Future()
 
-    def callback(result: Union[T, BaseException]):
+    def callback(result: Union[T, BaseException]) -> None:
         if future.done():
             return
 

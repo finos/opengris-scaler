@@ -36,7 +36,7 @@ def signal_handler(signum: int, frame: Optional[FrameType]) -> NoReturn:
     sys.exit(128 + signum)
 
 
-def setup_logging():
+def setup_logging() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s", stream=sys.stdout, force=True
     )
@@ -122,7 +122,7 @@ def get_payload(args: Dict[str, Any]) -> bytes:
     return payload
 
 
-def store_result(result: bytes, s3_bucket: str, s3_prefix: str, job_id: str):
+def store_result(result: bytes, s3_bucket: str, s3_prefix: str, job_id: str) -> str:
     """Store result to S3."""
     # Compress if beneficial
     compressed = False
@@ -141,7 +141,7 @@ def store_result(result: bytes, s3_bucket: str, s3_prefix: str, job_id: str):
     return result_key
 
 
-def main():
+def main() -> None:
     setup_logging()
 
     args = parse_args()

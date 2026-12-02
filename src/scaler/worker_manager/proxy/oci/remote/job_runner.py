@@ -73,7 +73,7 @@ def require_env(key: str) -> str:
     return value
 
 
-def build_oci_object_storage_client():
+def build_oci_object_storage_client() -> typing.Any:
     """
     Build an OCI Object Storage client.
 

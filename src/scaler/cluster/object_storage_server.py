@@ -21,7 +21,7 @@ class ObjectStorageServerProcess(multiprocessing.get_context("spawn").Process): 
         logging_level: str,
         logging_config_file: Optional[str],
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="ObjectStorageServer")
 
         self._ident = identity

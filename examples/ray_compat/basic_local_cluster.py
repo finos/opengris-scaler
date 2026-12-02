@@ -6,9 +6,9 @@ import ray
 import scaler.compat.ray  # noqa: F401
 
 
-def main():
+def main() -> None:
     @ray.remote
-    def my_function():
+    def my_function() -> int:
         return 1
 
     # Scaler is implicitly initialized on the first .remote() call using default settings.

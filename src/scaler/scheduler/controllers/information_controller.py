@@ -16,7 +16,7 @@ from scaler.utility.mixins import Looper
 
 
 class VanillaInformationController(InformationController, Looper):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
 
         self._process = psutil.Process()
@@ -38,7 +38,7 @@ class VanillaInformationController(InformationController, Looper):
         task_controller: TaskController,
         worker_controller: WorkerController,
         worker_manager_controller: WorkerManagerController,
-    ):
+    ) -> None:
         self._monitor_binder = monitor_binder
         self._binder = binder
         self._client_controller = client_controller
@@ -47,11 +47,11 @@ class VanillaInformationController(InformationController, Looper):
         self._worker_controller = worker_controller
         self._worker_manager_controller = worker_manager_controller
 
-    async def on_request(self, request: InformationRequest):
+    async def on_request(self, request: InformationRequest) -> None:
         # TODO: implement commands
         pass
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self.__send_scheduler_state()
         await self.__send_object_state()
 

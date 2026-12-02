@@ -133,7 +133,7 @@ def _run(coro: Coroutine[Any, Any, None]) -> None:
 class _DeadableBinder:
     """An async binder whose send() fails as a departed peer for any worker marked dead."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.dead = set()
 
     async def send(self, to: bytes, message: BaseMessage, *, detached: bool = True) -> None:
@@ -171,7 +171,7 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
             capabilities={},
         )
 
-    def test_mass_eviction_is_handled_without_crashing(self):
+    def test_mass_eviction_is_handled_without_crashing(self) -> None:
         config = MagicMock()
 
         def get_config(key: str) -> Any:
@@ -213,7 +213,7 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
             worker_controller._worker_to_manager[worker_id] = manager_id
             worker_controller._manager_to_workers.setdefault(manager_id, set()).add(worker_id)
 
-        async def scenario():
+        async def scenario() -> None:
             for i in range(self.N_WORKERS):  # one running task per worker, all sent while live
                 await task_controller.on_task_new(self._make_task(i))
             for i in range(self.N_WORKERS):  # a whole batch of workers dies at once

@@ -16,7 +16,7 @@ def format_integer(number: int) -> str:
     return f"{number:,}"
 
 
-def format_percentage(number: int):
+def format_percentage(number: int) -> str:
     return f"{(number / 1000):.1%}"
 
 

@@ -6,7 +6,7 @@ import threading
 from collections import Counter
 from inspect import signature
 from types import TracebackType
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
@@ -45,7 +45,7 @@ class _CallNode:
     func: Callable[..., Any]
     args: Tuple[str, ...]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not callable(self.func):
             raise TypeError(f"the first item of the tuple must be function, get {self.func}")
 
@@ -69,7 +69,7 @@ class Client:
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
         capabilities: Optional[Dict[str, int]] = None,
-    ):
+    ) -> None:
         """
         The Scaler Client used to send tasks to a scheduler.
 
@@ -117,7 +117,7 @@ class Client:
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
         capabilities: Optional[Dict[str, int]] = None,
-    ):
+    ) -> None:
         check_browser_runtime()
 
         self._bridge: Optional[ClientAgentBridge] = None
@@ -170,10 +170,10 @@ class Client:
     def identity(self) -> ClientID:
         return self._identity
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.disconnect()
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -503,7 +503,7 @@ class Client:
         cache = self._object_buffer.buffer_send_object(obj, name, reserialize=False, dedup=False)
         return ObjectReference(cache.object_name, len(cache.object_payload), cache.object_id)
 
-    def clear(self):
+    def clear(self) -> None:
         """
         clear all resources used by the client, this will cancel all running futures and invalidate all existing object
         references
@@ -515,7 +515,7 @@ class Client:
 
         self._object_buffer.clear()
 
-    def disconnect(self):
+    def disconnect(self) -> None:
         """
         disconnect from connected scheduler, this will not shut down the scheduler
         """
@@ -550,7 +550,7 @@ class Client:
 
         self.__destroy()
 
-    def __receive_shutdown_response(self):
+    def __receive_shutdown_response(self) -> None:
         assert self._connector_agent is not None
         message: Optional[BaseMessage] = None
         try:
@@ -567,7 +567,7 @@ class Client:
         if not message.accepted:
             raise ValueError("Scheduler is in protected mode. Can't shutdown")
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """
         shutdown all workers that connected to the scheduler this client connects to, it will cancel all other
         clients' ongoing tasks, please be aware shutdown might not success if scheduler is configured as protected mode,
@@ -685,7 +685,7 @@ class Client:
     @staticmethod
     def __check_graph(
         node_to_argument: Dict[str, Tuple[ObjectID, Any]], call_graph: Dict[str, _CallNode], keys: List[str]
-    ):
+    ) -> None:
         duplicate_keys = [key for key, count in dict(Counter(keys)).items() if count > 1]
         if duplicate_keys:
             raise KeyError(f"duplicate key detected in argument keys: {duplicate_keys}")
@@ -802,11 +802,11 @@ class Client:
 
         return TaskFlags(profiling=self._profiling, priority=task_priority, stream_output=self._stream_output)
 
-    def __assert_client_not_stopped(self):
+    def __assert_client_not_stopped(self) -> None:
         if self._stop_event.is_set():
             raise ClientQuitException("client is already stopped.")
 
-    def __destroy(self):
+    def __destroy(self) -> None:
         if self._bridge is not None and not sys.is_finalizing():
             self._bridge.join()
 

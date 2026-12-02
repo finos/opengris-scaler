@@ -9,7 +9,7 @@ from tests.cpp.ymq.py_mitm.mitm_types import IP, MITM, TCP, MITMInterface, TCPCo
 
 
 class RandomlyDropPacketsMITM(MITM):
-    def __init__(self, drop_percentage: str):
+    def __init__(self, drop_percentage: str) -> None:
         self._drop_percentage = float(drop_percentage)
         self._dropped_segments: Set[Tuple[int, int]] = set()
 

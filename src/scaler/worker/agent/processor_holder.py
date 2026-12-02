@@ -36,7 +36,7 @@ class ProcessorHolder:
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         self._processor_id: Optional[ProcessorID] = None
         self._task: Optional[Task] = None
         self._task_started_at: Optional[float] = None
@@ -94,13 +94,13 @@ class ProcessorHolder:
     def initialized(self) -> bool:
         return self._processor_id is not None
 
-    def initialize(self, processor_id: ProcessorID):
+    def initialize(self, processor_id: ProcessorID) -> None:
         self._processor_id = processor_id
 
     def task(self) -> Optional[Task]:
         return self._task
 
-    def set_task(self, task: Optional[Task]):
+    def set_task(self, task: Optional[Task]) -> None:
         self._task = task
         self._task_started_at = time.monotonic() if task is not None else None
 
@@ -113,7 +113,7 @@ class ProcessorHolder:
     def suspended(self) -> bool:
         return self._suspended
 
-    def suspend(self):
+    def suspend(self) -> None:
         assert self._processor is not None
         assert self._task is not None
         assert self._suspended is False
@@ -176,7 +176,7 @@ class ProcessorHolder:
 
         return True
 
-    def kill(self):
+    def kill(self) -> None:
         # On POSIX this maps to SIGTERM and gives the processor a chance to run its __interrupt handler
         # (which destroys connectors to break blocking ZMQ reads). On Windows psutil.terminate() is
         # TerminateProcess and is unconditional; the SIGKILL fallback below is unnecessary but harmless.

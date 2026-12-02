@@ -8,12 +8,12 @@ from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 
-def dummy(n: int):
+def dummy(n: int) -> int:
     time.sleep(n)
     return n * n
 
 
-def busy_dummy(n: int):
+def busy_dummy(n: int) -> int:
     start_time = time.time()
     while time.time() - start_time < n:
         pass
@@ -23,7 +23,7 @@ def busy_dummy(n: int):
 
 class TestProfiling(unittest.TestCase):
     @override
-    def setUp(self):
+    def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.cluster = SchedulerClusterCombo(n_workers=2, per_worker_task_queue_size=2, event_loop="builtin")

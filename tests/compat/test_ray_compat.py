@@ -1,6 +1,6 @@
 import time
 import unittest
-from typing import List, Tuple
+from typing import Any, List, Tuple
 
 import numpy as np
 import ray
@@ -16,7 +16,7 @@ from scaler.compat.ray import scaler_init
 
 class TestRayCompat(unittest.TestCase):
     @override
-    def tearDown(self):
+    def tearDown(self) -> None:
         ray.shutdown()
 
     def test_basic(self) -> None:
@@ -65,16 +65,16 @@ class TestRayCompat(unittest.TestCase):
     # https://docs.ray.io/en/latest/ray-core/tasks/nested-tasks.html#nested-remote-functions
     def test_ray_example_nested_simple(self) -> None:
         @ray.remote
-        def f():
+        def f() -> int:
             return 1
 
         @ray.remote
-        def g():
+        def g() -> List[Any]:
             # Call f 4 times and return the resulting object refs.
             return [f.remote() for _ in range(4)]
 
         @ray.remote
-        def h():
+        def h() -> List[int]:
             # Call f 4 times, block until those 4 tasks finish,
             # retrieve the results, and return the values.
             return ray.get([f.remote() for _ in range(4)])

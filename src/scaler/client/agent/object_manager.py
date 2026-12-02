@@ -7,7 +7,7 @@ from scaler.utility.identifiers import ClientID, ObjectID
 
 
 class ClientObjectManager(ObjectManager):
-    def __init__(self, identity: ClientID):
+    def __init__(self, identity: ClientID) -> None:
         self._sent_object_ids: Set[ObjectID] = set()
         self._sent_serializer_id: Optional[ObjectID] = None
 
@@ -16,7 +16,7 @@ class ClientObjectManager(ObjectManager):
         self._connector_internal: AsyncConnector
         self._connector_external: AsyncConnector
 
-    def register(self, connector_internal: AsyncConnector, connector_external: AsyncConnector):
+    def register(self, connector_internal: AsyncConnector, connector_external: AsyncConnector) -> None:
         self._connector_internal = connector_internal
         self._connector_external = connector_external
 
@@ -50,7 +50,7 @@ class ClientObjectManager(ObjectManager):
             detached=True,
         )
 
-    async def __send_object_creation(self, instruction: ObjectInstruction):
+    async def __send_object_creation(self, instruction: ObjectInstruction) -> None:
         assert instruction.instructionType == ObjectInstruction.ObjectInstructionType.create
 
         new_object_ids = {
@@ -97,7 +97,7 @@ class ClientObjectManager(ObjectManager):
             detached=True,
         )
 
-    async def __delete_objects(self, instruction: ObjectInstruction):
+    async def __delete_objects(self, instruction: ObjectInstruction) -> None:
         assert instruction.instructionType == ObjectInstruction.ObjectInstructionType.delete
 
         if self._sent_serializer_id in {ObjectID(object_id) for object_id in instruction.objectMetadata.objectIds}:

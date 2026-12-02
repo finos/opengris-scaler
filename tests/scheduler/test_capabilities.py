@@ -48,7 +48,7 @@ class TestCapabilities(unittest.TestCase):
     def tearDown(self) -> None:
         self.combo.shutdown()
 
-    def test_capabilities(self):
+    def test_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
@@ -96,7 +96,7 @@ class TestCapabilities(unittest.TestCase):
             gpu_process.terminate()
             gpu_process.join()
 
-    def test_graph_capabilities(self):
+    def test_graph_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:

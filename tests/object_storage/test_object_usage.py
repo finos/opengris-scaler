@@ -22,7 +22,7 @@ class Sample(ObjectUsage[str]):
         return self.size
 
 
-def sample_ready(obj: Sample):
+def sample_ready(obj: Sample) -> None:
     print(f"obj {obj.get_object_key()} is ready")
 
 
@@ -32,7 +32,7 @@ class TestObjectUsage(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
 
-    def test_object_usage(self):
+    def test_object_usage(self) -> None:
         object_usage: ObjectTracker[str, str, Sample] = ObjectTracker("sample", sample_ready)
 
         object_usage.add_object(Sample("a", "value1"))

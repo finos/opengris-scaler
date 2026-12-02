@@ -22,7 +22,7 @@ class ZMQSyncSubscriber(SyncSubscriber):
         address: AddressConfig,
         callback: Callable[[BaseMessage], None],
         timeout: Optional[timedelta] = None,
-    ):
+    ) -> None:
         super().__init__()
 
         self._stop_event = threading.Event()
@@ -35,13 +35,13 @@ class ZMQSyncSubscriber(SyncSubscriber):
 
         self.__initialize()
 
-    def __close(self):
+    def __close(self) -> None:
         self._socket.close()
 
-    def __stop_polling(self):
+    def __stop_polling(self) -> None:
         self._stop_event.set()
 
-    def destroy(self):
+    def destroy(self) -> None:
         self.__stop_polling()
 
     def run(self) -> None:
@@ -50,7 +50,7 @@ class ZMQSyncSubscriber(SyncSubscriber):
 
         self.__close()
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         self._socket = self._zmq_context.socket(zmq.SUB)
         self._socket.setsockopt(zmq.RCVHWM, 0)
 
@@ -65,14 +65,14 @@ class ZMQSyncSubscriber(SyncSubscriber):
         self._socket.subscribe(b"")
         self._socket.connect(repr(self._address))
 
-    def __routine_polling(self):
+    def __routine_polling(self) -> None:
         try:
             self.__routine_receive(self._socket.recv(copy=False).bytes)
         except zmq.Again:
             assert self._timeout is not None
             raise TimeoutError(f"Cannot connect to {self._address!r} in {self._timeout.total_seconds()} seconds")
 
-    def __routine_receive(self, payload: bytes):
+    def __routine_receive(self, payload: bytes) -> None:
         result: Optional[BaseMessage] = deserialize(payload)
         if result is None:
             logger.error(f"received unknown message: {payload!r}")

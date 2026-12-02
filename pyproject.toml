@@ -162,6 +162,7 @@ replace-imports-with-any = ["ray", "ray.*"]
 
 [tool.pyrefly.errors]
 unused-type-ignore = "error"
+unannotated-return = "error"
 
 [tool.ruff]
 line-length = 120

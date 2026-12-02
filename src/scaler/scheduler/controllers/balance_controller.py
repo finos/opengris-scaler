@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 class VanillaBalanceController(Looper):
-    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy):
+    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
         self._config_controller = config_controller
 
         self._allocation_policy = allocation_policy
@@ -26,13 +26,13 @@ class VanillaBalanceController(Looper):
 
         self._task_controller: TaskController
 
-    def register(self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskController):
+    def register(self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskController) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
 
         self._task_controller = task_controller
 
-    async def routine(self):
+    async def routine(self) -> None:
         current_advice = self._allocation_policy.balance()
         if not self.__should_balance(current_advice):
             return

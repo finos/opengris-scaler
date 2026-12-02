@@ -5,21 +5,21 @@ from scaler.utility.exceptions import ClientQuitException, ClientShutdownExcepti
 
 
 class ClientDisconnectManager(DisconnectManager):
-    def __init__(self):
+    def __init__(self) -> None:
         self._connector_internal: AsyncConnector
         self._connector_external: AsyncConnector
 
-    def register(self, connector_internal: AsyncConnector, connector_external: AsyncConnector):
+    def register(self, connector_internal: AsyncConnector, connector_external: AsyncConnector) -> None:
         self._connector_internal = connector_internal
         self._connector_external = connector_external
 
-    async def on_client_disconnect(self, disconnect: ClientDisconnect):
+    async def on_client_disconnect(self, disconnect: ClientDisconnect) -> None:
         await self._connector_external.send(disconnect, detached=True)
 
         if disconnect.disconnectType == ClientDisconnect.DisconnectType.disconnect:
             raise ClientQuitException("client disconnecting")
 
-    async def on_client_shutdown_response(self, response: ClientShutdownResponse):
+    async def on_client_shutdown_response(self, response: ClientShutdownResponse) -> None:
         await self._connector_internal.send(response, detached=True)
 
         raise ClientShutdownException("cluster shutting down")

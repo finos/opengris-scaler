@@ -39,7 +39,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         task_queue_size: int,
         worker_manager_id: WorkerManagerID,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         self._agent_process = psutil.Process()
         self._capabilities = capabilities
         self._task_queue_size = task_queue_size
@@ -66,7 +66,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         worker_task_manager: TaskManager,
         timeout_manager: TimeoutManager,
         processor_manager: ProcessorManager,
-    ):
+    ) -> None:
         self._connector_external = connector_external
         self._connector_manager = connector_manager
         self._connector_storage = connector_storage
@@ -74,7 +74,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         self._timeout_manager = timeout_manager
         self._processor_manager = processor_manager
 
-    async def on_heartbeat_echo(self, heartbeat: WorkerHeartbeatEcho):
+    async def on_heartbeat_echo(self, heartbeat: WorkerHeartbeatEcho) -> None:
         if self._start_timestamp_nanoseconds == 0:
             # not handling echo if we didn't send out heartbeat
             return
@@ -89,7 +89,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
             self._object_storage_address = AddressConfig(scheme, address_message.host, address_message.port)
             await self._connector_storage.connect(self._object_storage_address, security_config=self._security_config)
 
-    async def routine(self):
+    async def routine(self) -> None:
         processors = self._processor_manager.processors()
 
         for processor_holder in processors:

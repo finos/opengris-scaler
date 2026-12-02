@@ -10,16 +10,16 @@ from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 
-def noop(sec: int):
+def noop(sec: int) -> int:
     return sec * 1
 
 
-def noop_sleep(sec: int):
+def noop_sleep(sec: int) -> int:
     time.sleep(sec)
     return sec
 
 
-def noop_memory(length: int):
+def noop_memory(length: int) -> int:
     time.sleep(5)
     chunk_size = 1024
     chunks = []
@@ -43,7 +43,7 @@ class TestUI(unittest.TestCase):
         pass
 
     @unittest.skip("those are simulation data for UI, not real test case")
-    def test_noop(self):
+    def test_noop(self) -> None:
         with Client(self.address) as client:
             tasks = [random.randint(2, 50) for _ in range(20)]
             with ScopedLogger(f"submit {len(tasks)} noop tasks"):
@@ -65,7 +65,7 @@ class TestUI(unittest.TestCase):
             self.assertEqual(results, tasks)
 
     @unittest.skip("those are simulation data for UI, not real test case")
-    def test_memory_usage(self):
+    def test_memory_usage(self) -> None:
         with Client(self.address) as client:
             tasks = [0, 1, 100, 1024, 1024 * 2, 1024 * 1024, 1024 * 1024 * 2, 1024 * 1024 * 4]
             results = []

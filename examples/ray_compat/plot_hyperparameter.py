@@ -26,7 +26,7 @@ num_evaluations = 10
 
 
 # A function for generating random hyperparameters.
-def generate_hyperparameters():
+def generate_hyperparameters() -> Dict[str, Any]:
     return {
         "learning_rate": 10 ** np.random.uniform(-5, 1),
         "batch_size": np.random.randint(1, 100),
@@ -55,7 +55,7 @@ def get_data_loaders(batch_size: int) -> Tuple[torch.utils.data.DataLoader, torc
 class ConvNet(nn.Module):
     """Simple two layer Convolutional Neural Network."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super(ConvNet, self).__init__()
         self.conv1 = nn.Conv2d(1, 3, kernel_size=3)
         self.fc = nn.Linear(192, 10)
@@ -112,7 +112,7 @@ def test(
     return correct / total
 
 
-def main():
+def main() -> None:
     @ray.remote
     def evaluate_hyperparameters(config: Dict[str, Any]) -> float:
         model = ConvNet()

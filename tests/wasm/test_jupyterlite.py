@@ -39,7 +39,7 @@ import socketserver
 import threading
 import unittest
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Dict, Optional, Type
 
 from typing_extensions import override
 
@@ -149,7 +149,7 @@ class JupyterLiteTests(unittest.TestCase):
             # JS pageerror -- a pageerror-only check missed a fully broken import.
             import_error_markers = ("No module named 'scaler'", "Can't find a pure Python 3 wheel")
 
-            def cell_state(js_regex: str):
+            def cell_state(js_regex: str) -> Optional[Dict[str, str]]:
                 """{prompt, output} of the first code cell whose source matches js_regex."""
                 return page.evaluate(
                     "() => {"
@@ -217,11 +217,11 @@ class JupyterLiteTests(unittest.TestCase):
             browser.close()
 
 
-def _make_handler(directory: str):
+def _make_handler(directory: str) -> Type[http.server.SimpleHTTPRequestHandler]:
     """Build a SimpleHTTPRequestHandler bound to ``directory``."""
 
     class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args: Any, **kwargs: Any):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, directory=directory, **kwargs)
 
         @override

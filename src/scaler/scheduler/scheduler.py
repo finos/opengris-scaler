@@ -56,7 +56,7 @@ class BoundSchedulerAddresses:
 
 
 class Scheduler:
-    def __init__(self, config: SchedulerConfig):
+    def __init__(self, config: SchedulerConfig) -> None:
         self._config_controller = VanillaConfigController(config)
 
         self._identity = generate_identity_from_name("scheduler")
@@ -185,7 +185,7 @@ class Scheduler:
 
         logger.info(f"{self.__class__.__name__}: listen to scheduler monitor address {monitor_address!r}")
 
-    async def on_receive_message(self, source: bytes, message: BaseMessage):
+    async def on_receive_message(self, source: bytes, message: BaseMessage) -> None:
         # Any inbound message from a tracked client refreshes its liveness
         # timestamp, not only ClientHeartbeat. This prevents heartbeat-based
         # eviction of clients that are actively talking to the scheduler but

@@ -41,7 +41,7 @@ class TestGraphControllerOrphanedSubtask(unittest.TestCase):
         controller._task_id_to_graph_task_id[subtask_id] = TaskID(b"already-cleaned-up-graph")
         return controller
 
-    def test_cancel_confirm_for_orphaned_subtask_does_not_crash(self):
+    def test_cancel_confirm_for_orphaned_subtask_does_not_crash(self) -> None:
         subtask_id = TaskID(b"orphan-subtask")
         controller = self._controller_with_orphan(subtask_id)
         self.assertTrue(controller.is_graph_subtask(subtask_id))
@@ -51,7 +51,7 @@ class TestGraphControllerOrphanedSubtask(unittest.TestCase):
             )
         )
 
-    def test_result_for_orphaned_subtask_does_not_crash(self):
+    def test_result_for_orphaned_subtask_does_not_crash(self) -> None:
         subtask_id = TaskID(b"orphan-subtask")
         controller = self._controller_with_orphan(subtask_id)
         _run(
@@ -68,7 +68,7 @@ class TestGraphControllerCleanUp(unittest.TestCase):
     cancelled graph used to leave one entry per node behind for as long as the scheduler ran.
     """
 
-    def test_cancelled_graph_leaves_no_subtask_ids_behind(self):
+    def test_cancelled_graph_leaves_no_subtask_ids_behind(self) -> None:
         client_id = ClientID(b"client")
         graph_task_id = TaskID(b"graph")
         subtask_ids = [TaskID(f"subtask-{i}".encode()) for i in range(3)]

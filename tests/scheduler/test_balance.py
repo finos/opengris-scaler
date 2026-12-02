@@ -22,12 +22,12 @@ from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
 
 
-def sleep_and_return_pid(sec: int):
+def sleep_and_return_pid(sec: int) -> int:
     time.sleep(sec)
     return os.getpid()
 
 
-def _signal_process_tree(process: multiprocessing.process.BaseProcess, sig: signal.Signals):
+def _signal_process_tree(process: multiprocessing.process.BaseProcess, sig: signal.Signals) -> None:
     """Send a signal to an entire process tree"""
 
     try:
@@ -59,7 +59,7 @@ class TestBalance(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
 
-    def test_balance(self):
+    def test_balance(self) -> None:
         """
         Schedules a few long-lasting tasks to a single process cluster, then adds workers. We expect the remaining tasks
         to be balanced to the new workers.
@@ -105,7 +105,7 @@ class TestBalance(unittest.TestCase):
         combo.shutdown()
 
     @unittest.skipIf(sys.platform == "win32", "freezes a worker's process tree via SIGSTOP/psutil, which is POSIX-only")
-    def test_balance_cancel_worker_death(self):
+    def test_balance_cancel_worker_death(self) -> None:
         """
         Regression test for https://github.com/finos/opengris-scaler/pull/883.
 
@@ -207,7 +207,7 @@ class TestBalance(unittest.TestCase):
                 pass
 
     @unittest.skipIf(sys.platform == "win32", "kills a worker's process tree via SIGKILL/psutil, which is POSIX-only")
-    def test_balance_cancel_worker_socket_closed(self):
+    def test_balance_cancel_worker_socket_closed(self) -> None:
         """
         Regression test for a scale-down crash: a worker dies outright while the balancer is moving a
         task off it, so the balance-cancel is sent to a socket that has already closed. That

@@ -45,7 +45,7 @@ base = "https://docs.ray.io/en/latest/"
 docs = base + "index.html"
 
 
-def main():
+def main() -> None:
     # initialize the scaler cluster with a fixed number of workers to prevent
     # excessive memory usage during import in CI environments
     scaler.compat.ray.scaler_init(n_workers=4)

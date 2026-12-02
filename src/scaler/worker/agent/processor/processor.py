@@ -10,7 +10,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from contextvars import ContextVar, Token
 from multiprocessing.synchronize import Event as EventType
 from types import FrameType
-from typing import IO, Callable, List, Optional, Tuple, TypeVar, cast
+from typing import IO, Callable, Generator, List, Optional, Tuple, TypeVar, cast
 
 import tblib.pickling_support
 
@@ -70,7 +70,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="Processor")
 
         self._event_loop = event_loop
@@ -124,7 +124,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
     def current_task(self) -> Optional[Task]:
         return self._current_task
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         self._listener_shutdown = threading.Event()
 
         # modify the logging path and add process id to the path, leaving screen paths (e.g. "/dev/stdout") untouched
@@ -165,7 +165,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                     f"Processor[{self.pid}] initialization failed due to preload error: {self._preload}"
                 ) from e
 
-    def __register_signals(self):
+    def __register_signals(self) -> None:
         if sys.platform != "win32":
             # Windows signal.signal() accepts SIGTERM but the OS does not deliver it from external commands,
             # so the handler would never run. Skip registration to keep the Windows code path honest.
@@ -198,7 +198,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         # event.
         self._resumed_event.set()
 
-    def __suspend_listener_main(self):
+    def __suspend_listener_main(self) -> None:
         # Bridges suspend requests from the parent (worker agent) into a Py_AddPendingCall scheduled on the
         # main interpreter thread. This is the Windows substitute for SIGUSR1: it dispatches `__suspend` at
         # the next CPython eval-breaker check, with the same safe-point semantics as a Python signal handler.
@@ -217,7 +217,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             except RuntimeError:
                 logger.exception(f"Processor[{self.pid}]: failed to schedule suspend pending call")
 
-    def __run_forever(self):
+    def __run_forever(self) -> None:
         try:
             self._connector_agent.send(ProcessorInitialized())
             while True:
@@ -290,7 +290,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         else:
             logger.debug(f"Processor[{self.pid}]: {reason}, shutting down")
 
-    def __on_connector_receive(self, message: BaseMessage):
+    def __on_connector_receive(self, message: BaseMessage) -> None:
         if isinstance(message, ObjectInstruction):
             self.__on_receive_object_instruction(message)
             return
@@ -301,7 +301,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         logger.error(f"unknown {message=}")
 
-    def __on_receive_object_instruction(self, instruction: ObjectInstruction):
+    def __on_receive_object_instruction(self, instruction: ObjectInstruction) -> None:
         if instruction.instructionType == ObjectInstruction.ObjectInstructionType.delete:
             for object_id in instruction.objectMetadata.objectIds:
                 self._object_cache.del_object(object_id)
@@ -309,7 +309,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         logger.error(f"worker received unknown object instruction type {instruction=}")
 
-    def __on_received_task(self, task: Task):
+    def __on_received_task(self, task: Task) -> None:
         self._current_task = task
 
         self.__cache_required_object_ids(task)
@@ -336,7 +336,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         ]
         return object_ids
 
-    def __process_task(self, task: Task):
+    def __process_task(self, task: Task) -> None:
         task_flags = retrieve_task_flags_from_task(task)
 
         try:
@@ -367,7 +367,9 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self.__send_result(task.source, task.taskId, task_result_type, result_bytes)
 
-    def __send_result(self, source: ClientID, task_id: TaskID, task_result_type: TaskResultType, result_bytes: bytes):
+    def __send_result(
+        self, source: ClientID, task_id: TaskID, task_result_type: TaskResultType, result_bytes: bytes
+    ) -> None:
         result_object_id = self.__store_result(source, task_id, result_bytes)
 
         self.__send_to_agent(
@@ -449,7 +451,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         return _current_processor.set(context)
 
     @contextlib.contextmanager
-    def __processor_context(self):
+    def __processor_context(self) -> Generator[None, None, None]:
         self.__set_current_processor(self)
         try:
             yield

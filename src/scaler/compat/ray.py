@@ -210,7 +210,7 @@ def is_initialized() -> bool:
 patch("ray.is_initialized", new=is_initialized).start()
 
 
-def ensure_init():
+def ensure_init() -> None:
     """
     This is an internal function that ensures the Scaler client is initialized, calling `init()` with
     default parameters if it is not already initialized.

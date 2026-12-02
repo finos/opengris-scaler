@@ -33,7 +33,7 @@ class _ObjectCreation(ObjectUsage[ObjectID]):
 
 
 class VanillaObjectController(ObjectController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
 
         self._object_tracker: ObjectTracker[ClientID, ObjectID, _ObjectCreation] = ObjectTracker(
@@ -59,14 +59,14 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         connector_storage: AsyncObjectStorageConnector,
         client_manager: ClientController,
         worker_manager: WorkerController,
-    ):
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
         self._connector_storage = connector_storage
         self._client_manager = client_manager
         self._worker_manager = worker_manager
 
-    async def on_object_instruction(self, source: bytes, instruction: ObjectInstruction):
+    async def on_object_instruction(self, source: bytes, instruction: ObjectInstruction) -> None:
         if instruction.instructionType == ObjectInstruction.ObjectInstructionType.create:
             self.__on_object_create(source, instruction)
             return
@@ -84,7 +84,7 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         object_type: ObjectMetadata.ObjectContentType,
         object_name: bytes,
         object_size: int,
-    ):
+    ) -> None:
         creation = _ObjectCreation(object_id, client_id, object_type, object_name, object_size)
         logger.debug(
             f"add object cache "
@@ -96,14 +96,14 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         self._object_tracker.add_object(creation)
         self._object_tracker.add_blocks_for_one_object(creation.get_object_key(), {creation.object_creator})
 
-    def on_del_objects(self, client_id: ClientID, object_ids: Set[ObjectID]):
+    def on_del_objects(self, client_id: ClientID, object_ids: Set[ObjectID]) -> None:
         for object_id in object_ids:
             self._object_tracker.remove_one_block_for_objects({object_id}, client_id)
 
-    def clean_client(self, client_id: ClientID):
+    def clean_client(self, client_id: ClientID) -> None:
         self._object_tracker.remove_blocks({client_id})
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self.__routine_send_objects_deletions()
 
     async def routine_storage_totals(self) -> None:
@@ -161,7 +161,7 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
             ),
         )
 
-    async def __routine_send_objects_deletions(self):
+    async def __routine_send_objects_deletions(self) -> None:
         deleted_object_ids = [await self._queue_deleted_object_ids.get()]
         self._queue_deleted_object_ids.task_done()
 
@@ -185,7 +185,7 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         for object_id in deleted_object_ids:
             await self._connector_storage.delete_object(object_id)
 
-    def __on_object_create(self, source: bytes, instruction: ObjectInstruction):
+    def __on_object_create(self, source: bytes, instruction: ObjectInstruction) -> None:
         if not self._client_manager.has_client_id(instruction.objectUser):
             logger.error(f"received object creation from {source!r} for unknown client {instruction.objectUser!r}")
             return
@@ -200,6 +200,6 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         ):
             self.on_add_object(instruction.objectUser, object_id, object_type, object_name, object_size)
 
-    def __finished_object_storage(self, creation: _ObjectCreation):
+    def __finished_object_storage(self, creation: _ObjectCreation) -> None:
         logger.debug(f"del object cache object_name={creation.object_name!r}, object_id={creation.object_id!r}")
         self._queue_deleted_object_ids.put_nowait(creation.object_id)

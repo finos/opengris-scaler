@@ -56,7 +56,7 @@ class AWSBatchInfrastructureProvisioner:
         prefix: str = DEFAULT_PREFIX,
         aws_access_key_id: Optional[str] = None,
         aws_secret_access_key: Optional[str] = None,
-    ):
+    ) -> None:
         self._region = aws_region
         self._prefix = prefix
 

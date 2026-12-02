@@ -9,7 +9,7 @@ import time
 import unittest
 from concurrent.futures import CancelledError
 from multiprocessing.context import SpawnProcess
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from typing_extensions import override
 
@@ -28,25 +28,25 @@ from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
 
 
-def noop(sec: int):
+def noop(sec: int) -> int:
     return sec * 1
 
 
-def noop_sleep(sec: int):
+def noop_sleep(sec: int) -> int:
     time.sleep(sec)
     return sec
 
 
-def heavy_function(sec: int, payload: bytes):
+def heavy_function(sec: int, payload: bytes) -> int:
     return len(payload) * sec
 
 
-def raise_exception(foo: int):
+def raise_exception(foo: int) -> None:
     if foo == 11:
         raise ValueError("foo cannot be 100")
 
 
-def get_preloaded_value():
+def get_preloaded_value() -> Optional[str]:
     """Function that retrieves value set by preload"""
     from tests.utility.utility import get_global_value
 
@@ -68,21 +68,21 @@ class TestClient(unittest.TestCase):
         self.combo.shutdown()
         pass
 
-    def test_one_submit(self):
+    def test_one_submit(self) -> None:
         with Client(self.address) as client:
             with ScopedLogger("submitting 1 task"):
                 future1 = client.submit(noop, 1)
 
             self.assertEqual(future1.result(), 1)
 
-    def test_one_map(self):
+    def test_one_map(self) -> None:
         with Client(self.address) as client:
             with ScopedLogger("mapping 1 task"):
                 result = client.map(noop, [1, 2])
 
             self.assertEqual(result, [1, 2])
 
-    def test_submit_and_map(self):
+    def test_submit_and_map(self) -> None:
         with Client(self.address) as client:
             tasks = [random.randint(0, 100) for _ in range(100)]
             with ScopedLogger(f"submitting {len(tasks)} tasks using map"):
@@ -96,7 +96,7 @@ class TestClient(unittest.TestCase):
 
             self.assertEqual(submit_results, tasks)
 
-    def test_noop_submit(self):
+    def test_noop_submit(self) -> None:
         with Client(self.address) as client:
             tasks = [random.randint(0, 100) for _ in range(10000)]
             with ScopedLogger(f"submit {len(tasks)} noop tasks"):
@@ -107,7 +107,7 @@ class TestClient(unittest.TestCase):
 
             self.assertEqual(results, tasks)
 
-    def test_noop_map(self):
+    def test_noop_map(self) -> None:
         with Client(self.address) as client:
             tasks = [random.randint(0, 100) for _ in range(10000)]
             with ScopedLogger(f"submit {len(tasks)} noop tasks"):
@@ -115,7 +115,7 @@ class TestClient(unittest.TestCase):
 
             self.assertEqual(results, tasks)
 
-    def test_noop_cancel(self):
+    def test_noop_cancel(self) -> None:
         with Client(self.address) as client:
             tasks = [10, 1, 1] * 10
             with ScopedLogger(f"submit {len(tasks)} noop and cancel tasks"):
@@ -129,7 +129,7 @@ class TestClient(unittest.TestCase):
 
         time.sleep(1)
 
-    def test_cancel_unassigned(self):
+    def test_cancel_unassigned(self) -> None:
         # Cancels a graph task that hasn't been assigned to a worker yet.
         combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
 
@@ -142,7 +142,7 @@ class TestClient(unittest.TestCase):
 
         combo.shutdown()
 
-    def test_heavy_function(self):
+    def test_heavy_function(self) -> None:
         with Client(self.address) as client:
             size = 500_000_000
             number_of_tasks = 10000
@@ -155,8 +155,8 @@ class TestClient(unittest.TestCase):
             expected = [task * size for task in tasks]
             self.assertEqual(results, expected)
 
-    def test_very_large_payload(self):
-        def func(data: bytes):
+    def test_very_large_payload(self) -> None:
+        def func(data: bytes) -> bytes:
             return data
 
         with Client(self.address) as client:
@@ -167,7 +167,7 @@ class TestClient(unittest.TestCase):
 
             self.assertTrue(payload == result)
 
-    def test_sleep(self):
+    def test_sleep(self) -> None:
         with Client(self.address) as client:
             time.sleep(5)
 
@@ -184,7 +184,7 @@ class TestClient(unittest.TestCase):
 
             self.assertEqual(results, tasks)
 
-    def test_raise_exception(self):
+    def test_raise_exception(self) -> None:
         with Client(self.address) as client:
             tasks = [i for i in range(100)]
             with ScopedLogger(f"submit {len(tasks)} tasks, raise 1 of the tasks"):
@@ -193,11 +193,11 @@ class TestClient(unittest.TestCase):
             with self.assertRaises(ValueError), ScopedLogger(f"gather {len(futures)} results"):
                 _ = [future.result() for future in futures]
 
-    def test_function(self):
-        def func_args(a: int, b: int, c: int, d: int = 0):
+    def test_function(self) -> None:
+        def func_args(a: int, b: int, c: int, d: int = 0) -> Tuple[int, int, int, int]:
             return a, b, c, d
 
-        def func_args2(a: int, b: int, *, c: int, d: int = 0):
+        def func_args2(a: int, b: int, *, c: int, d: int = 0) -> Tuple[int, int, int, int]:
             return a, b, c, d
 
         with Client(self.address) as client:
@@ -222,7 +222,7 @@ class TestClient(unittest.TestCase):
             with ScopedLogger("test not allow keyword only arguments"), self.assertRaises(TypeError):
                 client.submit(func_args2, a=3, b=4).result()
 
-    def test_map(self):
+    def test_map(self) -> None:
         def func(x: int, y: int) -> int:
             return x * y
 
@@ -230,7 +230,7 @@ class TestClient(unittest.TestCase):
             result = client.starmap(func, [(1, 2), (3, 4), (5, 6), (7, 8)])
             self.assertEqual(result, [2, 12, 30, 56])
 
-    def test_more_tasks(self):
+    def test_more_tasks(self) -> None:
         def func(a: int) -> int:
             time.sleep(random.randint(1, 10))
             return a * 2
@@ -238,23 +238,23 @@ class TestClient(unittest.TestCase):
         with Client(self.address) as client:
             client.map(func, range(self._workers * 2))
 
-    def test_context_manager(self):
+    def test_context_manager(self) -> None:
         with Client(self.address) as client:
             self.assertEqual(client.submit(noop, 1).result(), 1)
 
-    def test_no_disconnect(self):
+    def test_no_disconnect(self) -> None:
         with Client(self.address) as client:
             self.assertEqual(client.submit(noop, 1).result(), 1)
 
-    def test_extra_disconnects(self):
+    def test_extra_disconnects(self) -> None:
         with Client(self.address) as client:
             self.assertEqual(client.submit(noop, 1).result(), 1)
             client.disconnect()
             client.disconnect()
             client.disconnect()
 
-    def test_processor_died(self):
-        def func():
+    def test_processor_died(self) -> None:
+        def func() -> None:
             time.sleep(1)
             os._exit(1)  # noqa
 
@@ -262,14 +262,14 @@ class TestClient(unittest.TestCase):
             with self.assertRaises(ProcessorDiedError):
                 client.submit(func).result()
 
-    def test_non_hashable_client(self):
+    def test_non_hashable_client(self) -> None:
         def func(a: List[int]) -> List[int]:
             return a * 2
 
         with Client(self.address) as client:
             client.submit(func, [1, 2, 3, 4, 5])
 
-    def test_send_object(self):
+    def test_send_object(self) -> None:
         def func(a: str) -> int:
             return len(a)
 
@@ -280,7 +280,7 @@ class TestClient(unittest.TestCase):
             ref2 = client.send_object("123456789")
             self.assertEqual(client.map(func, [ref1, ref2]), [6, 9])
 
-    def test_send_object2(self):
+    def test_send_object2(self) -> None:
         def add(a: List[int], b: List[int]) -> List[int]:
             return a + b
 
@@ -295,7 +295,7 @@ class TestClient(unittest.TestCase):
         "hangs on Windows: client teardown blocks forever waiting on a killed peer's socket "
         "shutdown; see https://github.com/finos/opengris-scaler/issues/912",
     )
-    def test_scheduler_crash(self):
+    def test_scheduler_crash(self) -> None:
         client_timeout_seconds = 5
         with Client(address=self.address, timeout_seconds=client_timeout_seconds) as client:
             future = client.submit(noop, 10)
@@ -308,7 +308,7 @@ class TestClient(unittest.TestCase):
             with self.assertRaises((TimeoutError, DisconnectedError)):
                 future.result()
 
-    def test_responsiveness(self):
+    def test_responsiveness(self) -> None:
         MAX_DELAY_SECONDS = 0.3
 
         # Makes sure the cluster has the time to start up.
@@ -332,7 +332,7 @@ class TestClient(unittest.TestCase):
             client.disconnect()
             self.assertLess(time.time() - disconnect_start_time, MAX_DELAY_SECONDS)
 
-    def test_clear(self):
+    def test_clear(self) -> None:
         with Client(self.address) as client:
             finished_future = client.submit(round, 3.14)
             finished_future.result()
@@ -355,7 +355,7 @@ class TestClient(unittest.TestCase):
             # but new tasks should work fine
             self.assertEqual(client.submit(round, 3.14).result(), 3.0)
 
-    def test_client_no_address_outside_worker(self):
+    def test_client_no_address_outside_worker(self) -> None:
         """Test that creating a Client without an address outside worker context raises ValueError."""
         with self.assertRaises(ValueError) as context:
             Client()
@@ -409,7 +409,7 @@ class TestClientPreload(unittest.TestCase):
         )
         return multiprocessing.get_context("spawn").Process(target=preload_manager.run)
 
-    def test_preload_success(self):
+    def test_preload_success(self) -> None:
         preload_process = self._create_preload_cluster(
             preload="tests.utility.utility:setup_global_value('test_preload_value')"
         )
@@ -429,7 +429,7 @@ class TestClientPreload(unittest.TestCase):
             preload_process.terminate()
             preload_process.join()
 
-    def test_preload_failure(self):
+    def test_preload_failure(self) -> None:
         # For checking if the failure was logged, Processor will create log_path-{pid}
         log_file = tempfile.NamedTemporaryFile(mode="w+", delete=False, suffix=".log")
         log_path = log_file.name
@@ -473,7 +473,7 @@ class TestClientPreload(unittest.TestCase):
             except OSError as exc:
                 logging.warning(f"could not clean up preload log files: {exc}")
 
-    def test_parse_preload_spec_error(self):
+    def test_parse_preload_spec_error(self) -> None:
         # Test that _parse_preload_spec raises PreloadSpecError for invalid specs
         with self.assertRaises(PreloadSpecError) as cm:
             _parse_preload_spec("module_without_colon")
@@ -486,7 +486,7 @@ class TestClientPreload(unittest.TestCase):
 
         self.assertIn("must be named", str(cm.exception))
 
-    def test_execute_preload_error(self):
+    def test_execute_preload_error(self) -> None:
         # Test that execute_preload raises PreloadSpecError for non-callable targets
         with self.assertRaises(PreloadSpecError) as cm:
             execute_preload("sys:version")  # sys.version is a string, not callable

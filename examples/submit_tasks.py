@@ -42,7 +42,7 @@ def mixed_work(index: int, workload: int) -> dict[str, float]:
     return {"index": index, "primes": prime_count, "elapsed": elapsed}
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Submit tasks to a Scaler scheduler.")
     parser.add_argument("url", nargs="?", help="The URL of the Scaler scheduler (e.g., tcp://127.0.0.1:2345)")
     parser.add_argument("--count", type=int, default=DEFAULT_TASK_COUNT, help="Number of heavy tasks to submit")

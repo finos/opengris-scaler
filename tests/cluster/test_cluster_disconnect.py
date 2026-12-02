@@ -33,7 +33,7 @@ _GRACEFUL_SHUTDOWN_MAX_SECONDS = 30
 _HEARTBEAT_TIMEOUT_SECONDS = 120
 
 
-def noop_sleep(sec: int):
+def noop_sleep(sec: int) -> int:
     time.sleep(sec)
     return sec
 
@@ -84,7 +84,7 @@ class TestClusterDisconnect(unittest.TestCase):
         self.combo.shutdown()
         pass
 
-    def test_cluster_disconnect(self):
+    def test_cluster_disconnect(self) -> None:
         dying_manager = _build_worker_manager(self.combo, "test_manager")
         dying_process = multiprocessing.get_context("spawn").Process(target=dying_manager.run)
         dying_process.start()
@@ -104,7 +104,7 @@ class TestClusterDisconnect(unittest.TestCase):
         "hangs on Windows: client teardown blocks forever waiting on a killed peer's socket "
         "shutdown; see https://github.com/finos/opengris-scaler/issues/912",
     )
-    def test_scheduler_disconnect_raises_disconnected_error(self):
+    def test_scheduler_disconnect_raises_disconnected_error(self) -> None:
         """When the scheduler connection drops with tasks in flight, the futures fail with a descriptive
         DisconnectedError naming the scheduler -- not a bare TimeoutError() that reads as if the task
         itself timed out. n_workers=0, so the task stays in flight until the scheduler vanishes."""

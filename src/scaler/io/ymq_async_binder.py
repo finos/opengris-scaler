@@ -15,7 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 class YMQAsyncBinder(AsyncBinder):
-    def __init__(self, context: IOContext, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]):
+    def __init__(
+        self, context: IOContext, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]
+    ) -> None:
         self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
@@ -29,7 +31,7 @@ class YMQAsyncBinder(AsyncBinder):
 
         self._pending_tasks: Set[asyncio.Task[None]] = set()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
     async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
@@ -45,7 +47,7 @@ class YMQAsyncBinder(AsyncBinder):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -57,7 +59,7 @@ class YMQAsyncBinder(AsyncBinder):
         self._socket = None
         self._ymq_context = None
 
-    async def routine(self):
+    async def routine(self) -> None:
         assert self._socket is not None
         ymq_msg = await self._socket.recv_message()
         assert ymq_msg.address is not None
@@ -80,7 +82,7 @@ class YMQAsyncBinder(AsyncBinder):
             # tear down the whole scheduler for what is a normal peer departure.
             pass
 
-    async def send(self, to: bytes, message: BaseMessage, *, detached: bool):
+    async def send(self, to: bytes, message: BaseMessage, *, detached: bool) -> None:
         assert self._socket is not None
         self.__count_sent(message.__class__.__name__)
 
@@ -102,10 +104,10 @@ class YMQAsyncBinder(AsyncBinder):
             sent=[BinderStatus.Pair(client=message_type, number=count) for message_type, count in self._sent.items()],
         )
 
-    def __count_received(self, message_type: str):
+    def __count_received(self, message_type: str) -> None:
         self._received[message_type] += 1
 
-    def __count_sent(self, message_type: str):
+    def __count_sent(self, message_type: str) -> None:
         self._sent[message_type] += 1
 
     def __get_prefix(self) -> str:

@@ -11,7 +11,7 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, Wor
 class TestBuildClusterState(unittest.TestCase):
     """Unit tests for build_cluster_state."""
 
-    def test_empty_state(self):
+    def test_empty_state(self) -> None:
         """Empty inputs yield zero counts, empty mappings, and the original manager records."""
         manager_id = WorkerManagerID(b"mgr")
         managers = {manager_id: _create_worker_manager_info(manager_id)}
@@ -25,7 +25,7 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertEqual(state.capset_representatives, {})
         self.assertIs(state.managers[manager_id], managers[manager_id])
 
-    def test_tasks_without_capabilities_land_in_empty_capset(self):
+    def test_tasks_without_capabilities_land_in_empty_capset(self) -> None:
         """Tasks with no capabilities are grouped under the empty frozenset."""
         tasks = {TaskID.generate_task_id(): _create_mock_task({}) for _ in range(3)}
 
@@ -35,7 +35,7 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertEqual(state.n_tasks_by_capset, {frozenset(): 3})
         self.assertEqual(state.capset_representatives, {frozenset(): {}})
 
-    def test_multiple_capsets_get_counts_and_first_task_representative(self):
+    def test_multiple_capsets_get_counts_and_first_task_representative(self) -> None:
         """Each capset gets its count and a live view of the first task's capabilities."""
         gpu_first = _create_mock_task({"gpu": 1})
         gpu_second = _create_mock_task({"gpu": 2})
@@ -73,7 +73,7 @@ class TestBuildClusterState(unittest.TestCase):
             with self.assertRaises(AttributeError):
                 getattr(state.managers, "clear")()
 
-    def test_n_workers_counted_from_workers(self):
+    def test_n_workers_counted_from_workers(self) -> None:
         """n_workers is the number of workers passed in."""
         workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat() for i in range(4)}
 
@@ -82,7 +82,7 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertEqual(state.n_workers, 4)
         self.assertEqual(state.n_draining_workers, 0)
 
-    def test_n_draining_workers_counted_from_workers(self):
+    def test_n_draining_workers_counted_from_workers(self) -> None:
         """Draining workers stay in n_workers and are counted in n_draining_workers."""
         workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat(draining=i == 0) for i in range(4)}
 
@@ -91,7 +91,7 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertEqual(state.n_workers, 4)
         self.assertEqual(state.n_draining_workers, 1)
 
-    def test_manager_view_preserves_records_and_shares_backing_lookup(self):
+    def test_manager_view_preserves_records_and_shares_backing_lookup(self) -> None:
         """Manager records are passed through unchanged.."""
         manager_id = WorkerManagerID(b"mgr")
         managers = {manager_id: _create_worker_manager_info(manager_id, worker_count=7)}

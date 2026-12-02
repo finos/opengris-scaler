@@ -23,7 +23,7 @@ class YMQSyncSubscriber(SyncSubscriber):
         callback: Callable[[BaseMessage], None],
         timeout: Optional[timedelta] = None,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__()
 
         self._stop_event = threading.Event()
@@ -38,13 +38,13 @@ class YMQSyncSubscriber(SyncSubscriber):
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
-    def __close(self):
+    def __close(self) -> None:
         self._socket.shutdown()
 
-    def __stop_polling(self):
+    def __stop_polling(self) -> None:
         self._stop_event.set()
 
-    def destroy(self):
+    def destroy(self) -> None:
         self.__stop_polling()
 
     def run(self) -> None:
@@ -53,7 +53,7 @@ class YMQSyncSubscriber(SyncSubscriber):
 
         self.__close()
 
-    def __routine_polling(self):
+    def __routine_polling(self) -> None:
         timeout_seconds = self._timeout.total_seconds() if self._timeout is not None else None
 
         try:
@@ -66,7 +66,7 @@ class YMQSyncSubscriber(SyncSubscriber):
         except TimeoutError:
             raise TimeoutError(f"Cannot connect to {self._address!r} in {timeout_seconds} seconds")
 
-    def __routine_receive(self, payload: bytes):
+    def __routine_receive(self, payload: bytes) -> None:
         result: Optional[BaseMessage] = deserialize(payload)
         if result is None:
             logger.error(f"received unknown message: {payload!r}")

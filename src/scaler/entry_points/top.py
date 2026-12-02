@@ -40,7 +40,7 @@ class SortState(TypedDict):
 SORT_BY_STATE: SortState = {"sort_by": "cpu", "sort_by_previous": "cpu", "sort_reverse": True}
 
 
-def main():
+def main() -> None:
     curses.wrapper(poke, TopConfig.parse("A Top-like Application for Scaler Monitoring", "top"))
 
 
@@ -272,7 +272,7 @@ def __print_too_small(screen: curses.window) -> None:
     screen.refresh()
 
 
-def __change_option_state(option: int):
+def __change_option_state(option: int) -> None:
     if option not in SORT_BY_OPTIONS.keys():
         return
 

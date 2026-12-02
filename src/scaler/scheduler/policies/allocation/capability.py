@@ -46,7 +46,7 @@ class CapabilityAllocatePolicy(TaskAllocatePolicy):
     workers load as equal as possible.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._worker_id_to_worker: Dict[WorkerID, _WorkerHolder] = {}
 
         self._task_id_to_worker_id: Dict[TaskID, WorkerID] = {}

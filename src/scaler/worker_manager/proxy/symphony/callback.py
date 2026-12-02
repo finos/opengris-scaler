@@ -13,7 +13,7 @@ except ImportError:
 
 
 class SessionCallback(soamapi.SessionCallback):
-    def __init__(self):
+    def __init__(self) -> None:
         self._callback_lock = threading.Lock()
         self._task_id_to_future: Dict[str, concurrent.futures.Future[Any]] = {}
 

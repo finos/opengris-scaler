@@ -9,10 +9,10 @@ class ObjectReference:
     size: int
     object_id: ObjectID
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"ObjectReference(name={self.name!r}, size={self.size} bytes, id={self.object_id!r})"
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         return hash(self.object_id)
 
     def __eq__(self, other: object) -> bool:

@@ -20,7 +20,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
 
     RESPONSE_HEADER_LENGTH = 80
 
-    def __init__(self, context: IOContext, identity: bytes):
+    def __init__(self, context: IOContext, identity: bytes) -> None:
         self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
@@ -34,10 +34,10 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         self._lock = asyncio.Lock()
         self._socket: Optional[ConnectorSocket] = None
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    async def connect(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None):
+    async def connect(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
         self._address = address
 
         if self.is_connected():
@@ -49,13 +49,13 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         )
         self._connected_event.set()
 
-    async def wait_until_connected(self):
+    async def wait_until_connected(self) -> None:
         await self._connected_event.wait()
 
     def is_connected(self) -> bool:
         return self._connected_event.is_set()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -68,7 +68,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self.wait_until_connected()
 
         response = await self.__receive_response()
@@ -143,7 +143,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
 
         pending.set_result(ObjectStorageTotals.from_payload(payload))
 
-    def __ensure_is_connected(self):
+    def __ensure_is_connected(self) -> None:
         if self._socket is None:
             raise ObjectStorageException("connector is not connected.")
 
@@ -153,7 +153,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         payload_length: int,
         request_type: ObjectRequestHeader.ObjectRequestType,
         payload: Optional[bytes],
-    ):
+    ) -> None:
         self.__ensure_is_connected()
 
         request_id = self._next_request_id
@@ -178,11 +178,11 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
             self._socket = None
             raise ObjectStorageException("connection failure to object storage server.") from e
 
-    async def __write_request_header(self, header: ObjectRequestHeader):
+    async def __write_request_header(self, header: ObjectRequestHeader) -> None:
         assert self._socket is not None
         await self._socket.send_message(Bytes(header.to_bytes()))
 
-    async def __write_request_payload(self, payload: bytes):
+    async def __write_request_payload(self, payload: bytes) -> None:
         assert self._socket is not None
         await self._socket.send_message(Bytes(payload))
 

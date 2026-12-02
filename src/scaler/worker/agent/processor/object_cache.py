@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class ObjectCache(threading.Thread):
-    def __init__(self, garbage_collect_interval_seconds: int, trim_memory_threshold_bytes: int):
+    def __init__(self, garbage_collect_interval_seconds: int, trim_memory_threshold_bytes: int) -> None:
         threading.Thread.__init__(self)
 
         self._serializers: Dict[ClientID, Serializer] = dict()
@@ -52,7 +52,7 @@ class ObjectCache(threading.Thread):
     def destroy(self) -> None:
         self._stop_event.set()
 
-    def add_serializer(self, client: ClientID, serializer: Serializer):
+    def add_serializer(self, client: ClientID, serializer: Serializer) -> None:
         self._serializers[client] = serializer
 
     def serialize(self, client: ClientID, obj: Any) -> bytes:
@@ -77,11 +77,11 @@ class ObjectCache(threading.Thread):
             self._cached_objects[object_id] = deserialized
             self._cached_objects_alive_since[object_id] = time.time()
 
-    def del_object(self, object_id: ObjectID):
+    def del_object(self, object_id: ObjectID) -> None:
         self._cached_objects_alive_since.pop(object_id, None)
         self._cached_objects.pop(object_id, None)
 
-    def has_object(self, object_id: ObjectID):
+    def has_object(self, object_id: ObjectID) -> bool:
         return object_id in self._cached_objects or object_id in self._serializers
 
     def get_object(self, object_id: ObjectID) -> Any:
@@ -105,7 +105,7 @@ class ObjectCache(threading.Thread):
 
         return serializer
 
-    def __clean_memory(self):
+    def __clean_memory(self) -> None:
         if time.time() - self._previous_garbage_collect_time < self._garbage_collect_interval_seconds:
             return
 

@@ -37,7 +37,7 @@ def setup_logger(
     logging_config_file: typing.Optional[str] = None,
     logging_level: str = LoggingLevel.INFO.name,
     process_name: str = "scaler",
-):
+) -> None:
     if not log_paths and not logging_config_file:
         return
 
@@ -87,7 +87,7 @@ def __generate_log_config(process_name: str) -> typing.Dict[str, typing.Any]:
 
 def __logging_config(
     log_paths: typing.List[LogPath], logging_level: str = LoggingLevel.INFO.name, process_name: str = "scaler"
-):
+) -> None:
     logging.addLevelName(logging.INFO, "INFO")
     logging.addLevelName(logging.WARNING, "WARNING")
     logging.addLevelName(logging.ERROR, "ERROR")
@@ -121,11 +121,11 @@ def __logging_config(
     logging.config.dictConfig(config)
 
 
-def __create_stream_handler(logging_level: str, stream: str):
+def __create_stream_handler(logging_level: str, stream: str) -> typing.Dict[str, str]:
     return {"class": "logging.StreamHandler", "level": logging_level, "formatter": "standard", "stream": stream}
 
 
-def __create_time_rotating_file_handler(logging_level: str, file_path: str):
+def __create_time_rotating_file_handler(logging_level: str, file_path: str) -> typing.Dict[str, str]:
     return {
         "class": "logging.handlers.TimedRotatingFileHandler",
         "level": logging_level,

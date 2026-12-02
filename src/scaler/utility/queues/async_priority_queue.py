@@ -14,7 +14,7 @@ class AsyncPriorityQueue(Queue[Sequence[Any]]):
     Input entries are typically list of the form: [priority, data].
     """
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._queue)
 
     @override
@@ -30,7 +30,7 @@ class AsyncPriorityQueue(Queue[Sequence[Any]]):
         self._queue.put(priority, data)
 
     @override
-    def _get(self):
+    def _get(self) -> Tuple[PriorityType, Any]:
         return self._queue.get()
 
     def remove(self, data: Any) -> None:

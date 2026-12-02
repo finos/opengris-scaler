@@ -14,7 +14,7 @@ from prophet import Prophet
 from scaler import Client, SchedulerClusterCombo
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=cpu_count())
 
     with Client(address=cluster.get_address()) as client:
@@ -31,7 +31,7 @@ def main():
 
         # This adapts the Scaler client to the Prophet diagnostics API
         class Adapter:
-            def __init__(self, client: Client):
+            def __init__(self, client: Client) -> None:
                 self.client = client
 
             def map(self, func: Callable[..., Any], *iterables: Iterable[Any]) -> List[Any]:

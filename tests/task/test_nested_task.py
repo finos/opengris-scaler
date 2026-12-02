@@ -66,7 +66,7 @@ def factorial(client: Client, value: int) -> int:
         return value * client.submit(factorial, client, value - 1).result()
 
 
-def fibonacci(client: Client, n: int):
+def fibonacci(client: Client, n: int) -> int:
     if n == 0:
         return 0
     elif n == 1:

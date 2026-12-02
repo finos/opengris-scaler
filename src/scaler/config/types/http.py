@@ -9,7 +9,7 @@ class HTTPConfig(ConfigType):
     host: str
     port: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.host, str) or not self.host:
             raise TypeError(f"Host should be a non-empty string, given {self.host!r}")
 

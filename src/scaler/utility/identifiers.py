@@ -77,7 +77,7 @@ class ObjectID(bytes):
       for the serializer (see ``generate_serializer_object_id``).
     """
 
-    def __new__(cls, value: bytes):
+    def __new__(cls, value: bytes) -> Self:
         if len(value) != 32:
             raise ValueError("Scaler object ID must be 32 bytes.")
 

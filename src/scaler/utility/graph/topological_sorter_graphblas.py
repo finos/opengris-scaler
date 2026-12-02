@@ -21,7 +21,7 @@ class TopologicalSorter(Generic[GraphKeyType]):
     Reference: https://github.com/python/cpython/blob/4a3ea1fdd890e5e2ec26540dc3c958a52fba6556/Lib/graphlib.py
     """
 
-    def __init__(self, graph: Optional[Mapping[GraphKeyType, Iterable[GraphKeyType]]] = None):
+    def __init__(self, graph: Optional[Mapping[GraphKeyType, Iterable[GraphKeyType]]] = None) -> None:
         # the layout of the matrix is (in-vertex, out-vertex)
         self._matrix = gb.Matrix(gb.dtypes.BOOL)
         self._key_to_id: bidict[GraphKeyType, int] = bidict()

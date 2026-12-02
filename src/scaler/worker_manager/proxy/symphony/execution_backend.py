@@ -22,7 +22,7 @@ except ImportError:
 class SymphonyExecutionBackend(TaskInputLoader, ExecutionBackend):
     _loader: TaskDeserializer
 
-    def __init__(self, service_name: str):
+    def __init__(self, service_name: str) -> None:
         self._service_name = service_name
 
         soamapi.initialize()

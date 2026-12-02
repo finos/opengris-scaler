@@ -25,10 +25,10 @@ class TestMaxTaskConcurrency(unittest.TestCase):
 
 
 class TestDrainTimeout(unittest.TestCase):
-    def test_a_drain_has_no_deadline_by_default(self):
+    def test_a_drain_has_no_deadline_by_default(self) -> None:
         self.assertEqual(_config().drain_timeout_seconds, NO_LIMIT)
 
-    def test_a_value_below_no_deadline_is_refused(self):
+    def test_a_value_below_no_deadline_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             WorkerManagerConfig(
                 scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),

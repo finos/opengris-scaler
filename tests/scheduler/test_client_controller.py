@@ -18,7 +18,7 @@ def _run(coro: Coroutine[Any, Any, None]) -> None:
 class TestClientControllerDisconnect(unittest.TestCase):
     """A client that is gone must not keep its workers: a worker refuses an unforced cancel of a running task."""
 
-    def test_disconnect_force_cancels_the_clients_tasks(self):
+    def test_disconnect_force_cancels_the_clients_tasks(self) -> None:
         controller = VanillaClientController(config_controller=MagicMock())
 
         cancelled: List[Tuple[ClientID, TaskCancel]] = []

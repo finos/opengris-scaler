@@ -27,7 +27,7 @@ class ObjectCache:
 class ObjectBuffer:
     def __init__(
         self, identity: ClientID, serializer: Serializer, connector_agent: SyncConnector, bridge: ClientAgentBridge
-    ):
+    ) -> None:
         self._identity = identity
         self._serializer = serializer
 
@@ -75,7 +75,7 @@ class ObjectBuffer:
             self.__remember_dedup(obj, cache)
         return cache
 
-    def commit_send_objects(self):
+    def commit_send_objects(self) -> None:
         if not self._pending_objects:
             # Nothing to upload does not mean nothing was buffered: an object whose payload was already uploaded
             # reuses that object ID, so it gets recorded in `_cycle_dedup_cache` without being added to
@@ -135,7 +135,7 @@ class ObjectBuffer:
 
         return self._bridge.run_in_agent(self.__get_object(object_id, is_exception, delete_after_fetch))
 
-    def clear(self):
+    def clear(self) -> None:
         """
         remove all committed and pending objects.
         """

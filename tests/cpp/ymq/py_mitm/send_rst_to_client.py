@@ -8,7 +8,7 @@ from tests.cpp.ymq.py_mitm.mitm_types import IP, MITM, TCP, MITMInterface, TCPCo
 
 
 class SendRSTToClientMITM(MITM):
-    def __init__(self):
+    def __init__(self) -> None:
         # count the number of psh-acks sent by the client
         self._client_pshack_counter = 0
         self._client_sent_identity = 0

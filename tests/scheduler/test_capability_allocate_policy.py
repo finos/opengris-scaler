@@ -19,7 +19,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
 
-    def test_assign_task(self):
+    def test_assign_task(self) -> None:
         allocator = CapabilityAllocatePolicy()
 
         regular_task = self.__create_task(TaskID(b"task_regular"), {})
@@ -65,7 +65,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         assigned_worker = allocator.assign_task(overloaded_task)
         self.assertFalse(assigned_worker.is_valid())
 
-    def test_remove_task(self):
+    def test_remove_task(self) -> None:
         allocator = CapabilityAllocatePolicy()
 
         allocator.add_worker(WorkerID(b"worker"), {}, MAX_TASKS_PER_WORKER)
@@ -85,7 +85,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
 
         self.assertFalse(allocator.remove_task(task.taskId).is_valid())
 
-    def test_remove_worker(self):
+    def test_remove_worker(self) -> None:
         N_TASKS = MAX_TASKS_PER_WORKER + 3
 
         allocator = CapabilityAllocatePolicy()
@@ -118,7 +118,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         worker_tasks = allocator.remove_worker(WorkerID(b"worker_2"))
         self.assertSetEqual(set(worker_tasks), worker_id_to_tasks[WorkerID(b"worker_2")])
 
-    def test_balancing(self):
+    def test_balancing(self) -> None:
         N_TASKS = MAX_TASKS_PER_WORKER // 2 * 2  # must be even
 
         n_workers = 0
@@ -173,7 +173,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         self.assertListEqual(list(balancing_advice.keys()), [WorkerID(b"worker_1")])
         self.assertAlmostEqual(len(balancing_advice[WorkerID(b"worker_1")]), avg_tasks_per_worker * 2, delta=1.0)
 
-    def test_balancing_when_workers_outnumber_tasks(self):
+    def test_balancing_when_workers_outnumber_tasks(self) -> None:
         """A worker holding every task must still be rebalanced when workers outnumber tasks.
 
         With more workers than tasks the average load is below one, and a strict "within one of the
@@ -200,7 +200,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         self.assertEqual(list(advice.keys()), [WorkerID(b"worker_hoarder")])
         self.assertEqual(sum(len(task_ids) for task_ids in advice.values()), N_TASKS - 1)
 
-    def test_balancing_terminates_when_most_loaded_is_below_target(self):
+    def test_balancing_terminates_when_most_loaded_is_below_target(self) -> None:
         """balance() must terminate even when the only unbalanced workers sit below the average load.
 
         Four workers at three tasks each count as balanced and drop out, leaving one worker at four and

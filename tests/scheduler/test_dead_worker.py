@@ -18,7 +18,7 @@ class TestDeadWorker(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
 
-    def test_scheduler_responsive_after_worker_death(self):
+    def test_scheduler_responsive_after_worker_death(self) -> None:
         """
         Regression test: the scheduler must not block because of a dead worker.
 

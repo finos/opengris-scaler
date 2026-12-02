@@ -1037,7 +1037,7 @@ def _make_orb_config(
     python_version: Optional[str] = None,
     requirements_txt: Optional[str] = None,
     aws_region: str = "us-east-1",
-):
+) -> ORBAWSEC2WorkerManagerConfig:
     wmc = WorkerManagerConfig(
         scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:6378"),
         worker_manager_id=WorkerManagerID.from_string("wm-test"),

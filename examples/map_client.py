@@ -10,7 +10,7 @@ def add(x: int, y: int) -> int:
     return x + y
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
 
     with Client(address=cluster.get_address()) as client:

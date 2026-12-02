@@ -9,7 +9,7 @@ ItemType = TypeVar("ItemType")
 class EventList(collections.UserList[ItemType]):
     """A list that emits events when it is modified."""
 
-    def __init__(self, initlist: Optional[Iterable[ItemType]] = None):
+    def __init__(self, initlist: Optional[Iterable[ItemType]] = None) -> None:
         super().__init__(initlist=initlist)
         self._callbacks = []
 
@@ -68,6 +68,6 @@ class EventList(collections.UserList[ItemType]):
         super().extend(other)
         self._list_updated()
 
-    def _list_updated(self):
+    def _list_updated(self) -> None:
         for callback in self._callbacks:
             callback(self)

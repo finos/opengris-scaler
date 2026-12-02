@@ -64,7 +64,7 @@ def generate_synthetic_data(n_samples: int) -> npt.NDArray[np.number]:
     return np.column_stack((prices, S, K, T, r))
 
 
-def main():
+def main() -> None:
     N_SAMPLES = 20_000
     N_SAMPLES_PER_TASK = 1_000
 

@@ -2,7 +2,7 @@ import asyncio
 import concurrent.futures
 import sys
 import time
-from typing import Any, Callable, Optional, assert_never
+from typing import Any, Callable, Generator, Optional, assert_never
 
 from typing_extensions import override
 
@@ -36,7 +36,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         serializer: Serializer,
         connector_agent: SyncConnector,
         object_buffer: ObjectBuffer,
-    ):
+    ) -> None:
         super().__init__()
 
         self._waiters = EventList(self._waiters)  # type: ignore[assignment]
@@ -96,7 +96,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
             self._condition.notify_all()
 
-    def set_canceled(self):
+    def set_canceled(self) -> None:
         with self._condition:
             if self.done():
                 return
@@ -112,7 +112,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
         self._invoke_callbacks()  # type: ignore[attr-defined]
 
-    def force_set_canceled(self):
+    def force_set_canceled(self) -> None:
         """Mark the future as cancelled regardless of its current state.
 
         Unlike `set_canceled`, this also overrides FINISHED states (set_result_ready /
@@ -220,7 +220,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
 
         return self.cancelled()
 
-    def __await__(self):
+    def __await__(self) -> Generator[Any, None, Any]:
         """Allow ``await scaler_future`` from any asyncio context.
 
         ``ScalerFuture`` is a :class:`concurrent.futures.Future` subclass, so
@@ -382,7 +382,7 @@ class ScalerFuture(concurrent.futures.Future[Any]):
         if not self._condition.wait(timeout):
             raise TimeoutError
 
-    def _is_simple_task(self):
+    def _is_simple_task(self) -> bool:
         return self._group_task_id is None and self._task_id is not None
 
     def __task_type(self) -> str:

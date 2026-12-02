@@ -16,7 +16,7 @@ def query(object_reference: List[int], idx: int) -> int:
     return object_reference[idx]
 
 
-def main():
+def main() -> None:
     # For an explanation on how SchedulerClusterCombo and Client work, please see simple_client.py
     cluster = SchedulerClusterCombo(n_workers=1)
 

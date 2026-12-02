@@ -15,7 +15,7 @@ import ray
 import scaler.compat.ray  # noqa: F401
 
 
-def load_model():
+def load_model() -> Callable[[pd.DataFrame], pd.DataFrame]:
     # A dummy model.
     def model(batch: pd.DataFrame) -> pd.DataFrame:
         # Dummy payload so copying the model will actually copy some data
@@ -26,7 +26,7 @@ def load_model():
     return model
 
 
-def main():
+def main() -> None:
     @ray.remote
     def make_prediction(model: Callable[[pd.DataFrame], pd.DataFrame], shard_path: str) -> int:
         df = pq.read_table(shard_path).to_pandas()

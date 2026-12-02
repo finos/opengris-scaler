@@ -199,7 +199,7 @@ class TestObjectBufferDedup(unittest.TestCase):
         buf, _agent, storage = _make_buffer()
 
         class _Box:
-            def __init__(self, v: List[int]):
+            def __init__(self, v: List[int]) -> None:
                 self.v = v
 
         obj = _Box([1, 2, 3])
@@ -221,7 +221,7 @@ class TestObjectBufferDedup(unittest.TestCase):
         buf, _agent, storage = _make_buffer()
 
         class _Box:
-            def __init__(self, v: List[int]):
+            def __init__(self, v: List[int]) -> None:
                 self.v = v
 
         obj = _Box([1, 2, 3])
@@ -299,7 +299,7 @@ class TestObjectBufferDedup(unittest.TestCase):
         buf, _agent, storage = _make_buffer()
 
         class _Box:
-            def __init__(self, v: bytes):
+            def __init__(self, v: bytes) -> None:
                 self.v = v
 
         obj = _Box(b"data")
@@ -346,7 +346,7 @@ class TestObjectBufferDedup(unittest.TestCase):
         buf, _agent, storage = _make_buffer()
 
         class _Box:
-            def __init__(self, v: bytes):
+            def __init__(self, v: bytes) -> None:
                 self.v = v
 
         first = _Box(b"a" * 256)

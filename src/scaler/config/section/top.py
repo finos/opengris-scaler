@@ -21,6 +21,6 @@ class TopConfig(ConfigClass):
     )
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.timeout <= timedelta(seconds=0):
             raise ValueError("timeout must be a positive duration.")

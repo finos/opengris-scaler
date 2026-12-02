@@ -37,7 +37,7 @@ class TestClientTLS(unittest.TestCase):
     def tearDown(self) -> None:
         self.combo.shutdown()
 
-    def test_submit(self):
+    def test_submit(self) -> None:
         self.assertTrue(self.address.startswith("tls://"))
 
         with Client(self.address) as client:

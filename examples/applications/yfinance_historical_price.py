@@ -20,7 +20,7 @@ from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 
 
-def get_option_data(stock_symbol: str, expiration_date: Optional[str], option_type: str, strike: float):
+def get_option_data(stock_symbol: str, expiration_date: Optional[str], option_type: str, strike: float) -> pd.DataFrame:
     stock = yf.Ticker(stock_symbol)
     option_chain = stock.option_chain(expiration_date)
     options = getattr(option_chain, "calls" if option_type.startswith("call") else "puts")
@@ -71,7 +71,7 @@ def get_option_close_prices_with_strike(strike: int) -> List[Tuple[str, float, p
     return res
 
 
-def main():
+def main() -> None:
     n_workers = psutil.cpu_count()
     if n_workers is None:
         n_workers = 4

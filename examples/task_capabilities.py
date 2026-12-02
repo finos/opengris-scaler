@@ -23,7 +23,7 @@ def cpu_task(x: float) -> float:
     return x * 2
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(
         n_workers=2, scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static")
     )

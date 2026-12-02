@@ -14,8 +14,8 @@ class TestAsyncIndexedQueue(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
 
-    def test_async_indexed_queue(self):
-        async def async_test():
+    def test_async_indexed_queue(self) -> None:
+        async def async_test() -> None:
             queue: AsyncIndexedQueue[int] = AsyncIndexedQueue()
             await queue.put(1)
             await queue.put(2)
@@ -38,8 +38,8 @@ class TestAsyncIndexedQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_duplicated_items(self):
-        async def async_test():
+    def test_duplicated_items(self) -> None:
+        async def async_test() -> None:
             queue: AsyncIndexedQueue[int] = AsyncIndexedQueue(3)
             await queue.put(1)
             await queue.put(1)

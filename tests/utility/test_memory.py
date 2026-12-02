@@ -72,7 +72,7 @@ class TestGetMemoryLimitAndAvailable(unittest.TestCase):
             _CGROUP_V1_USAGE=self._path("v1_usage", v1_usage) if v1_usage is not None else missing,
         )
 
-    def _patch_host(self, total: int, available: int):
+    def _patch_host(self, total: int, available: int) -> ContextManager[mock.Mock]:
         return mock.patch.object(
             memory.psutil, "virtual_memory", return_value=mock.Mock(total=total, available=available)
         )

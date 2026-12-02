@@ -73,7 +73,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         unit_id: str,
         deterministic_worker_ids: bool = False,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="Agent")
 
         self._event_loop = event_loop
@@ -187,13 +187,13 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: quit")
         return exit_code
 
-    def _cleanup(self):
+    def _cleanup(self) -> None:
         # the storage connector has asyncio resources that need to be cleaned up
         # before the event loop is closed
         if self._connector_storage is not None:
             self._connector_storage.destroy()
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         bootstrap_process()
         register_event_loop(self._event_loop)
 
@@ -269,7 +269,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             connector_storage=self._connector_storage,
         )
 
-    async def __on_receive_external(self, message: BaseMessage):
+    async def __on_receive_external(self, message: BaseMessage) -> None:
         assert self._processor_manager is not None
 
         if isinstance(message, WorkerHeartbeatEcho):
@@ -319,7 +319,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: drained, quitting")
         self._task.cancel()
 
-    async def __on_receive_internal(self, processor_id_bytes: bytes, message: BaseMessage):
+    async def __on_receive_internal(self, processor_id_bytes: bytes, message: BaseMessage) -> None:
         assert self._processor_manager is not None and self._connector_external is not None
         processor_id = ProcessorID(processor_id_bytes)
 
@@ -408,7 +408,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         if failed_to_destroy:
             raise RuntimeError(f"failed to destroy {', '.join(failed_to_destroy)}")
 
-    def __register_signal(self):
+    def __register_signal(self) -> None:
         install_async_shutdown_handler(self._loop, self.__destroy)
 
     async def __notify_of_exit(self) -> None:
@@ -437,5 +437,5 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
                 f"{WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS}s, quitting anyway"
             )
 
-    def __destroy(self):
+    def __destroy(self) -> None:
         self._task.cancel()

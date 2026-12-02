@@ -55,7 +55,7 @@ class TestVanillaScalingPolicyLogging(unittest.TestCase):
         cluster_state = _cluster_state(task_count, worker_count, {MANAGER_ID: _info(worker_count=1)})
         return self.policy._compute_desired_worker_count(MANAGER_ID, cluster_state)
 
-    def test_a_standing_request_is_logged_once(self):
+    def test_a_standing_request_is_logged_once(self) -> None:
         # far more tasks than workers: the policy asks for one more worker every time it is consulted
         with self.assertLogs(VANILLA_LOGGER) as logs:
             desired = [self.__decide(task_count=100, worker_count=1) for _ in range(5)]
@@ -63,7 +63,7 @@ class TestVanillaScalingPolicyLogging(unittest.TestCase):
         self.assertEqual(desired, [2] * 5, "the decision itself must not change")
         self.assertEqual(len(logs.output), 1, logs.output)
 
-    def test_a_request_is_logged_again_after_the_count_is_reached(self):
+    def test_a_request_is_logged_again_after_the_count_is_reached(self) -> None:
         logger_name = VANILLA_LOGGER
 
         with self.assertLogs(logger_name) as logs:
@@ -86,7 +86,7 @@ class TestCapabilityScalingPolicyLogging(unittest.TestCase):
         cluster_state = _cluster_state(task_count, 0, {MANAGER_ID: _info(worker_count=len(self.workers))}, capabilities)
         self.policy.get_scaling_commands(worker_manager_id=MANAGER_ID, cluster_state=cluster_state)
 
-    def test_a_standing_request_is_logged_once_per_capability_set(self):
+    def test_a_standing_request_is_logged_once_per_capability_set(self) -> None:
         with self.assertLogs(CAPABILITY_LOGGER) as logs:
             for _ in range(5):
                 self.__decide({"gpu": 1}, task_count=20)
@@ -94,7 +94,7 @@ class TestCapabilityScalingPolicyLogging(unittest.TestCase):
         self.assertEqual(len(logs.output), 1, logs.output)
         self.assertIn("desired=4", logs.output[0])
 
-    def test_a_changed_request_is_logged(self):
+    def test_a_changed_request_is_logged(self) -> None:
         with self.assertLogs(CAPABILITY_LOGGER) as logs:
             self.__decide({"gpu": 1}, task_count=20)  # asks for 4
             self.__decide({"gpu": 1}, task_count=20)  # same request
@@ -102,7 +102,7 @@ class TestCapabilityScalingPolicyLogging(unittest.TestCase):
 
         self.assertEqual(len(logs.output), 2, logs.output)
 
-    def test_a_request_for_a_different_capability_set_is_logged(self):
+    def test_a_request_for_a_different_capability_set_is_logged(self) -> None:
         with self.assertLogs(CAPABILITY_LOGGER) as logs:
             self.__decide({"gpu": 1}, task_count=20)
             self.__decide({"fpga": 1}, task_count=20)
@@ -122,7 +122,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
     def _infos(*manager_ids: WorkerManagerID) -> Dict[WorkerManagerID, WorkerManagerInfo]:
         return {manager_id: _info(manager_id) for manager_id in manager_ids}
 
-    def test_vanilla_forgets_a_manager_the_scheduler_no_longer_knows(self):
+    def test_vanilla_forgets_a_manager_the_scheduler_no_longer_knows(self) -> None:
         policy = VanillaScalingPolicy({})
 
         # asks each manager for one more worker, which is what gets remembered
@@ -136,7 +136,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         )
         self.assertEqual(set(policy._logged_desired_by_manager), {OTHER_MANAGER_ID})
 
-    def test_capability_forgets_a_manager_the_scheduler_no_longer_knows(self):
+    def test_capability_forgets_a_manager_the_scheduler_no_longer_knows(self) -> None:
         policy = CapabilityScalingPolicy()
 
         policy.get_scaling_commands(
@@ -150,7 +150,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         )
         self.assertEqual(set(policy._logged_desired_by_manager), {OTHER_MANAGER_ID})
 
-    def test_a_manager_still_heartbeating_is_kept(self):
+    def test_a_manager_still_heartbeating_is_kept(self) -> None:
         policy = CapabilityScalingPolicy()
         known = self._infos(MANAGER_ID, OTHER_MANAGER_ID)
 

@@ -25,7 +25,7 @@ def map_function(document: bytes) -> Iterator[Tuple[bytes, int]]:
         yield word, 1
 
 
-def main():
+def main() -> None:
     @ray.remote
     def apply_map(corpus: List[bytes], num_partitions: int = 3) -> List[List[Tuple[bytes, int]]]:
         map_results = [list() for _ in range(num_partitions)]

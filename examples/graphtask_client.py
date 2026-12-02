@@ -27,7 +27,7 @@ graph = {
 }
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=1)
 
     with Client(address=cluster.get_address()) as client:

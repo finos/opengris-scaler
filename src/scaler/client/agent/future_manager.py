@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class ClientFutureManager(FutureManager):
-    def __init__(self, serializer: Serializer):
+    def __init__(self, serializer: Serializer) -> None:
         self._lock = threading.RLock()
         self._serializer = serializer
 
@@ -27,7 +27,7 @@ class ClientFutureManager(FutureManager):
             future.set_running_or_notify_cancel()
             self._task_id_to_future[future.task_id] = future
 
-    def cancel_all_futures(self):
+    def cancel_all_futures(self) -> None:
         with self._lock:
             futures_to_cancel = list(self._task_id_to_future.values())
 
@@ -50,7 +50,7 @@ class ClientFutureManager(FutureManager):
             if not future.cancelled():
                 future.force_set_canceled()
 
-    def set_all_futures_with_exception(self, exception: Exception):
+    def set_all_futures_with_exception(self, exception: Exception) -> None:
         with self._lock:
             for future in self._task_id_to_future.values():
                 try:
@@ -60,7 +60,7 @@ class ClientFutureManager(FutureManager):
 
             self._task_id_to_future.clear()
 
-    def on_task_result(self, result: TaskResult):
+    def on_task_result(self, result: TaskResult) -> None:
         result_type = TaskResultType(result.resultType.value)
         with self._lock:
             task_id = result.taskId
@@ -87,7 +87,7 @@ class ClientFutureManager(FutureManager):
             case _:
                 assert_never(result_type)
 
-    def on_task_cancel_confirm(self, cancel_confirm: TaskCancelConfirm):
+    def on_task_cancel_confirm(self, cancel_confirm: TaskCancelConfirm) -> None:
         cancel_confirm_type = TaskCancelConfirmType(cancel_confirm.cancelConfirmType.value)
         with self._lock:
             task_id = cancel_confirm.taskId

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 class EvenLoadAllocatePolicy(TaskAllocatePolicy):
     """This Allocator policy is trying to make all workers load as equal as possible"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._workers_to_queue_size: Dict[bytes, int] = dict()
         self._workers_to_task_ids: Dict[WorkerID, IndexedQueue[TaskID]] = dict()
         self._task_id_to_worker: Dict[TaskID, WorkerID] = {}

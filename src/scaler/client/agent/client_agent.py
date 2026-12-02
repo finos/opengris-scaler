@@ -59,7 +59,7 @@ class ClientAgent(threading.Thread):
         object_storage_address: Optional[str] = None,
         internal_connector_factory: Optional["Callable[..., AsyncConnector]"] = None,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         threading.Thread.__init__(self, daemon=True)
 
         self._stop_event = stop_event
@@ -107,7 +107,7 @@ class ClientAgent(threading.Thread):
         self._heartbeat_manager: ClientHeartbeatManager
         self._task_manager: ClientTaskManager
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         self._connector_storage = self._network_backend.create_async_object_storage_connector(identity=self._identity)
 
         self._disconnect_manager = ClientDisconnectManager()
@@ -132,10 +132,10 @@ class ClientAgent(threading.Thread):
         self._heartbeat_manager.register(connector_external=self._connector_external)
 
     @override
-    def run(self):
+    def run(self) -> None:
         run_task_forever(asyncio.new_event_loop(), self._run())
 
-    async def _run(self):
+    async def _run(self) -> None:
         self._loop.set_result(asyncio.get_running_loop())
 
         self.__initialize()
@@ -155,7 +155,7 @@ class ClientAgent(threading.Thread):
         await self._connector_storage.wait_until_connected()
         return self._connector_storage
 
-    async def __on_receive_from_client(self, message: BaseMessage):
+    async def __on_receive_from_client(self, message: BaseMessage) -> None:
         if isinstance(message, ClientDisconnect):
             await self._disconnect_manager.on_client_disconnect(message)
             return
@@ -178,7 +178,7 @@ class ClientAgent(threading.Thread):
 
         raise TypeError(f"Unknown {message=}")
 
-    async def __on_receive_from_scheduler(self, message: BaseMessage):
+    async def __on_receive_from_scheduler(self, message: BaseMessage) -> None:
         if isinstance(message, ClientShutdownResponse):
             await self._disconnect_manager.on_client_shutdown_response(message)
             return
@@ -202,7 +202,7 @@ class ClientAgent(threading.Thread):
 
         raise TypeError(f"Unknown {message=}")
 
-    async def __connect_object_storage(self):
+    async def __connect_object_storage(self) -> None:
         """Connects the object storage connector, or waits until the scheduler provides its address."""
 
         object_storage_address = await asyncio.wrap_future(self._object_storage_address)
@@ -210,7 +210,7 @@ class ClientAgent(threading.Thread):
         logger.info(f"{self.__class__.__name__}: connect to object storage at {object_storage_address}")
         await self._connector_storage.connect(object_storage_address, security_config=self._security_config)
 
-    async def __get_loops(self):
+    async def __get_loops(self) -> None:
         exception = None
         try:
             await self._connector_internal.bind(self._client_agent_address)

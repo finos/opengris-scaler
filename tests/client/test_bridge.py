@@ -10,7 +10,7 @@ import asyncio
 import threading
 import unittest
 from types import ModuleType
-from typing import Any, List, Optional
+from typing import Any, ContextManager, List, Optional, Tuple
 from unittest.mock import Mock, patch
 
 from typing_extensions import override
@@ -48,7 +48,7 @@ class _ImmediateRunSync:
         self.loop.close()
 
 
-def _patched_run_sync(driver: _ImmediateRunSync):
+def _patched_run_sync(driver: _ImmediateRunSync) -> ContextManager[_ImmediateRunSync]:
     return patch.object(bridge_module, "_run_sync", driver)
 
 
@@ -62,7 +62,7 @@ class InProcessConnectorPairTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._driver.close()
 
-    def _make_pair(self):
+    def _make_pair(self) -> Tuple[_InProcessAsyncConnector, _InProcessSyncConnector, List[Any]]:
         incoming, outgoing = asyncio.Queue[Optional[BaseMessage]](), asyncio.Queue[Optional[BaseMessage]]()
         received: List[Any] = []
 
