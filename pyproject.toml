@@ -152,7 +152,8 @@ search-path = ["src", "."]
 # the notebooks hold 1262 strict errors
 project-excludes = ["**/*.ipynb"]
 preset = "strict"
-ignore-missing-imports = ["*"]
+# the first matching pattern decides: a missing third-party module reads as Any, a missing one of ours is an error
+ignore-missing-imports = ["!scaler.*", "!tests.*", "*"]
 # packages that ship no types, like psutil, read as Any
 replace-untyped-imports-with-any = ["*"]
 # scaler.compat.ray replaces ray's API at runtime, so ray's own types do not describe the calls that run
