@@ -1,6 +1,8 @@
 import asyncio
 import unittest
 
+from typing_extensions import override
+
 from scaler.protocol.capnp import Task
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
@@ -23,6 +25,7 @@ def _task(name: str, priority: int) -> Task:
 
 
 class TestTaskTable(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         self.table = _TaskTable()
 

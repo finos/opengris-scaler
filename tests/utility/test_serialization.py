@@ -1,6 +1,8 @@
 import threading
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.exceptions import TaskExceptionNotSerializableError
 from scaler.utility.serialization import deserialize_failure, serialize_failure
 
@@ -30,6 +32,7 @@ class TestSerializeFailure(unittest.TestCase):
 
     def test_exception_with_broken_str_still_serializes(self):
         class BrokenStr(Exception):
+            @override
             def __str__(self):
                 raise RuntimeError("str blew up")
 

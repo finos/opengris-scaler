@@ -3,6 +3,8 @@ import socket
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.types.address import AddressConfig
@@ -14,6 +16,7 @@ TASK_TIMEOUT_SECONDS = 30
 
 
 class TestCluster(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

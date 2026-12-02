@@ -1,6 +1,8 @@
 import io
 import logging
 
+from typing_extensions import override
+
 from scaler.io.mixins import SyncConnector
 from scaler.protocol.capnp import TaskLog
 from scaler.utility.identifiers import TaskID
@@ -17,6 +19,7 @@ class StreamingBuffer(io.TextIOBase):
         self._log_type = log_type
         self._connector_agent = connector_agent
 
+    @override
     def write(self, content: str) -> int:
         if self.closed:
             return 0

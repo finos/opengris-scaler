@@ -4,8 +4,10 @@ import signal
 import sys
 import time
 import unittest
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock, patch
+
+from typing_extensions import override
 
 from scaler import Client
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
@@ -50,6 +52,7 @@ from tests.utility.utility import logging_test_name
 
 
 class TestScaling(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -227,6 +230,7 @@ class TestAtCapacityEmission(unittest.TestCase):
     manager's current connected worker count -- the worker manager always receives the
     authoritative desired count."""
 
+    @override
     def setUp(self):
         setup_logger()
 
@@ -343,6 +347,7 @@ class TestAtCapacityEmission(unittest.TestCase):
 class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
     """Pending-worker reporting in WorkerManagerController.get_status."""
 
+    @override
     def setUp(self):
         setup_logger()
         config_controller = MagicMock()
@@ -353,7 +358,7 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
 
         self.binder = AsyncMock()
         self.task_controller = MagicMock()
-        self.task_controller._task_id_to_task = {}
+        self.task_controller._task_id_to_task = dict[TaskID, Task]()
         self.worker_controller = MagicMock()
         self.worker_controller._worker_alive_since = {
             WorkerID(b"w0"): (0.0, _create_mock_worker_heartbeat({})),
@@ -377,7 +382,7 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
             task_id: _create_mock_task(task_id, {})
             for task_id in (TaskID.generate_task_id() for _ in range(3 * TASKS_PER_WORKER))
         }
-        self.worker_controller.get_workers_by_manager_id.return_value = []
+        self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         await self.controller.on_heartbeat(source, _create_worker_manager_heartbeat(old_id))
         old_holder = self.controller._managers[old_id]
         self.assertEqual(old_holder.last_desired_total, 3)
@@ -408,8 +413,8 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         """A source cannot replace its registration with an ID owned by another source."""
         first_id = WorkerManagerID(b"first")
         second_id = WorkerManagerID(b"second")
-        self.scaling_policy.get_scaling_commands.return_value = []
-        self.worker_controller.get_workers_by_manager_id.return_value = []
+        self.scaling_policy.get_scaling_commands.return_value = list[WorkerManagerCommand]()
+        self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         await self.controller.on_heartbeat(b"first-src", _create_worker_manager_heartbeat(first_id))
         await self.controller.on_heartbeat(b"second-src", _create_worker_manager_heartbeat(second_id))
         holders = self.controller._managers.copy()
@@ -430,8 +435,8 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
     async def test_heartbeat_age_ignores_wall_clock_jumps(self) -> None:
         """Heartbeat timestamps and reported durations use monotonic seconds despite wall-clock jumps."""
         manager_id = WorkerManagerID(b"mgr-id")
-        self.scaling_policy.get_scaling_commands.return_value = []
-        self.worker_controller.get_workers_by_manager_id.return_value = []
+        self.scaling_policy.get_scaling_commands.return_value = list[WorkerManagerCommand]()
+        self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
 
         with patch("scaler.scheduler.controllers.worker_manager_controller.time") as clock:
             clock.monotonic.return_value = 1000.0
@@ -489,7 +494,7 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         self.scaling_policy.get_scaling_commands.return_value = [
             build_set_desired_command([({}, 2), ({"gpu": -1}, 4), ({"cpu": -1}, 3)])
         ]
-        self.worker_controller.get_workers_by_manager_id.return_value = []
+        self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
 
         await self.controller.on_heartbeat(source, heartbeat)
         status = self.controller.get_status()
@@ -506,8 +511,8 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         task_controller = MagicMock()
         task_ids = [TaskID.generate_task_id() for _ in range(5)]
         task_controller._task_id_to_task = {task_id: _create_mock_task(task_id, {}) for task_id in task_ids}
-        self.worker_controller._worker_alive_since = {}
-        self.worker_controller.get_workers_by_manager_id.return_value = []
+        self.worker_controller._worker_alive_since = dict[WorkerID, Tuple[float, WorkerHeartbeat]]()
+        self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         controller.register(binder, task_controller, self.worker_controller)
 
         for advertised_max, desired in ((NO_LIMIT, 1), (0, 0), (3, 1), (NO_LIMIT, 1)):
@@ -563,11 +568,13 @@ class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
             for workers in workers_by_manager.values()
             for worker_id, draining in workers.items()
         }
-        worker_controller.get_workers_by_manager_id.side_effect = lambda manager_id: [
-            WorkerID(worker_id) for worker_id in workers_by_manager[manager_id]
-        ]
+
+        def get_workers_by_manager_id(manager_id: WorkerManagerID) -> List[WorkerID]:
+            return [WorkerID(worker_id) for worker_id in workers_by_manager[manager_id]]
+
+        worker_controller.get_workers_by_manager_id.side_effect = get_workers_by_manager_id
         task_controller = MagicMock()
-        task_controller._task_id_to_task = {}
+        task_controller._task_id_to_task = dict[TaskID, Task]()
         binder = AsyncMock()
         controller.register(binder, task_controller, worker_controller)
 
@@ -586,7 +593,7 @@ class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.taskConcurrency, 1)
 
 
-def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
+def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,
@@ -598,7 +605,9 @@ def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
     )
 
 
-def _create_mock_worker_heartbeat(capabilities: dict, queued_tasks: int = 0, draining: bool = False) -> WorkerHeartbeat:
+def _create_mock_worker_heartbeat(
+    capabilities: Dict[str, int], queued_tasks: int = 0, draining: bool = False
+) -> WorkerHeartbeat:
     return WorkerHeartbeat(
         agent=Resource(cpu=1, rss=1000000),
         rssFree=500000,

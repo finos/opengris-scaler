@@ -1,12 +1,15 @@
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 
 class TestProtected(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

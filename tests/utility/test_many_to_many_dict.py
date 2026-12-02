@@ -1,9 +1,12 @@
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.many_to_many_dict import ManyToManyDict
 
 
 class TestManyToManyDict(unittest.TestCase):
+    @override
     def setUp(self):
         self._dict = ManyToManyDict[str, int]()
 

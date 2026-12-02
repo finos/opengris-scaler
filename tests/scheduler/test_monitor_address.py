@@ -4,6 +4,8 @@ import unittest
 from typing import Optional
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.config.common.security import SecurityConfig
 from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET
@@ -22,6 +24,7 @@ STARTUP_TIMEOUT_SECONDS = 10
 
 
 class TestDefaultMonitorAddress(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

@@ -3,6 +3,8 @@ import socket
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import (
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -25,6 +27,7 @@ from tests.utility.utility import logging_test_name
 
 
 class TestDeathTimeout(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

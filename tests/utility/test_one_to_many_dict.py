@@ -1,9 +1,12 @@
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.one_to_many_dict import OneToManyDict
 
 
 class TestOneToManyDict(unittest.TestCase):
+    @override
     def setUp(self):
         # Create an instance of OneToManyDict before each test
         self._dict: OneToManyDict[object, object] = OneToManyDict()

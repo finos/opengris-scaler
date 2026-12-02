@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from typing import List, Tuple
+from typing import Any, Coroutine, List, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.io.utility import deserialize, serialize
@@ -11,7 +11,7 @@ from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import ClientID, TaskID
 
 
-def _run(coro):
+def _run(coro: Coroutine[Any, Any, None]) -> None:
     return asyncio.new_event_loop().run_until_complete(coro)
 
 
@@ -69,7 +69,11 @@ class TestClientControllerShutdown(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_drains_every_worker_manager_before_quitting(self) -> None:
         """A cluster shutdown tells every manager to shut down, and quits when the last manager reports it is gone."""
         config_controller = MagicMock()
-        config_controller.get_config.side_effect = lambda path: False if path == "protected" else MagicMock()
+
+        def get_config(path: str) -> Any:
+            return False if path == "protected" else MagicMock()
+
+        config_controller.get_config.side_effect = get_config
         worker_manager_controller = WorkerManagerController(config_controller, MagicMock())
         binder = AsyncMock()
         worker_manager_controller.register(binder, MagicMock(), MagicMock())

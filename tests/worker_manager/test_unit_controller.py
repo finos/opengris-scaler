@@ -3,6 +3,8 @@ import unittest
 from typing import Dict, List, Set
 from unittest.mock import patch
 
+from typing_extensions import override
+
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
@@ -74,6 +76,7 @@ class _FakeProvisioner(UnitProvisioner):
 
 
 class TestUnitController(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

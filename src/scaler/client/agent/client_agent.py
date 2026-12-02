@@ -5,6 +5,8 @@ import sys
 import threading
 from typing import Any, Callable, Coroutine, Optional, TypeVar
 
+from typing_extensions import override
+
 from scaler.client.agent.disconnect_manager import ClientDisconnectManager
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.agent.heartbeat_manager import ClientHeartbeatManager
@@ -129,6 +131,7 @@ class ClientAgent(threading.Thread):
         )
         self._heartbeat_manager.register(connector_external=self._connector_external)
 
+    @override
     def run(self):
         run_task_forever(asyncio.new_event_loop(), self._run())
 

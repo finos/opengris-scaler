@@ -8,9 +8,10 @@ import time
 import unittest
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_futures
-from typing import List
+from typing import Any, List
 
 import psutil
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import DEFAULT_LOAD_BALANCE_SECONDS
@@ -53,6 +54,7 @@ def _wait_for_log_marker(log_path: str, marker: str, timeout_seconds: float) -> 
 
 
 class TestBalance(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -137,7 +139,7 @@ class TestBalance(unittest.TestCase):
         client = Client(address=address)
         second_manager_process = None
         try:
-            futures: List[Future] = [
+            futures: List[Future[Any]] = [
                 client.submit(sleep_and_return_pid, TASK_SLEEP_SECONDS),
                 client.submit(sleep_and_return_pid, TASK_SLEEP_SECONDS),
             ]
@@ -248,7 +250,7 @@ class TestBalance(unittest.TestCase):
         client = Client(address=address)
         second_manager_process = None
         try:
-            futures: List[Future] = [
+            futures: List[Future[Any]] = [
                 client.submit_verbose(sleep_and_return_pid, (TASK_SLEEP_SECONDS,), {}, capabilities=CAPABILITIES),
                 client.submit_verbose(sleep_and_return_pid, (TASK_SLEEP_SECONDS,), {}, capabilities=CAPABILITIES),
             ]

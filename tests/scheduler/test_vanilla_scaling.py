@@ -1,7 +1,9 @@
 import unittest
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat
+from typing_extensions import override
+
+from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.vanilla import (
@@ -19,11 +21,19 @@ from scaler.utility.logging.utility import setup_logger
 class TestVanillaScalingPolicy(unittest.TestCase):
     """Unit tests for VanillaScalingPolicy declarative emission."""
 
+    @override
     def setUp(self):
         setup_logger()
         self.policy = VanillaScalingPolicy({})
 
-    def _single_request(self, tasks, workers, manager_id, managed, max_task_concurrency=10):
+    def _single_request(
+        self,
+        tasks: Dict[TaskID, Task],
+        workers: Dict[WorkerID, WorkerHeartbeat],
+        manager_id: WorkerManagerID,
+        managed: List[WorkerID],
+        max_task_concurrency: int = 10,
+    ) -> WorkerManagerCommand.DesiredTaskConcurrencyRequest:
         info = _create_worker_manager_info(manager_id, max_task_concurrency, worker_count=len(managed))
         commands = self.policy.get_scaling_commands(
             worker_manager_id=manager_id, cluster_state=build_cluster_state(tasks, workers, {manager_id: info})
@@ -189,6 +199,7 @@ class TestFloorHeldWorkerCount(unittest.TestCase):
 class TestVanillaBounds(unittest.TestCase):
     """Bounds reach a manager through the policy and the scaling string."""
 
+    @override
     def setUp(self):
         setup_logger()
 
@@ -246,6 +257,7 @@ class TestVanillaBounds(unittest.TestCase):
 class TestVanillaDeclarativeEquivalents(unittest.TestCase):
     """Declarative equivalents of the master-branch vanilla shutdown tests."""
 
+    @override
     def setUp(self):
         setup_logger()
         self.policy = VanillaScalingPolicy({})
@@ -303,7 +315,7 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
         self.assertEqual(requests[0].taskConcurrency, 5)
 
 
-def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
+def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,
@@ -315,7 +327,9 @@ def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
     )
 
 
-def _create_mock_worker_heartbeat(capabilities: dict, queued_tasks: int = 0, draining: bool = False) -> WorkerHeartbeat:
+def _create_mock_worker_heartbeat(
+    capabilities: Dict[str, int], queued_tasks: int = 0, draining: bool = False
+) -> WorkerHeartbeat:
     return WorkerHeartbeat(
         agent=Resource(cpu=1, rss=1000000),
         rssFree=500000,

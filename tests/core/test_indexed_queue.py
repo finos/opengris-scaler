@@ -1,6 +1,8 @@
 import unittest
 from typing import NoReturn
 
+from typing_extensions import override
+
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.queues.indexed_queue import IndexedQueue
 from tests.utility.utility import logging_test_name
@@ -13,6 +15,7 @@ def _iterate_indexed_queue(queue: IndexedQueue[int]) -> NoReturn:
 
 
 class TestIndexedQueue(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

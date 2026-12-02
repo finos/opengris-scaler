@@ -1,6 +1,8 @@
 import unittest
 from typing import Callable, List
 
+from typing_extensions import override
+
 from scaler.protocol.capnp import Task
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
 from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocatePolicy
@@ -26,6 +28,7 @@ def _task(name: str) -> Task:
 
 
 class TestAllocatePolicyDrain(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

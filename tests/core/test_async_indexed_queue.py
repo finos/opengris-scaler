@@ -1,12 +1,15 @@
 import asyncio
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.queues.async_indexed_queue import AsyncIndexedQueue
 from tests.utility.utility import logging_test_name
 
 
 class TestAsyncIndexedQueue(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

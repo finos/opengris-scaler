@@ -1,6 +1,8 @@
 import pathlib
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.security import SecurityConfig
 from scaler.utility.logging.utility import setup_logger
@@ -17,6 +19,7 @@ def increment(value: int) -> int:
 
 
 class TestClientTLS(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -30,6 +33,7 @@ class TestClientTLS(unittest.TestCase):
         )
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 

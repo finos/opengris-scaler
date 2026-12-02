@@ -27,7 +27,7 @@ class YMQAsyncBinder(AsyncBinder):
         self._received: Dict[str, int] = defaultdict(lambda: 0)
         self._sent: Dict[str, int] = defaultdict(lambda: 0)
 
-        self._pending_tasks: Set[asyncio.Task] = set()
+        self._pending_tasks: Set[asyncio.Task[None]] = set()
 
     def __del__(self):
         self.destroy()
@@ -60,16 +60,18 @@ class YMQAsyncBinder(AsyncBinder):
     async def routine(self):
         assert self._socket is not None
         ymq_msg = await self._socket.recv_message()
-        assert ymq_msg.address is not None and ymq_msg.address.data is not None
+        assert ymq_msg.address is not None
+        source, payload = ymq_msg.address.data, ymq_msg.payload.data
+        assert source is not None and payload is not None
 
-        message: Optional[BaseMessage] = deserialize(ymq_msg.payload.data)
+        message: Optional[BaseMessage] = deserialize(payload)
         if message is None:
-            logger.error(f"received unknown message from {ymq_msg.address.data!r}: {ymq_msg.payload.data!r}")
+            logger.error(f"received unknown message from {source!r}: {payload!r}")
             return
 
         self.__count_received(message.__class__.__name__)
         try:
-            await self._callback(ymq_msg.address.data, message)
+            await self._callback(source, message)
         except ConnectorSocketClosedByRemoteEndError:
             # The callback (e.g. on_heartbeat -> binder.send echo) tried to reply to a peer that
             # had already disconnected by the time Python caught up on libuv-buffered messages.

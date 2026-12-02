@@ -1,10 +1,12 @@
 import asyncio
 import unittest
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
+
+from typing_extensions import override
 
 from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat
+from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand
 from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -21,15 +23,15 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, Wor
 from scaler.utility.logging.utility import setup_logger
 
 
-def _generic_request(command):
+def _generic_request(command: WorkerManagerCommand) -> WorkerManagerCommand.DesiredTaskConcurrencyRequest:
     """Return the empty-capabilities (generic) DesiredTaskConcurrencyRequest from a command."""
     for r in command.setDesiredTaskConcurrencyRequests:
         if not capabilities_to_dict(r.capabilities):
             return r
-    return None
+    raise AssertionError("the command has no generic DesiredTaskConcurrencyRequest")
 
 
-def _capability_requests(command):
+def _capability_requests(command: WorkerManagerCommand) -> List[Tuple[Dict[str, int], int]]:
     """Return only capability-bearing requests as (caps_dict, taskConcurrency) tuples."""
     return [
         (capabilities_to_dict(r.capabilities), r.taskConcurrency)
@@ -41,6 +43,7 @@ def _capability_requests(command):
 class TestWaterfallScalingPolicy(unittest.TestCase):
     """Unit tests for declarative WaterfallScalingPolicy emission."""
 
+    @override
     def setUp(self):
         setup_logger()
         self.manager_id_a = WorkerManagerID(b"manager_a")
@@ -448,6 +451,7 @@ class TestDrainOrder(unittest.TestCase):
 class TestWaterfallFloor(unittest.TestCase):
     """The floor reaches a manager through the policy's heartbeat and snapshot handling."""
 
+    @override
     def setUp(self):
         setup_logger()
 
@@ -503,6 +507,7 @@ class TestWaterfallFloor(unittest.TestCase):
 class TestWaterfallCapabilities(unittest.TestCase):
     """Capability-aware declarative emission for WaterfallScalingPolicy."""
 
+    @override
     def setUp(self):
         setup_logger()
 
@@ -670,6 +675,7 @@ class TestWaterfallCapabilities(unittest.TestCase):
 class TestWaterfallConfigParsing(unittest.TestCase):
     """Unit tests for waterfall config parsing via create_policies() factory."""
 
+    @override
     def setUp(self):
         setup_logger()
         # EvenLoadAllocatePolicy creates an AsyncPriorityQueue which requires an event loop.
@@ -791,6 +797,7 @@ class TestWaterfallConfigParsing(unittest.TestCase):
 class TestWaterfallAllocationWithCapabilities(unittest.TestCase):
     """Tests that the waterfall allocation policy respects task capabilities."""
 
+    @override
     def setUp(self):
         setup_logger()
         try:

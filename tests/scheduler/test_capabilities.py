@@ -3,6 +3,8 @@ import unittest
 from concurrent.futures import TimeoutError
 from typing import Dict
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
@@ -30,6 +32,7 @@ def task_capabilities() -> Dict[str, int]:
 
 
 class TestCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -41,6 +44,7 @@ class TestCapabilities(unittest.TestCase):
         )
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 
@@ -143,6 +147,7 @@ class TestCapabilities(unittest.TestCase):
 
 
 class TestWorkerReceivesCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -153,6 +158,7 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 

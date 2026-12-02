@@ -4,6 +4,7 @@ import unittest
 from typing import List
 
 import psutil
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
@@ -44,6 +45,7 @@ def _is_resource_tracker(process: psutil.Process) -> bool:
 
 
 class TestClusterShutdown(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

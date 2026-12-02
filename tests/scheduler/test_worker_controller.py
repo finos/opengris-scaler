@@ -1,11 +1,14 @@
 import asyncio
 import time
 import unittest
+from typing import Any, Coroutine
 from unittest.mock import AsyncMock, MagicMock
+
+from typing_extensions import override
 
 from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
-from scaler.protocol.capnp import Task, WorkerDisconnectNotification, WorkerHeartbeat
+from scaler.protocol.capnp import BaseMessage, Task, WorkerDisconnectNotification, WorkerHeartbeat
 from scaler.scheduler.controllers.mixins import ConfigController, TaskController
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
@@ -28,6 +31,7 @@ def _received_heartbeat(draining: bool) -> WorkerHeartbeat:
 
 
 class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -69,13 +73,14 @@ class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTes
 
 
 class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
         config_controller = MagicMock(spec=ConfigController)
         self.allocation_policy = MagicMock(spec=TaskAllocatePolicy)
-        self.allocation_policy.remove_worker.return_value = []
+        self.allocation_policy.remove_worker.return_value = list[TaskID]()
 
         self.controller = VanillaWorkerController(config_controller, self.allocation_policy)
 
@@ -121,7 +126,7 @@ class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsync
         self.task_controller.on_worker_disconnect.assert_awaited_once_with(_TASK_ID, _WORKER_ID)
 
 
-def _run(coro):
+def _run(coro: Coroutine[Any, Any, None]) -> None:
     return asyncio.new_event_loop().run_until_complete(coro)
 
 
@@ -131,15 +136,15 @@ class _DeadableBinder:
     def __init__(self):
         self.dead = set()
 
-    async def send(self, to, message, *, detached: bool = True):
-        if WorkerID(bytes(to)) in self.dead:
+    async def send(self, to: bytes, message: BaseMessage, *, detached: bool = True) -> None:
+        if WorkerID(to) in self.dead:
             raise ConnectorSocketClosedByRemoteEndError(
                 ErrorCode.ConnectorSocketClosedByRemoteEnd, "worker socket closed by remote end"
             )
 
 
 class _NullMonitor:
-    async def send(self, message):
+    async def send(self, message: BaseMessage) -> None:
         return None
 
 
@@ -168,7 +173,11 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
 
     def test_mass_eviction_is_handled_without_crashing(self):
         config = MagicMock()
-        config.get_config.side_effect = lambda key: 0 if key == "worker_timeout_seconds" else MagicMock()
+
+        def get_config(key: str) -> Any:
+            return 0 if key == "worker_timeout_seconds" else MagicMock()
+
+        config.get_config.side_effect = get_config
         allocation_policy, _ = create_policies("simple", "allocate=capability; scaling=vanilla")
         worker_controller = VanillaWorkerController(config, allocation_policy)
         task_controller = VanillaTaskController(config)

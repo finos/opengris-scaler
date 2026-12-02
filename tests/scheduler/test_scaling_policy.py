@@ -1,6 +1,8 @@
 import unittest
 from typing import Dict, Optional
 
+from typing_extensions import override
+
 from scaler.config.constants import NO_LIMIT
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
@@ -23,7 +25,7 @@ def _cluster_state(
     task_count: int,
     worker_count: int,
     managers: Dict[WorkerManagerID, WorkerManagerInfo],
-    capabilities: Optional[dict] = None,
+    capabilities: Optional[Dict[str, int]] = None,
 ) -> ClusterState:
     capset = frozenset(capabilities or {})
     return ClusterState(
@@ -44,6 +46,7 @@ class TestVanillaScalingPolicyLogging(unittest.TestCase):
     would bury everything else.
     """
 
+    @override
     def setUp(self) -> None:
         self.policy = VanillaScalingPolicy({})
         self.workers = [WorkerID(b"worker")]
@@ -74,11 +77,12 @@ class TestVanillaScalingPolicyLogging(unittest.TestCase):
 class TestCapabilityScalingPolicyLogging(unittest.TestCase):
     """A capability policy that never scales has to be diagnosable from what it asked for."""
 
+    @override
     def setUp(self) -> None:
         self.policy = CapabilityScalingPolicy()
         self.workers = [WorkerID(b"worker")]
 
-    def __decide(self, capabilities: dict, task_count: int) -> None:
+    def __decide(self, capabilities: Dict[str, int], task_count: int) -> None:
         cluster_state = _cluster_state(task_count, 0, {MANAGER_ID: _info(worker_count=len(self.workers))}, capabilities)
         self.policy.get_scaling_commands(worker_manager_id=MANAGER_ID, cluster_state=cluster_state)
 
@@ -115,7 +119,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
     """
 
     @staticmethod
-    def _infos(*manager_ids: WorkerManagerID) -> dict:
+    def _infos(*manager_ids: WorkerManagerID) -> Dict[WorkerManagerID, WorkerManagerInfo]:
         return {manager_id: _info(manager_id) for manager_id in manager_ids}
 
     def test_vanilla_forgets_a_manager_the_scheduler_no_longer_knows(self):

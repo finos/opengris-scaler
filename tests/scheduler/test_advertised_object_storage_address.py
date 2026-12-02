@@ -1,6 +1,8 @@
 import multiprocessing
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client
 from scaler.cluster.combo import _run_native_worker_manager
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
@@ -31,6 +33,7 @@ TASK_TIMEOUT_SECONDS = 30
 
 
 class TestAdvertisedObjectStorageAddress(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

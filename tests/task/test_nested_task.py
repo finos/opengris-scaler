@@ -1,5 +1,7 @@
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
@@ -10,12 +12,14 @@ assert N_TASKS >= N_WORKERS
 
 
 class TestNestedTask(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.cluster = SchedulerClusterCombo(n_workers=N_WORKERS, event_loop="builtin")
         self.address = self.cluster.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.cluster.shutdown()
 

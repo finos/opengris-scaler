@@ -108,7 +108,7 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertNotIn(manager_id, state.managers)
 
 
-def _create_mock_task(capabilities: dict) -> Task:
+def _create_mock_task(capabilities: Dict[str, int]) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=TaskID.generate_task_id(),

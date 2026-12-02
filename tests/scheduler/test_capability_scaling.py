@@ -1,7 +1,9 @@
 import unittest
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
-from scaler.protocol.capnp import Task
+from typing_extensions import override
+
+from scaler.protocol.capnp import Task, WorkerHeartbeat, WorkerManagerCommand
 from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -13,11 +15,20 @@ from scaler.utility.logging.utility import setup_logger
 class TestCapabilityScalingPolicy(unittest.TestCase):
     """Unit tests for CapabilityScalingPolicy declarative emission."""
 
+    @override
     def setUp(self):
         setup_logger()
         self.policy = CapabilityScalingPolicy()
 
-    def _commands(self, tasks, workers, manager_id, managed, max_task_concurrency=10, capabilities=None):
+    def _commands(
+        self,
+        tasks: Dict[TaskID, Task],
+        workers: Dict[WorkerID, WorkerHeartbeat],
+        manager_id: WorkerManagerID,
+        managed: List[WorkerID],
+        max_task_concurrency: int = 10,
+        capabilities: Optional[Dict[str, int]] = None,
+    ) -> WorkerManagerCommand:
         info = _create_worker_manager_info(manager_id, max_task_concurrency, capabilities, worker_count=len(managed))
         commands = self.policy.get_scaling_commands(
             worker_manager_id=manager_id, cluster_state=build_cluster_state(tasks, workers, {manager_id: info})
@@ -125,6 +136,7 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
 class TestCapabilityDeclarativeEquivalents(unittest.TestCase):
     """Declarative equivalents of the master-branch capability shutdown tests."""
 
+    @override
     def setUp(self):
         setup_logger()
         self.policy = CapabilityScalingPolicy()
@@ -147,7 +159,7 @@ class TestCapabilityDeclarativeEquivalents(unittest.TestCase):
         self.assertEqual(list(commands[0].setDesiredTaskConcurrencyRequests), [])
 
 
-def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
+def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,

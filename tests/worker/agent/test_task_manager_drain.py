@@ -3,6 +3,8 @@ import unittest
 from typing import List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
+from typing_extensions import override
+
 from scaler.protocol.capnp import Task, TaskCancel
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
@@ -27,6 +29,7 @@ def _task(name: str, priority: int = LOW_PRIORITY) -> Task:
 
 
 class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         self.started: List[TaskID] = []
         self.resumed: List[TaskID] = []
@@ -58,7 +61,7 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
     async def __routine(self) -> None:
         await asyncio.wait_for(self.task_manager.routine(), ROUTINE_TIMEOUT_SECONDS)
 
-    def __start_routine(self) -> asyncio.Task:
+    def __start_routine(self) -> asyncio.Task[None]:
         routine = asyncio.ensure_future(self.task_manager.routine())
         self.addCleanup(routine.cancel)
         return routine
@@ -98,7 +101,10 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
         self.task_manager.drain()
         self.on_drained.assert_not_called()
 
-        self.connector.send.side_effect = lambda *args, **kwargs: self.on_drained.assert_not_called()
+        def check_not_drained(*args: object, **kwargs: object) -> None:
+            self.on_drained.assert_not_called()
+
+        self.connector.send.side_effect = check_not_drained
         await self.task_manager.on_task_result(MagicMock(taskId=running.taskId))
         self.connector.send.assert_called_once()
         self.on_drained.assert_called_once_with()

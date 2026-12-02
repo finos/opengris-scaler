@@ -6,6 +6,8 @@ It takes its worker's address only when it takes its worker's scheduler too.
 import unittest
 from typing import Optional
 
+from typing_extensions import override
+
 from scaler.client.client import Client
 from scaler.config.types.address import AddressConfig
 from scaler.worker.agent.processor.processor import _current_processor
@@ -29,6 +31,7 @@ class _FakeProcessor:
 
 
 class TestNestedClientAddresses(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self._token = _current_processor.set(_FakeProcessor("tcp://storage.inside:6379"))
         self.addCleanup(_current_processor.reset, self._token)

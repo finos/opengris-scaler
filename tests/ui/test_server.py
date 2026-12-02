@@ -11,7 +11,9 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
+
+from typing_extensions import override
 
 from scaler.config.section.webgui import WebGUIConfig
 from scaler.config.types.address import AddressConfig
@@ -21,6 +23,7 @@ from scaler.utility.network_util import OS_PICKED_PORT
 
 
 class TestWebGUIServer(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         config = WebGUIConfig(monitor_address=AddressConfig.from_string("tcp://127.0.0.1:6380"))
         self.app = WebUIApp(config)
@@ -29,6 +32,7 @@ class TestWebGUIServer(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    @override
     def tearDown(self) -> None:
         self.server.shutdown()
         self.server.server_close()
@@ -109,11 +113,12 @@ class TestWebGUIServer(unittest.TestCase):
         with urllib.request.urlopen(f"{self.base}/events", timeout=10) as stream:
             browser_id = self.__next_event(stream)["browser_id"]
 
-            for body in (
+            malformed_bodies: Tuple[Dict[str, Any], ...] = (
                 {"browser_id": browser_id, "view": {"workers_page": "not-a-number"}},
                 {"browser_id": browser_id, "settings": {"stream_window": []}},
                 {"browser_id": "not-a-number"},
-            ):
+            )
+            for body in malformed_bodies:
                 with self.assertRaises(urllib.error.HTTPError) as raised:
                     self.__post_view(body)
                 self.assertEqual(raised.exception.code, 400)

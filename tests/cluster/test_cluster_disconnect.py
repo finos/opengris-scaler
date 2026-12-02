@@ -5,6 +5,9 @@ import sys
 import time
 import unittest
 from concurrent.futures import CancelledError, TimeoutError
+from typing import List
+
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
@@ -69,12 +72,14 @@ def _build_worker_manager(combo: SchedulerClusterCombo, manager_id: str) -> Nati
 
 
 class TestClusterDisconnect(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
         pass
@@ -128,6 +133,7 @@ class TestClusterDisconnect(unittest.TestCase):
     "graceful shutdown via SIGINT is POSIX-only.",
 )
 class TestGracefulWorkerShutdown(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -136,8 +142,9 @@ class TestGracefulWorkerShutdown(unittest.TestCase):
         )
         self.address = self.combo.get_address()
         self.client = Client(self.address)
-        self._manager_processes: list = []
+        self._manager_processes: List[multiprocessing.Process] = []
 
+    @override
     def tearDown(self) -> None:
         for proc in self._manager_processes:
             if proc.is_alive():

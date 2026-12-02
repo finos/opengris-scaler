@@ -4,7 +4,9 @@ import multiprocessing
 import signal
 import sys
 from collections import deque
-from typing import Callable, Dict, Optional
+from typing import Callable, Deque, Dict, Optional
+
+from typing_extensions import override
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
@@ -93,12 +95,13 @@ class WorkerProcess(_SpawnProcess):
         self._heartbeat_manager: HeartbeatManager
 
         self._heartbeat_received: bool = False
-        self._backoff_message_queue: deque = deque()
+        self._backoff_message_queue: Deque[BaseMessage] = deque()
 
     @property
     def identity(self) -> WorkerID:
         return self._ident
 
+    @override
     def run(self) -> None:
         self._loop = asyncio.new_event_loop()
         exit_code = run_task_forever(self._loop, self._run(), cleanup_callback=self._cleanup)

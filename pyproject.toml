@@ -24,7 +24,7 @@ dependencies = [
     "psutil==7.2.2; sys_platform != 'emscripten'",
     "sortedcontainers==2.4.0",
     "tblib",
-    "typing-extensions",
+    "typing-extensions>=4.6",
 ]
 
 [project.optional-dependencies]
@@ -149,17 +149,18 @@ cmake.define.CMAKE_CXX_COMPILER = ""
 python-version = "3.11"
 # src holds scaler, the root holds the tests package
 search-path = ["src", "."]
-project-excludes = ["benchmarks", "docs", "scripts", "**/*object_storage*", "**/*.ipynb"]
-preset = "legacy"
-check-unannotated-defs = true
+# the notebooks hold 1262 strict errors
+project-excludes = ["**/*.ipynb"]
+preset = "strict"
 ignore-missing-imports = ["*"]
+# packages that ship no types, like psutil, read as Any
+replace-untyped-imports-with-any = ["*"]
 # scaler.compat.ray replaces ray's API at runtime, so ray's own types do not describe the calls that run
 replace-imports-with-any = ["ray", "ray.*"]
 
 [tool.pyrefly.errors]
-# psutil ships no type information
+# replace-untyped-imports-with-any reads those packages as Any on purpose
 untyped-import = "ignore"
-unused-ignore = "error"
 unused-type-ignore = "error"
 
 [tool.ruff]
