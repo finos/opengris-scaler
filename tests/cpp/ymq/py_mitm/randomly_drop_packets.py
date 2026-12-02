@@ -3,25 +3,15 @@ This MITM drops a % of packets
 """
 
 import random
-from typing import Optional
+from typing import Optional, Set, Tuple
 
-from tests.cpp.ymq.py_mitm.mitm_types import IP, MITM, MITMInterface, TCPConnection
+from tests.cpp.ymq.py_mitm.mitm_types import IP, MITM, TCP, MITMInterface, TCPConnection
 
 
 class RandomlyDropPacketsMITM(MITM):
     def __init__(self, drop_percentage: str):
         self._drop_percentage = float(drop_percentage)
-        self._consecutive_drop_limit = 2
-        self._client_consecutive_drops = 0
-        self._server_consecutive_drops = 0
-
-    @property
-    def can_drop_client(self) -> bool:
-        return self._client_consecutive_drops < self._consecutive_drop_limit
-
-    @property
-    def can_drop_server(self) -> bool:
-        return self._server_consecutive_drops < self._consecutive_drop_limit
+        self._dropped_segments: Set[Tuple[int, int]] = set()
 
     def proxy(
         self,
@@ -31,20 +21,14 @@ class RandomlyDropPacketsMITM(MITM):
         client_conn: Optional[TCPConnection],
         server_conn: TCPConnection,
     ) -> bool:
-        drop = random.random() < self._drop_percentage
+        # never the same segment twice: TCP doubles its wait at each loss, so repeats can outlast the test's time limit
+        segment = (sender.remote_port, pkt[TCP].seq)
+        if segment not in self._dropped_segments and random.random() < self._drop_percentage:
+            self._dropped_segments.add(segment)
+            return False
 
         if sender == client_conn or client_conn is None:
-            if self.can_drop_client and drop:
-                self._client_consecutive_drops += 1
-                return False
-
-            self._client_consecutive_drops = 0
             interface.send(server_conn.rewrite(pkt))
         elif sender == server_conn:
-            if self.can_drop_server and drop:
-                self._server_consecutive_drops += 1
-                return False
-
-            self._server_consecutive_drops == 0
             interface.send(client_conn.rewrite(pkt))
         return True
