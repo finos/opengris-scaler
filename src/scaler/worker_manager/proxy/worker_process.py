@@ -318,11 +318,11 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             create_async_loop_routine(self._execution_backend.routine, 0),
             create_async_loop_routine(self._task_manager.routine, 0),
             create_async_loop_routine(self._task_manager.upload_results, 0),
-            *relay_routines(self._connector_external),
+            *relay_routines(self._connector_manager),
         )
 
     async def __teardown(self) -> None:
-        await send_remaining_telemetry(self._connector_external)  # ahead of the exit notification, on the same socket
+        await send_remaining_telemetry(self._connector_manager)  # ahead of the exit notification, on the same socket
         await self.__notify_of_exit()
 
     def __register_signal(self) -> None:
