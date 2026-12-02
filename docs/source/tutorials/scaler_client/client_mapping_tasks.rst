@@ -22,6 +22,9 @@ When to choose each API:
 * Use :py:func:`~Client.map()` when arguments come from one or more parallel iterables.
 * Use :py:func:`~Client.starmap()` when each task input is a prebuilt argument tuple.
 
+Both return the results as a list, in the order of the inputs.
+When a task fails, both raise its exception and cancel their other tasks, as ``concurrent.futures.Executor.map()`` does.
+
 Re-sending a mutated argument
 -----------------------------
 

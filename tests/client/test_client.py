@@ -260,6 +260,21 @@ class TestClient(unittest.TestCase):
             self.assertEqual(client.map(noop, []), [])
             self.assertEqual(client.starmap(noop, []), [])
 
+    def test_failing_map_cancels_its_other_tasks(self) -> None:
+        """As with Executor.map(), a failed map() leaves its workers free and its client connected."""
+        long_task_seconds = 60
+
+        def fail_or_sleep(sec: int) -> None:
+            if sec == 0:
+                raise ValueError("this task fails at once")
+            time.sleep(sec)
+
+        with Client(self.address) as client:
+            with self.assertRaises(ValueError):
+                client.map(fail_or_sleep, [0, *([long_task_seconds] * self._workers * 2)])
+
+            self.assertEqual(client.submit(noop, 1).result(timeout=long_task_seconds / 2), 1)
+
     def test_more_tasks(self) -> None:
         def func(a: int) -> int:
             time.sleep(random.randint(1, 10))

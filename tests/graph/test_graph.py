@@ -120,6 +120,9 @@ class TestGraph(unittest.TestCase):
             with ScopedLogger("test graph node fail"), self.assertRaises(ValueError):
                 client.get(graph, ["e"])
 
+            with ScopedLogger("test client stays connected"):
+                self.assertEqual(client.get({"a": 2, "b": (inc, "a")}, ["b"]), {"b": 3})
+
     def test_graph_fail_2(self) -> None:
         # fmt: off
         graph = {

@@ -4,6 +4,7 @@ import logging
 import sys
 import threading
 from collections import Counter
+from contextlib import suppress
 from types import TracebackType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
@@ -376,13 +377,13 @@ class Client:
             self._connector_agent.send(task)
 
         try:
-            results = [future.result() for _, future in submissions]
-        except Exception as e:
-            logger.exception(f"Error occured during scaler client.starmap:\n{e}")
-            self.disconnect()
-            raise e
-
-        return results
+            return [future.result() for _, future in submissions]
+        except BaseException:
+            # As Executor.map() does: nobody can read the other results anymore. Nobody needs the scheduler's answers.
+            for _, future in submissions:
+                with suppress(TimeoutError):
+                    future.cancel(timeout=0)
+            raise
 
     def get(
         self,
@@ -469,14 +470,7 @@ class Client:
             # just return futures
             return futures
 
-        try:
-            results = {k: v.result() for k, v in futures.items()}
-        except Exception as e:
-            logger.exception(f"error happened when do scaler client.get:\n{e}")
-            self.disconnect()
-            raise e
-
-        return results
+        return {key: future.result() for key, future in futures.items()}
 
     def send_object(self, obj: Any, name: Optional[str] = None) -> ObjectReference:
         """
