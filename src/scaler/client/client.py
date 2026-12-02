@@ -61,6 +61,7 @@ class Client:
     def __init__(
         self,
         address: Optional[str] = None,
+        *,
         profiling: bool = False,
         timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
@@ -251,6 +252,7 @@ class Client:
         fn: Callable[..., Any],
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
+        *,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
     ) -> ScalerFuture:
@@ -330,6 +332,7 @@ class Client:
         self,
         fn: Callable[..., _T],
         iterable: Iterable[Iterable[Any]],
+        *,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
     ) -> List[_T]:
@@ -390,6 +393,7 @@ class Client:
         self,
         graph: Mapping[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
         keys: List[str],
+        *,
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
