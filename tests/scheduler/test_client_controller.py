@@ -4,7 +4,7 @@ from typing import List, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.io.utility import deserialize, serialize
-from scaler.protocol.capnp import ClientDisconnect, TaskCancel, UnitShutdown, WorkerManagerHeartbeat
+from scaler.protocol.capnp import ClientDisconnect, TaskCancel, UnitCounts, UnitShutdown, WorkerManagerHeartbeat
 from scaler.scheduler.controllers.client_controller import VanillaClientController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.utility.exceptions import ClientShutdownException
@@ -122,7 +122,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         heartbeat = deserialize(
             serialize(
                 WorkerManagerHeartbeat(
-                    maxTaskConcurrency=4, workerManagerID=b"manager", activeUnits=2, pendingUnits=1, drainingUnits=3
+                    maxTaskConcurrency=4, workerManagerID=b"manager", units=UnitCounts(active=2, pending=1, draining=3)
                 )
             )
         )
@@ -130,4 +130,4 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         await worker_manager_controller.on_heartbeat(b"source", heartbeat)
 
         (detail,) = worker_manager_controller.get_status().workerManagerDetails
-        self.assertEqual((detail.activeUnits, detail.pendingUnits, detail.drainingUnits), (2, 1, 3))
+        self.assertEqual((detail.units.active, detail.units.pending, detail.units.draining), (2, 1, 3))

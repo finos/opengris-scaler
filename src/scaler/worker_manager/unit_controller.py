@@ -13,6 +13,7 @@ from scaler.config.constants import (
     WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS,
     WORKER_MANAGER_UNIT_STABLE_SECONDS,
 )
+from scaler.protocol.capnp import UnitCounts
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
@@ -44,9 +45,7 @@ class Unit:
 class UnitControllerStatus:
     active_task_concurrency: int
     assigned_tasks: int
-    active_units: int
-    pending_units: int
-    draining_units: int
+    units: UnitCounts
 
 
 class UnitController(Looper, Reporter):
@@ -157,9 +156,12 @@ class UnitController(Looper, Reporter):
         return UnitControllerStatus(
             active_task_concurrency=sum(unit.active_task_concurrency for unit in active),
             assigned_tasks=sum(unit.assigned_tasks for unit in self._units.values()),
-            active_units=len(active),
-            pending_units=len(self._units_in(UnitState.pending)),
-            draining_units=len(self._units_in(UnitState.draining)),
+            units=UnitCounts(
+                pending=len(self._units_in(UnitState.pending)),
+                active=len(active),
+                draining=len(self._units_in(UnitState.draining)),
+                stopping=len(self._units_in(UnitState.stopping, UnitState.destroying)),
+            ),
         )
 
     async def routine(self) -> None:

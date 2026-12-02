@@ -138,6 +138,12 @@ class WorkerStatus(CapnpStruct):
 class WorkerManagerStatus(CapnpStruct):
     workers: Any
 
+class UnitCounts(CapnpStruct):
+    pending: int
+    active: int
+    draining: int
+    stopping: int
+
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
         workerManagerID: WorkerManagerID
@@ -150,9 +156,7 @@ class ScalingManagerStatus(CapnpStruct):
         maxTaskConcurrency: int
         capabilities: str
         pendingWorkers: int
-        activeUnits: int
-        pendingUnits: int
-        drainingUnits: int
+        units: UnitCounts
 
     managedWorkers: Any
     workerManagerDetails: Any
@@ -255,9 +259,7 @@ class WorkerManagerHeartbeat(BaseMessage):
     workerManagerID: WorkerManagerID
     activeTaskConcurrency: int
     assignedTasks: int
-    activeUnits: int
-    pendingUnits: int
-    drainingUnits: int
+    units: UnitCounts
 
 class WorkerManagerHeartbeatEcho(BaseMessage): ...
 

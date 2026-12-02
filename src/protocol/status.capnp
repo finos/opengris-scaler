@@ -82,6 +82,14 @@ struct WorkerManagerStatus {
     workers @0 :List(WorkerStatus);
 }
 
+# The units of a worker manager by state: a unit is a worker, or a resource that runs a child manager.
+struct UnitCounts {
+    pending @0 :UInt32;   # created, no heartbeat yet
+    active @1 :UInt32;    # takes new tasks
+    draining @2 :UInt32;  # finishes its running tasks, takes no new one
+    stopping @3 :UInt32;  # being destroyed; a failed destroy retries
+}
+
 struct ScalingManagerStatus {
     managedWorkers @0 :List(Pair);
     workerManagerDetails @1 :List(WorkerManagerDetail);
@@ -100,10 +108,7 @@ struct ScalingManagerStatus {
         # Workers the scheduler has requested but that have not yet connected.
         # Computed each tick as max(0, total_requested - connected_count).
         pendingWorkers @5 :UInt32;
-        # Units as the manager reports them: a unit is a worker, or a resource that runs a child manager.
-        activeUnits @6 :UInt32;
-        pendingUnits @7 :UInt32;
-        drainingUnits @8 :UInt32;
+        units @6 :UnitCounts;  # as the manager reports them
     }
 }
 

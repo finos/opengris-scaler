@@ -62,6 +62,7 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModStatus, ProcessorStatus);
     REG_STRUCT(kModStatus, WorkerStatus);
     REG_STRUCT(kModStatus, WorkerManagerStatus);
+    REG_STRUCT(kModStatus, UnitCounts);
     REG_STRUCT(kModStatus, ScalingManagerStatus);
     REG_STRUCT(kModStatus, BinderStatus);
 

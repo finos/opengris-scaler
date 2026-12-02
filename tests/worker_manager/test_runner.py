@@ -14,6 +14,7 @@ from scaler.protocol.capnp import (
     Task,
     TaskCancel,
     TaskCapability,
+    UnitCounts,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -69,8 +70,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             workerManagerID=WorkerManagerID(unit_id.encode()),
             activeTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
             assignedTasks=assigned_tasks,
-            activeUnits=0,
-            pendingUnits=0,
+            units=UnitCounts(),
         )
         self.binder.send.reset_mock()
         await self.runner._on_receive_child(unit_id.encode(), deserialize(serialize(heartbeat)))

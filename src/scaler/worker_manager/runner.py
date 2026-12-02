@@ -128,9 +128,7 @@ class WorkerManagerRunner:
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,
-                activeUnits=status.active_units,
-                pendingUnits=status.pending_units,
-                drainingUnits=status.draining_units,
+                units=status.units,
             ),
             detached=True,
         )

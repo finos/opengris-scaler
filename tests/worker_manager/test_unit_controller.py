@@ -441,6 +441,19 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.controller._units, {})
         self.assertEqual(len(self.provisioner.destroyed), 1)
 
+    async def test_status_counts_a_unit_whose_destroy_fails_as_stopping(self) -> None:
+        """A unit the provisioner fails to destroy still shows in the status, so the manager never reads as empty."""
+        await self.__active_units(1)
+
+        self.provisioner.fail_destroys = True
+        (unit_id,) = self.controller._units
+        self.controller.set_desired_task_concurrency(0)
+        self.controller.on_unit_disconnect(unit_id)
+        await self.__tick(self.controller)
+
+        units = self.controller.get_status().units
+        self.assertEqual((units.pending, units.active, units.draining, units.stopping), (0, 0, 0, 1))
+
     async def test_a_slow_destroy_is_not_started_again(self) -> None:
         (unit_id,) = await self.__active_units(1)
 

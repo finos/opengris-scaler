@@ -37,6 +37,7 @@ from scaler.config.types.worker import WorkerCapabilities
 from scaler.protocol.capnp import (
     Resource,
     Task,
+    UnitCounts,
     WorkerHeartbeat,
     WorkerManagerCommand,
     WorkerManagerHeartbeat,
@@ -627,9 +628,7 @@ def _create_worker_manager_heartbeat(
         maxTaskConcurrency=max_task_concurrency,
         capabilities=capabilities or {},
         workerManagerID=worker_manager_id,
-        activeUnits=0,
-        pendingUnits=0,
-        drainingUnits=0,
+        units=UnitCounts(),
     )
 
 

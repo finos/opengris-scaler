@@ -1166,7 +1166,7 @@ class WebUIApp:
                 "max_task_concurrency": detail.maxTaskConcurrency,
                 "worker_count": manager_worker_counts.get(manager_id, 0),
                 "pending_workers": detail.pendingWorkers,
-                "units": f"{detail.activeUnits} / {detail.pendingUnits} / {detail.drainingUnits}",
+                "units": f"{detail.units.active} / {detail.units.pending} / {detail.units.draining}",
                 "capabilities": detail.capabilities,
             }
         # Mark newly-disappeared managers with a disconnect timestamp instead of
