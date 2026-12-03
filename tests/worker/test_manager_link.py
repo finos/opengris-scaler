@@ -81,6 +81,12 @@ class _FakeManager:
             self.disconnected.set()
 
 
+def noop_sleep(seconds: float) -> float:
+    # a Python function: Python 3.11 cannot read the signature of the builtin time.sleep, which submit needs
+    time.sleep(seconds)
+    return seconds
+
+
 def _relayed_spans(manager: _FakeManager, name: str) -> List[Span]:
     spans: List[Span] = []
     for batch in manager.relayed:
@@ -169,7 +175,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
         client = Client(address=combo.get_address())
         loop = asyncio.get_running_loop()
         try:
-            client.submit(time.sleep, LONG_TASK_SECONDS)
+            client.submit(noop_sleep, LONG_TASK_SECONDS)
             await _wait_for_relayed_span(manager, "scaler.worker.queued")  # it ends as the task reaches a processor
 
             worker.terminate()
