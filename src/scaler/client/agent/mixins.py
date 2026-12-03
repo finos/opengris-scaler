@@ -1,6 +1,7 @@
 import abc
+from collections.abc import Coroutine
 from concurrent.futures import Future
-from typing import Any, Coroutine, TypeVar
+from typing import Any, TypeVar
 
 from scaler.io.mixins import AsyncObjectStorageConnector, SyncConnector
 from scaler.protocol.capnp import (

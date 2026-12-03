@@ -1,7 +1,8 @@
 import asyncio
 import dataclasses
 import logging
-from typing import Callable, Optional
+from collections.abc import Callable
+from typing import Optional
 
 from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET
 from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS

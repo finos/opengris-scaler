@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
 
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
 from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocatePolicy
@@ -58,7 +58,7 @@ def create_scaling_policy(scaling: str) -> ScalingPolicy:
             raise ValueError(f"scaling policy {name!r} takes no {refused_part}, got {scaling!r}")
 
 
-def _split_scaling(scaling: str) -> Tuple[str, Optional[str], Optional[str]]:
+def _split_scaling(scaling: str) -> tuple[str, Optional[str], Optional[str]]:
     """Split `name`, `name:argument`, or `name[entries]` into the name, the argument, and the entries.
 
     A part the string leaves out is None, so `static:` has an empty argument rather than none."""
@@ -81,7 +81,7 @@ def _parse_strategy(name: str) -> ScalingPolicyStrategy:
         raise ValueError(f"unknown scaling policy {name!r}, expected one of {known_names}") from None
 
 
-def _parse_static_task_concurrencies(entries: str) -> Dict[WorkerManagerID, int]:
+def _parse_static_task_concurrencies(entries: str) -> dict[WorkerManagerID, int]:
     """Parse `worker_manager_id:task_concurrency` entries separated by `,`."""
     fields_by_manager = _split_entries(entries, "worker_manager_id:task_concurrency", (1,))
     return {
@@ -92,12 +92,12 @@ def _parse_static_task_concurrencies(entries: str) -> Dict[WorkerManagerID, int]
     }
 
 
-def _parse_vanilla_bounds(entries: str) -> Dict[WorkerManagerID, WorkerManagerBounds]:
+def _parse_vanilla_bounds(entries: str) -> dict[WorkerManagerID, WorkerManagerBounds]:
     """Parse `worker_manager_id:max_task_concurrency[:min_task_concurrency]` entries separated by `,`.
 
     An empty max_task_concurrency leaves the cap to the manager's advertised maximum."""
     fields_by_manager = _split_entries(entries, "worker_manager_id:max_task_concurrency[:min_task_concurrency]", (1, 2))
-    bounds: Dict[WorkerManagerID, WorkerManagerBounds] = {}
+    bounds: dict[WorkerManagerID, WorkerManagerBounds] = {}
     for worker_manager_id, fields in fields_by_manager.items():
         context = f"vanilla bounds entry {worker_manager_id!r}"
         max_task_concurrency = _parse_count(fields[0], context) if fields[0] else None
@@ -112,9 +112,9 @@ def _parse_vanilla_bounds(entries: str) -> Dict[WorkerManagerID, WorkerManagerBo
     return bounds
 
 
-def _split_entries(entries: str, entry_format: str, field_counts: Tuple[int, ...]) -> Dict[str, List[str]]:
+def _split_entries(entries: str, entry_format: str, field_counts: tuple[int, ...]) -> dict[str, list[str]]:
     """Split `,`-separated `worker_manager_id:field...` entries into the fields after the id, keyed by the id."""
-    fields_by_manager: Dict[str, List[str]] = {}
+    fields_by_manager: dict[str, list[str]] = {}
     for entry in entries.split(","):
         worker_manager_id, *fields = [field.strip() for field in entry.split(":")]
         has_bracket = "[" in worker_manager_id or "]" in worker_manager_id
@@ -136,7 +136,7 @@ def _parse_count(field: str, context: str) -> int:
     return int(field)
 
 
-def create_policies(policy_engine_type: str, policy_content: str) -> Tuple[TaskAllocatePolicy, ScalingPolicy]:
+def create_policies(policy_engine_type: str, policy_content: str) -> tuple[TaskAllocatePolicy, ScalingPolicy]:
     engine_type = PolicyEngineType(policy_engine_type)
 
     if engine_type == PolicyEngineType.SIMPLE:

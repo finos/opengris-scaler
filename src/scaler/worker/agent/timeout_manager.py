@@ -1,5 +1,5 @@
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from scaler.utility.mixins import Looper
 from scaler.worker.agent.mixins import TimeoutManager

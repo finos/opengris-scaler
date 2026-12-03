@@ -1,7 +1,7 @@
 import asyncio
 import signal
 import sys
-from typing import Callable
+from collections.abc import Callable
 
 
 def install_async_shutdown_handler(loop: asyncio.AbstractEventLoop, callback: Callable[[], None]) -> None:

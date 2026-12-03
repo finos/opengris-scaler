@@ -1,6 +1,7 @@
 import asyncio
 import multiprocessing
-from typing import Callable, Optional, Tuple
+from collections.abc import Callable
+from typing import Optional
 
 from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.common.security import SecurityConfig
@@ -14,7 +15,7 @@ from scaler.utility.signal_handler import install_async_shutdown_handler
 
 def run_scheduler(
     scheduler_config: SchedulerConfig,
-    logging_paths: Tuple[str, ...],
+    logging_paths: tuple[str, ...],
     logging_config_file: Optional[str],
     logging_level: str,
     on_ready: Optional[Callable[[BoundSchedulerAddresses], None]] = None,
@@ -58,7 +59,7 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
         protected: bool,
         policy: PolicyConfig,
         event_loop: str,
-        logging_paths: Tuple[str, ...],
+        logging_paths: tuple[str, ...],
         logging_config_file: Optional[str],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,

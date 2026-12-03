@@ -1,7 +1,8 @@
 import asyncio
 import enum
 import logging
-from typing import Awaitable, Callable, Optional, TypeVar
+from collections.abc import Awaitable, Callable
+from typing import Optional, TypeVar
 
 from scaler.utility.exceptions import ClientShutdownException
 

@@ -1,6 +1,5 @@
 import asyncio
 import unittest
-from typing import Dict, List, Set
 from unittest.mock import patch
 
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
@@ -26,13 +25,13 @@ class _FakeProvisioner(UnitProvisioner):
     def __init__(self, max_units: int = -1, drain_deadline_margin_seconds: int = 0) -> None:
         self._max_units = max_units
         self._drain_deadline_margin_seconds = drain_deadline_margin_seconds
-        self.existing: Set[str] = set()
-        self.created: List[str] = []
-        self.destroyed: List[str] = []
+        self.existing: set[str] = set()
+        self.created: list[str] = []
+        self.destroyed: list[str] = []
         self.fail_creates = False
         self.fail_destroys = False
         self.hold_creates = False
-        self.create_releases: Dict[str, asyncio.Event] = {}  # one per held create, in the order they started
+        self.create_releases: dict[str, asyncio.Event] = {}  # one per held create, in the order they started
         self.destroy_calls = 0
         self.hold_destroys = False
         self.release_destroys = asyncio.Event()
@@ -105,8 +104,8 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         for unit_id in provisioner.existing:
             controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=0)
 
-    def __states(self, controller: UnitController) -> Dict[UnitState, int]:
-        states: Dict[UnitState, int] = {}
+    def __states(self, controller: UnitController) -> dict[UnitState, int]:
+        states: dict[UnitState, int] = {}
         for unit in controller._units.values():
             states[unit.state] = states.get(unit.state, 0) + 1
         return states
@@ -236,7 +235,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.created, [])
 
-    async def __active_units(self, count: int) -> List[str]:
+    async def __active_units(self, count: int) -> list[str]:
         self.controller.set_desired_task_concurrency(count * TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
         self.__heartbeat_all(self.controller, self.provisioner)
@@ -508,7 +507,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_finished_call_stays_in_flight_until_its_done_callback_ran(self) -> None:
         """terminate() waits while a call is in flight, so it never misses a destroy that a create's callback starts."""
-        in_flight_during_callback: List[bool] = []
+        in_flight_during_callback: list[bool] = []
 
         async def call() -> None:
             return None

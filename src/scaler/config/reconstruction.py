@@ -21,7 +21,7 @@ section).  It never calls _from_args or _from_args_with_subcommands.
 """
 
 import dataclasses
-from typing import Any, Dict, Optional, Type, TypeVar
+from typing import Any, Optional, TypeVar
 
 from scaler.config.type_utils import (
     get_list_type,
@@ -37,7 +37,7 @@ from scaler.config.type_utils import (
 T = TypeVar("T")
 
 
-def _from_toml(config_cls: Type[T], data: Dict[str, Any]) -> T:
+def _from_toml(config_cls: type[T], data: dict[str, Any]) -> T:
     """Build a ConfigClass instance from a raw TOML section dict.
 
     This is the TOML-only reconstruction path.  It is called by _from_args
@@ -77,7 +77,7 @@ def _from_toml(config_cls: Type[T], data: Dict[str, Any]) -> T:
     same dict safely.
     """
     normalized = {k.replace("-", "_"): v for k, v in data.items()}
-    result_kwargs: Dict[str, Any] = {}
+    result_kwargs: dict[str, Any] = {}
     for field in dataclasses.fields(config_cls):  # type: ignore[arg-type]
         if is_config_class(field.type):
             if field.name in normalized and isinstance(normalized[field.name], dict):
@@ -107,7 +107,7 @@ def _from_toml(config_cls: Type[T], data: Dict[str, Any]) -> T:
     return config_cls(**result_kwargs)
 
 
-def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[Dict[str, Any]] = None) -> T:
+def _from_args(config_cls: type[T], kwargs: dict[str, Any], toml_data: Optional[dict[str, Any]] = None) -> T:
     """Build a ConfigClass instance from a flat argparse-kwargs dict.
 
     This is the CLI reconstruction path, used for configs without subcommands
@@ -146,7 +146,7 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
 
     3. Plain field - pop the value from ``kwargs`` and use it directly.
     """
-    result_kwargs: Dict[str, Any] = {}
+    result_kwargs: dict[str, Any] = {}
     for field in dataclasses.fields(config_cls):  # type: ignore[arg-type]
         if "section" in field.metadata:
             # This field is populated from a named TOML section, not from CLI args.
@@ -203,7 +203,7 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
     return config_cls(**result_kwargs)
 
 
-def _from_args_with_subcommands(cls: Type[T], kwargs: Dict[str, Any], dest: str) -> T:
+def _from_args_with_subcommands(cls: type[T], kwargs: dict[str, Any], dest: str) -> T:
     """Build a ConfigClass that has CLI subcommand fields from a flat argparse-kwargs dict.
 
     This is the entry point for configs that use the ``subcommand`` field
@@ -252,7 +252,7 @@ def _from_args_with_subcommands(cls: Type[T], kwargs: Dict[str, Any], dest: str)
     selected_config = _from_args_with_subcommands(config_cls, kwargs, f"{dest}_{subcommand}")  # type: ignore[arg-type]
 
     # All subcommand slots default to None; fill in only the selected one.
-    wrapper_kwargs: Dict[str, Any] = {f.name: None for f in subcommand_fields}
+    wrapper_kwargs: dict[str, Any] = {f.name: None for f in subcommand_fields}
     wrapper_kwargs[subcommand] = selected_config
 
     # Reconstruct any non-subcommand fields on the wrapper class itself.

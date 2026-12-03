@@ -1,7 +1,7 @@
 import argparse
 import dataclasses
 import sys
-from typing import Any, Dict, List, Optional, Self
+from typing import Any, Optional, Self
 
 import argcomplete
 
@@ -298,8 +298,8 @@ class ConfigClass:
         config_path_str: Optional[str] = vars(parser.parse_known_args()[0]).get("config")
 
         # Load TOML and inject section values as defaults (below CLI, above hardcoded).
-        toml_data: Dict[str, Any] = {}  # type: ignore[no-redef]
-        injected_dests: Dict[str, Any] = {}
+        toml_data: dict[str, Any] = {}  # type: ignore[no-redef]
+        injected_dests: dict[str, Any] = {}
         if config_path_str:
             toml_data = _load_toml(config_path_str)
             toml_defs = _toml_section_defaults(toml_data.get(section, {}), cls)
@@ -333,7 +333,7 @@ class ConfigClass:
 
     @classmethod
     def parse_with_section(
-        cls, program_name: str, section_data: Dict[str, Any], argv: Optional[List[str]] = None
+        cls, program_name: str, section_data: dict[str, Any], argv: Optional[list[str]] = None
     ) -> Self:
         """Parse CLI args using section_data as pre-loaded TOML defaults.
 
@@ -350,7 +350,7 @@ class ConfigClass:
         argcomplete.autocomplete(parser)
 
         toml_defs = _toml_section_defaults(section_data, cls)
-        injected_dests: Dict[str, Any] = {}
+        injected_dests: dict[str, Any] = {}
         if toml_defs:
             parser.set_defaults(**toml_defs)
             injected_dests.update(toml_defs)
@@ -372,9 +372,9 @@ def _build_subparser_tree(
     cls: type,
     parser: argparse.ArgumentParser,
     parent_cls: type,
-    sections: List[str],
+    sections: list[str],
     dest: str,
-    toml_data: Dict[str, Any],
+    toml_data: dict[str, Any],
 ) -> None:
     """Recursively add subparsers to *parser* for every subcommand field in *cls*.
 
@@ -404,11 +404,11 @@ def _build_subparser_tree(
         config_cls.configure_parser(subparser)  # type: ignore[union-attr]  # this sub-command's own fields
 
         # Inject TOML defaults: merge all ancestor sections + this sub-command's section.
-        combined: Dict[str, Any] = {}
+        combined: dict[str, Any] = {}
         for s in level_sections:
             combined.update(toml_data.get(s, {}))
         toml_defs = _toml_section_defaults(combined, config_cls)  # type: ignore[arg-type]
-        injected_dests: Dict[str, Any] = {}
+        injected_dests: dict[str, Any] = {}
         if toml_defs:
             subparser.set_defaults(**toml_defs)
             injected_dests.update(toml_defs)

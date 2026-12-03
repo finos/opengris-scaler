@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from typing import Any, List, Tuple
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
@@ -64,10 +64,10 @@ class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
         await self.tm.on_cancel_task(_make_task_cancel(task_id, force=force))
         await self._settle()
 
-    def _sent(self) -> List[Any]:
+    def _sent(self) -> list[Any]:
         return [call.args[0] for call in self.connector_external.send.call_args_list]
 
-    def _task_results(self) -> List[TaskResult]:
+    def _task_results(self) -> list[TaskResult]:
         return [msg for msg in self._sent() if isinstance(msg, TaskResult)]
 
 
@@ -250,7 +250,7 @@ class TestExecutionBackendSentinel(unittest.IsolatedAsyncioTestCase):
         logging_test_name(self)
 
     async def test_load_task_inputs_after_register_does_not_raise(self) -> None:
-        async def _loader(task: Task) -> Tuple[Any, List[Any]]:
+        async def _loader(task: Task) -> tuple[Any, list[Any]]:
             return None, []
 
         class _ConcreteBackend(TaskInputLoader, ExecutionBackend):
@@ -259,7 +259,7 @@ class TestExecutionBackendSentinel(unittest.IsolatedAsyncioTestCase):
             def register(self, load_task_inputs: TaskDeserializer) -> None:
                 self._loader = load_task_inputs
 
-            async def load_task_inputs(self, task: Task) -> Tuple[Any, List[Any]]:
+            async def load_task_inputs(self, task: Task) -> tuple[Any, list[Any]]:
                 return await self._loader(task)
 
             async def execute(self, task: Task) -> asyncio.Future:

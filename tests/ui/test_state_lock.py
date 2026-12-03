@@ -7,7 +7,8 @@ Without one lock over both, a reader walks a collection being replaced and the r
 import threading
 import time
 import unittest
-from typing import Any, Callable, Dict, List
+from collections.abc import Callable
+from typing import Any
 
 from scaler.config.types.address import AddressConfig
 from scaler.protocol.capnp import (
@@ -69,7 +70,7 @@ def make_status(generation: int) -> StateScheduler:
 class TestStateLock(unittest.TestCase):
     def test_a_browser_can_read_while_the_batcher_writes(self) -> None:
         app = WebUIApp(WebGUIConfig(monitor_address=AddressConfig.from_string("tcp://127.0.0.1:6380")))
-        failures: List[BaseException] = []
+        failures: list[BaseException] = []
         stop = threading.Event()
         self.addCleanup(stop.set)  # a failure before the join below must not leave the threads running
 
@@ -88,7 +89,7 @@ class TestStateLock(unittest.TestCase):
                 with app._state_lock:
                     app._batch_once()
 
-        def read(build: Callable[[BrowserView], Dict[str, Any]]) -> None:
+        def read(build: Callable[[BrowserView], dict[str, Any]]) -> None:
             while not stop.is_set():
                 try:
                     build(BrowserView())

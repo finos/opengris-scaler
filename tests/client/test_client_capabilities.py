@@ -1,7 +1,7 @@
 """Which capabilities the tasks of a client carry: the client's, a submission's own, or the parent task's."""
 
 import unittest
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.section.scheduler import PolicyConfig
@@ -13,7 +13,7 @@ from tests.utility.utility import logging_test_name
 GPU = {"gpu": 1}
 
 
-def task_capabilities(_: int = 0) -> Dict[str, int]:
+def task_capabilities(_: int = 0) -> dict[str, int]:
     """The capabilities of the running task, as its worker received them."""
     current_processor = Processor.get_current_processor()
     assert current_processor is not None
@@ -24,12 +24,12 @@ def task_capabilities(_: int = 0) -> Dict[str, int]:
     return capabilities_to_dict(current_task.capabilities)
 
 
-def nested_task_capabilities(capabilities: Optional[Dict[str, int]]) -> Dict[str, int]:
+def nested_task_capabilities(capabilities: Optional[dict[str, int]]) -> dict[str, int]:
     with Client(capabilities=capabilities) as client:
         return client.submit(task_capabilities).result()
 
 
-def serialized_client_task_capabilities(client: Client) -> Dict[str, int]:
+def serialized_client_task_capabilities(client: Client) -> dict[str, int]:
     return client.submit(task_capabilities).result()
 
 

@@ -7,7 +7,7 @@ A column added to one file and not the others writes into the wrong cell, so thi
 import json
 import re
 import unittest
-from typing import Any, Dict, List
+from typing import Any
 
 from scaler.config.types.address import AddressConfig
 from scaler.protocol.capnp import (
@@ -42,7 +42,7 @@ def make_app() -> WebUIApp:
     return WebUIApp(WebGUIConfig(monitor_address=AddressConfig.from_string("tcp://127.0.0.1:6380")))
 
 
-def columns(listing: str) -> List[str]:
+def columns(listing: str) -> list[str]:
     """The column order app.js holds for one table."""
     source = (STATIC_DIR / "app.js").read_text()
     found = re.search(rf"var {listing} = (\[.*?\]);", source, re.DOTALL)
@@ -50,14 +50,14 @@ def columns(listing: str) -> List[str]:
     return json.loads(re.sub(r"\s+", " ", found.group(1)))
 
 
-def headers(table_id: str) -> List[str]:
+def headers(table_id: str) -> list[str]:
     """The header cells index.html holds for one table."""
     page = (STATIC_DIR / "index.html").read_text()
     table = page.split(f'id="{table_id}"', 1)[1].split("</thead>", 1)[0]
     return re.findall(r"<th[^>]*>(.*?)</th>", table)
 
 
-def worker_row() -> Dict:
+def worker_row() -> dict:
     app = make_app()
     status = StateScheduler(
         binder=BinderStatus(received=[], sent=[]),
@@ -103,7 +103,7 @@ def worker_row() -> Dict:
     return app._workers_data["Worker|one"]
 
 
-def task_rows() -> Dict[str, Dict]:
+def task_rows() -> dict[str, dict]:
     """A finished task, as the task list and the task log each hold it."""
     app = make_app()
     state = StateTask.from_bytes(
@@ -123,7 +123,7 @@ def task_rows() -> Dict[str, Dict]:
     return {"task_log": app._task_log[0], "task_events": app._task_events[0]}
 
 
-def object_row() -> Dict:
+def object_row() -> dict:
     app = make_app()
     app._process_objects(
         StateObject.from_bytes(
@@ -199,7 +199,7 @@ class TestSortSpec(unittest.TestCase):
 
     def test_a_missing_value_sorts_as_zero_rather_than_raising(self) -> None:
         spec = SortSpec(numeric=frozenset({"free"}))
-        rows: List[Dict[str, Any]] = [{"free": 5}, {}, {"free": "N/A"}]
+        rows: list[dict[str, Any]] = [{"free": 5}, {}, {"free": "N/A"}]
         self.assertEqual([row.get("free") for row in spec.sort(rows, "free", True)], [None, "N/A", 5])
 
 

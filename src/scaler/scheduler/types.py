@@ -1,5 +1,5 @@
 import dataclasses
-from typing import FrozenSet, Mapping
+from collections.abc import Mapping
 
 from scaler.utility.identifiers import WorkerManagerID
 
@@ -21,6 +21,6 @@ class ClusterState:
     n_tasks: int
     n_workers: int
     n_draining_workers: int
-    n_tasks_by_capset: Mapping[FrozenSet[str], int] = dataclasses.field(default_factory=dict)
-    capset_representatives: Mapping[FrozenSet[str], Mapping[str, int]] = dataclasses.field(default_factory=dict)
+    n_tasks_by_capset: Mapping[frozenset[str], int] = dataclasses.field(default_factory=dict)
+    capset_representatives: Mapping[frozenset[str], Mapping[str, int]] = dataclasses.field(default_factory=dict)
     managers: Mapping[WorkerManagerID, WorkerManagerInfo] = dataclasses.field(default_factory=dict)

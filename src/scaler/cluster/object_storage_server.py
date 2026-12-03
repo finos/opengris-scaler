@@ -1,6 +1,6 @@
 import logging
 import multiprocessing
-from typing import Optional, Tuple
+from typing import Optional
 
 from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.common.security import SecurityConfig
@@ -17,7 +17,7 @@ class ObjectStorageServerProcess(multiprocessing.get_context("spawn").Process): 
         self,
         bind_address: AddressConfig,
         identity: str,
-        logging_paths: Tuple[str, ...],
+        logging_paths: tuple[str, ...],
         logging_level: str,
         logging_config_file: Optional[str],
         security_config: Optional[SecurityConfig] = None,

@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from typing import Callable, Dict, Optional
+from collections.abc import Callable
+from typing import Optional
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -51,7 +52,7 @@ class WorkerManagerRunner:
         name: str,
         worker_manager_config: WorkerManagerConfig,
         heartbeat_interval_seconds: int,
-        capabilities: Dict[str, int],
+        capabilities: dict[str, int],
         create_provisioner: Callable[[AddressConfig], UnitProvisioner],
         children_address: AddressConfig,
         io_threads: int = 1,

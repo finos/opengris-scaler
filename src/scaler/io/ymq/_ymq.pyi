@@ -1,8 +1,9 @@
 # NOTE: NOT IMPLEMENTATION, TYPE INFORMATION ONLY
 # This file contains type stubs for the YMQ Python C Extension module
 
+from collections.abc import Callable
 from enum import IntEnum
-from typing import Callable, Optional, SupportsBytes, Union
+from typing import Optional, SupportsBytes, Union
 
 try:
     from collections.abc import Buffer  # type: ignore[attr-defined]

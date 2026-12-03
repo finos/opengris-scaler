@@ -1,7 +1,8 @@
 import asyncio
 import dataclasses
 import enum
-from typing import Callable, Dict, Optional
+from collections.abc import Callable
+from typing import Optional
 
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType, TaskResult
@@ -33,7 +34,7 @@ class _TaskTable:
     """
 
     def __init__(self) -> None:
-        self._entries: Dict[TaskID, _TaskEntry] = {}
+        self._entries: dict[TaskID, _TaskEntry] = {}
 
         # StablePriorityQueue hands out the lowest key first, the oldest among equal keys: keys are negated priorities.
         self._waiting_task_ids: StablePriorityQueue[int, TaskID] = StablePriorityQueue()

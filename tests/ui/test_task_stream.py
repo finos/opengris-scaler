@@ -5,7 +5,7 @@ Only the processors say what is on a core, and that is what the stream draws.
 """
 
 import unittest
-from typing import Any, Dict, List
+from typing import Any
 
 from scaler.config.types.address import AddressConfig
 from scaler.protocol.capnp import StateTask, StateWorker, TaskState, WorkerState
@@ -54,7 +54,7 @@ def finish(stream: TaskStreamState, index: int, duration_s: float, worker: str =
     )
 
 
-def running_bars(stream: TaskStreamState) -> List[Dict[str, Any]]:
+def running_bars(stream: TaskStreamState) -> list[dict[str, Any]]:
     """Bars the stream draws as still running, which it outlines in yellow."""
     return [bar for bar in stream.get_render_data(5)["bars"] if bar["oc"] == "#eab308"]
 

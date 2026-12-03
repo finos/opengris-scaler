@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from collections.abc import Callable
+from typing import Any, Optional, cast
 
 import cloudpickle
 
@@ -35,7 +36,7 @@ class TaskManager(Looper, TaskManagerMixin):
         self, base_concurrency: int, execution_backend: ExecutionBackend, on_drained: Callable[[], None]
     ) -> None:
         self._execution_backend = execution_backend
-        self._results: asyncio.Queue[Tuple[Task, asyncio.Future, ProfileResult]] = asyncio.Queue()
+        self._results: asyncio.Queue[tuple[Task, asyncio.Future, ProfileResult]] = asyncio.Queue()
         self._actor = TaskActor(
             base_concurrency=base_concurrency,
             execution_backend=execution_backend,
@@ -44,7 +45,7 @@ class TaskManager(Looper, TaskManagerMixin):
             on_drained=on_drained,
         )
 
-        self._serializers: Dict[bytes, Serializer] = dict()
+        self._serializers: dict[bytes, Serializer] = dict()
 
         self._connector_external: Optional[AsyncConnector] = None
         self._connector_storage: Optional[AsyncObjectStorageConnector] = None
@@ -144,7 +145,7 @@ class TaskManager(Looper, TaskManagerMixin):
             TaskCancelConfirm(taskId=task_id, cancelConfirmType=cancel_confirm_type), detached=True
         )
 
-    async def load_task_inputs(self, task: Task) -> Tuple[Any, List[Any]]:
+    async def load_task_inputs(self, task: Task) -> tuple[Any, list[Any]]:
         serializer_id = ObjectID.generate_serializer_object_id(task.source)
 
         if serializer_id not in self._serializers:

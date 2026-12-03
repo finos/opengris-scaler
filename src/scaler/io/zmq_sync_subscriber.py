@@ -1,7 +1,8 @@
 import logging
 import threading
+from collections.abc import Callable
 from datetime import timedelta
-from typing import Callable, Optional
+from typing import Optional
 
 import zmq
 

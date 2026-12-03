@@ -3,7 +3,8 @@ import dataclasses
 import enum
 import logging
 import time
-from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional, Set, Union, cast
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any, Optional, Union, cast
 
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirmType
 from scaler.utility.exceptions import TaskCancelUnsupportedError
@@ -92,9 +93,9 @@ class TaskActor:
         self._on_drained = on_drained
 
         self._events: asyncio.Queue[_Event] = asyncio.Queue()
-        self._background_tasks: Set[asyncio.Task] = set()
+        self._background_tasks: set[asyncio.Task] = set()
 
-        self._task_id_to_entry: Dict[TaskID, _TaskEntry] = dict()
+        self._task_id_to_entry: dict[TaskID, _TaskEntry] = dict()
         self._queued_task_id_queue: StablePriorityQueue[int, TaskID] = StablePriorityQueue()
         self._permit_holder_queue: StablePriorityQueue[int, TaskID] = StablePriorityQueue()
 

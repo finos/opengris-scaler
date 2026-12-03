@@ -1,7 +1,7 @@
 import multiprocessing.connection
 import sys
 from multiprocessing.process import BaseProcess
-from typing import Type, TypeVar
+from typing import TypeVar
 
 from scaler.config.constants import READINESS_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
@@ -16,7 +16,7 @@ T = TypeVar("T")
 
 
 def wait_for_ready_report(
-    ready_receiver: ReadyReceiver, process: BaseProcess, name: str, bind_address: AddressConfig, report_type: Type[T]
+    ready_receiver: ReadyReceiver, process: BaseProcess, name: str, bind_address: AddressConfig, report_type: type[T]
 ) -> T:
     """Blocks until `process` sends what it bound through `ready_receiver`, or raises if it exits or times out."""
     # the sentinel wakes the wait if the process exits first, without polling its exit code

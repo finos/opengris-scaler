@@ -5,7 +5,8 @@ The processors name what is on a core, and everything else the worker holds is w
 """
 
 import unittest
-from typing import Any, Collection, Dict, List
+from collections.abc import Collection
+from typing import Any
 
 from scaler.config.types.address import AddressConfig
 from scaler.protocol.capnp import (
@@ -51,7 +52,7 @@ def dispatch(app: WebUIApp, index: int, worker: bytes = WORKER, state: TaskState
 
 def report(
     app: WebUIApp,
-    running: List[int],
+    running: list[int],
     queued: int = 0,
     worker: bytes = WORKER,
     suspended: Collection[int] = (),
@@ -106,7 +107,7 @@ def report(
     return app._process_scheduler(StateScheduler.from_bytes(status.to_bytes()))
 
 
-def worker_card(app: WebUIApp) -> Dict[str, Any]:
+def worker_card(app: WebUIApp) -> dict[str, Any]:
     section = app._worker_details_section(BrowserView(), _RenderCache())
     return section["worker_details"][0]["workers"][0]
 
@@ -227,7 +228,7 @@ class TestWorkerQueue(unittest.TestCase):
         self.assertEqual(worker_card(app)["queue_named"], 4)
 
 
-def statuses(app: WebUIApp) -> List[str]:
+def statuses(app: WebUIApp) -> list[str]:
     """Each task's status in the task list, oldest task first."""
     return [row["status"] for row in reversed(app._task_log)]
 

@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from typing import Hashable
+from collections.abc import Hashable
 
 UnitHandle = Hashable  # opaque to the controller: each provisioner picks its own type
 

@@ -1,8 +1,9 @@
 import os
 import sys
 import tempfile
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
-from typing import Awaitable, Callable, Optional
+from typing import Optional
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import SCALER_NETWORK_BACKEND
