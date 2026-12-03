@@ -6,7 +6,7 @@ import signal
 import sys
 import time
 from multiprocessing.connection import Connection
-from typing import List, Optional, Tuple, cast
+from typing import Optional, cast
 
 import psutil
 
@@ -39,7 +39,7 @@ class ScalerAllConfig(ConfigClass):
         default=None, metadata=dict(section="object_storage_server")
     )
     scheduler: Optional[SchedulerConfig] = dataclasses.field(default=None, metadata=dict(section="scheduler"))
-    worker_managers: List[WorkerManagerUnion] = dataclasses.field(
+    worker_managers: list[WorkerManagerUnion] = dataclasses.field(
         default_factory=list, metadata=dict(section="worker_manager", discriminator="type")
     )
     gui: Optional[WebGUIConfig] = dataclasses.field(default=None, metadata=dict(section="gui"))
@@ -102,9 +102,9 @@ def _run_gui(config: WebGUIConfig) -> None:
 WILDCARD_HOST = "0.0.0.0"
 
 
-def _port_zero_connecting_addresses(config: ScalerAllConfig) -> List[Tuple[str, AddressConfig, bool]]:
+def _port_zero_connecting_addresses(config: ScalerAllConfig) -> list[tuple[str, AddressConfig, bool]]:
     """Each connecting field that names port 0, its address, and whether a section in this config binds it."""
-    fields: List[Tuple[str, AddressConfig, bool]] = []
+    fields: list[tuple[str, AddressConfig, bool]] = []
     if config.scheduler is not None:
         fields.append(
             (
@@ -134,7 +134,7 @@ def _port_zero_connecting_addresses(config: ScalerAllConfig) -> List[Tuple[str, 
     return [(name, address, has_target) for name, address, has_target in fields if address.port == OS_PICKED_PORT]
 
 
-def _port_zero_errors(config: ScalerAllConfig) -> List[str]:
+def _port_zero_errors(config: ScalerAllConfig) -> list[str]:
     """Why each connecting field naming port 0 cannot be resolved, if it cannot."""
     errors = []
     for name, address, has_target in _port_zero_connecting_addresses(config):
@@ -168,7 +168,7 @@ SHUTDOWN_JOIN_TIMEOUT_SECONDS = 10
 FORCE_KILL_JOIN_TIMEOUT_SECONDS = 5
 
 
-def _shutdown_processes(processes: List[multiprocessing.Process]) -> None:
+def _shutdown_processes(processes: list[multiprocessing.Process]) -> None:
     """Terminate the started child processes, then force-kill anything that did not exit in time.
 
     Children are terminated in reverse startup order (workers before the scheduler, the scheduler
@@ -180,7 +180,7 @@ def _shutdown_processes(processes: List[multiprocessing.Process]) -> None:
 
     started = [process for process in processes if process.pid is not None]
 
-    descendants: List[psutil.Process] = []
+    descendants: list[psutil.Process] = []
     for process in started:
         try:
             descendants.extend(psutil.Process(process.pid).children(recursive=True))
@@ -243,7 +243,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
 
     _spawn_process = multiprocessing.get_context("spawn").Process
-    processes: List[multiprocessing.Process] = []
+    processes: list[multiprocessing.Process] = []
 
     # the addresses the processes bound, which a later section naming port 0 connects to
     object_storage_address: Optional[AddressConfig] = None

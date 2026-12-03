@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from typing import List, Optional, Tuple
+from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirmType
@@ -49,8 +49,8 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
         setup_logger()
         logging_test_name(self)
         self.backend = _make_backend()
-        self.confirms: List[Tuple[TaskID, TaskCancelConfirmType]] = []
-        self.reported: List[Tuple[Task, asyncio.Future]] = []
+        self.confirms: list[tuple[TaskID, TaskCancelConfirmType]] = []
+        self.reported: list[tuple[Task, asyncio.Future]] = []
         self.on_drained = MagicMock()
 
         async def send_cancel_confirm(task_id: TaskID, confirm_type: TaskCancelConfirmType) -> None:
@@ -82,7 +82,7 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
         await self._settle()
         return future
 
-    async def _start_task_with_slow_execute(self, task: Task) -> Tuple[asyncio.Event, asyncio.Future]:
+    async def _start_task_with_slow_execute(self, task: Task) -> tuple[asyncio.Event, asyncio.Future]:
         release = asyncio.Event()
         future: asyncio.Future = asyncio.get_running_loop().create_future()
 
@@ -99,7 +99,7 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
         self.actor.post_task_cancel(_make_task_cancel(task_id, force=force))
         await self._settle()
 
-    def _cancel_confirm_types(self) -> List[TaskCancelConfirmType]:
+    def _cancel_confirm_types(self) -> list[TaskCancelConfirmType]:
         return [confirm_type for _, confirm_type in self.confirms]
 
 

@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from typing import List, Optional, Tuple
+from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.protocol.capnp import Task, TaskCancel
@@ -28,8 +28,8 @@ def _task(name: str, priority: int = LOW_PRIORITY) -> Task:
 
 class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.started: List[TaskID] = []
-        self.resumed: List[TaskID] = []
+        self.started: list[TaskID] = []
+        self.resumed: list[TaskID] = []
         self.current_task: Optional[Task] = None
 
         # The processor slot is a real lock, as in VanillaProcessorManager: a routine that keeps it blocks the next one.
@@ -68,7 +68,7 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
             TaskCancel(taskId=task.taskId, flags=TaskCancel.TaskCancelFlags(force=False))
         )
 
-    async def __suspend_low_under_high(self) -> Tuple[Task, Task]:
+    async def __suspend_low_under_high(self) -> tuple[Task, Task]:
         """Run a low-priority task, then suspend it for a high-priority one, which stays waiting."""
         low, high = _task("low", LOW_PRIORITY), _task("high", HIGH_PRIORITY)
         await self.task_manager.on_task_new(low)

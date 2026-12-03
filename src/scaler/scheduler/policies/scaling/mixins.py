@@ -1,5 +1,4 @@
 import abc
-from typing import List
 
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.types import ClusterState
@@ -12,6 +11,6 @@ class ScalingPolicy(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
-    ) -> List[WorkerManagerCommand]:
+    ) -> list[WorkerManagerCommand]:
         """Pure function: state in, declarative scaling command out."""
         raise NotImplementedError()

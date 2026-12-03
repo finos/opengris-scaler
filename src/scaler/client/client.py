@@ -4,8 +4,9 @@ import logging
 import sys
 import threading
 from collections import Counter
+from collections.abc import Callable, Iterable
 from inspect import signature
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, TypeVar, Union
+from typing import Any, Optional, TypeVar, Union
 
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
@@ -42,7 +43,7 @@ _T = TypeVar("_T")
 @dataclasses.dataclass
 class _CallNode:
     func: Callable
-    args: Tuple[str, ...]
+    args: tuple[str, ...]
 
     def __post_init__(self):
         if not callable(self.func):
@@ -67,7 +68,7 @@ class Client:
         stream_output: bool = False,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[dict[str, int]] = None,
     ):
         """
         The Scaler Client used to send tasks to a scheduler.
@@ -115,7 +116,7 @@ class Client:
         stream_output: bool = False,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[dict[str, int]] = None,
     ):
         check_browser_runtime()
 
@@ -246,9 +247,9 @@ class Client:
     def submit_verbose(
         self,
         fn: Callable,
-        args: Tuple[Any, ...],
-        kwargs: Dict[str, Any],
-        capabilities: Optional[Dict[str, int]] = None,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        capabilities: Optional[dict[str, int]] = None,
         reserialize: bool = False,
     ) -> ScalerFuture:
         """
@@ -289,9 +290,9 @@ class Client:
         self,
         fn: Callable[..., _T],
         *iterables: Iterable[Any],
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> List[_T]:
+    ) -> list[_T]:
         """
         Apply function to every item of iterables, collecting the results in a list.
 
@@ -328,9 +329,9 @@ class Client:
         self,
         fn: Callable[..., _T],
         iterable: Iterable[Iterable[Any]],
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> List[_T]:
+    ) -> list[_T]:
         """
         Apply function to every item of iterable, where each item is an iterable of arguments to unpack.
 
@@ -387,12 +388,12 @@ class Client:
 
     def get(
         self,
-        graph: Dict[str, Union[Any, Tuple[Union[Callable, str], ...]]],
-        keys: List[str],
+        graph: dict[str, Union[Any, tuple[Union[Callable, str], ...]]],
+        keys: list[str],
         block: bool = True,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> Dict[str, Union[Any, ScalerFuture]]:
+    ) -> dict[str, Union[Any, ScalerFuture]]:
         """
         .. code-block:: python
            :linenos:
@@ -585,17 +586,17 @@ class Client:
     def __submit(
         self,
         function_object_id: ObjectID,
-        args: Tuple[Any, ...],
+        args: tuple[Any, ...],
         delayed: bool,
-        capabilities: Optional[Dict[str, int]],
+        capabilities: Optional[dict[str, int]],
         reserialize: bool,
-    ) -> Tuple[Task, ScalerFuture]:
+    ) -> tuple[Task, ScalerFuture]:
         task_id = TaskID.generate_task_id()
 
         if capabilities is None:
             capabilities = self._capabilities
 
-        function_args: List[Union[ObjectID, TaskID]] = []
+        function_args: list[Union[ObjectID, TaskID]] = []
         for arg in args:
             if isinstance(arg, ObjectReference):
                 if not self._object_buffer.is_valid_object_id(arg.object_id):
@@ -625,7 +626,7 @@ class Client:
         return task, future
 
     @staticmethod
-    def __convert_kwargs_to_args(fn: Callable, args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Tuple[Any, ...]:
+    def __convert_kwargs_to_args(fn: Callable, args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[Any, ...]:
         all_params = [p for p in signature(fn).parameters.values()]
 
         params = [p for p in all_params if p.kind in {p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD}]
@@ -652,10 +653,10 @@ class Client:
         return tuple(args_list)
 
     def __split_data_and_graph(
-        self, graph: Dict[str, Union[Any, Tuple[Union[Callable, str], ...]]], reserialize: bool
-    ) -> Tuple[Dict[str, Tuple[ObjectID, Any]], Dict[str, _CallNode]]:
+        self, graph: dict[str, Union[Any, tuple[Union[Callable, str], ...]]], reserialize: bool
+    ) -> tuple[dict[str, tuple[ObjectID, Any]], dict[str, _CallNode]]:
         call_graph = {}
-        node_name_to_argument: Dict[str, Tuple[ObjectID, Union[Any, Tuple[Union[Callable, Any], ...]]]] = dict()
+        node_name_to_argument: dict[str, tuple[ObjectID, Union[Any, tuple[Union[Callable, Any], ...]]]] = dict()
 
         for node_name, node in graph.items():
             if isinstance(node, tuple) and len(node) > 0 and callable(node[0]):
@@ -675,7 +676,7 @@ class Client:
 
     @staticmethod
     def __check_graph(
-        node_to_argument: Dict[str, Tuple[ObjectID, Any]], call_graph: Dict[str, _CallNode], keys: List[str]
+        node_to_argument: dict[str, tuple[ObjectID, Any]], call_graph: dict[str, _CallNode], keys: list[str]
     ):
         duplicate_keys = [key for key, count in dict(Counter(keys)).items() if count > 1]
         if duplicate_keys:
@@ -699,12 +700,12 @@ class Client:
 
     def __construct_graph(
         self,
-        node_name_to_arguments: Dict[str, Tuple[ObjectID, Any]],
-        call_graph: Dict[str, _CallNode],
-        keys: List[str],
+        node_name_to_arguments: dict[str, tuple[ObjectID, Any]],
+        call_graph: dict[str, _CallNode],
+        keys: list[str],
         block: bool,
-        capabilities: Dict[str, int],
-    ) -> Tuple[GraphTask, Dict[str, ScalerFuture], Dict[str, ScalerFuture]]:
+        capabilities: dict[str, int],
+    ) -> tuple[GraphTask, dict[str, ScalerFuture], dict[str, ScalerFuture]]:
         graph_task_id = TaskID.generate_task_id()
 
         node_name_to_task_id = {node_name: TaskID.generate_task_id() for node_name in call_graph.keys()}
@@ -717,7 +718,7 @@ class Client:
             task_id = node_name_to_task_id[node_name]
             function_cache = self._object_buffer.buffer_send_function(node.func)
 
-            arguments: List[Union[TaskID, ObjectID]] = []
+            arguments: list[Union[TaskID, ObjectID]] = []
             for arg in node.args:
                 assert arg in call_graph or arg in node_name_to_arguments
 
@@ -823,7 +824,7 @@ class Client:
         return retrieve_task_flags_from_task(current_task).priority
 
     @staticmethod
-    def __resolve_capabilities(capabilities: Optional[Dict[str, int]]) -> Dict[str, int]:
+    def __resolve_capabilities(capabilities: Optional[dict[str, int]]) -> dict[str, int]:
         """The capabilities of the client's tasks: a client inside a worker given none takes its task's."""
         if capabilities is not None:
             return dict(capabilities)

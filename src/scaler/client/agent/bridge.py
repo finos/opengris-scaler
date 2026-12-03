@@ -23,7 +23,8 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Coroutine, Iterable, Iterator, Optional, TypeVar
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
+from typing import Any, Optional, TypeVar
 
 from scaler.client.agent.client_agent import ClientAgent
 from scaler.client.agent.future_manager import ClientFutureManager

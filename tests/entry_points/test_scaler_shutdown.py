@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
-from typing import List, Optional, Set
+from typing import Optional
 
 import psutil
 
@@ -27,12 +27,12 @@ _BOUND_PORT_LOG_PATTERNS = (
 )
 
 
-def _bound_ports(log_content: str) -> Set[int]:
+def _bound_ports(log_content: str) -> set[int]:
     """The ports the object storage, scheduler and monitor logged as bound so far."""
     return {int(match.group(1)) for pattern in _BOUND_PORT_LOG_PATTERNS for match in pattern.finditer(log_content)}
 
 
-def _ports_listening(ports: Set[int]) -> Set[int]:
+def _ports_listening(ports: set[int]) -> set[int]:
     """Return the subset of loopback ports currently accepting TCP connections.
 
     Probes with an actual connection
@@ -132,13 +132,13 @@ max_task_concurrency = 1
         with open(self._log_path) as log_file:
             return log_file.read()
 
-    def _descendants(self, process: subprocess.Popen) -> List[psutil.Process]:
+    def _descendants(self, process: subprocess.Popen) -> list[psutil.Process]:
         try:
             return psutil.Process(process.pid).children(recursive=True)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return []
 
-    def _assert_clean_exit(self, process: subprocess.Popen, descendants: List[psutil.Process]) -> None:
+    def _assert_clean_exit(self, process: subprocess.Popen, descendants: list[psutil.Process]) -> None:
         try:
             process.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:

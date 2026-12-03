@@ -1,7 +1,8 @@
 import asyncio
 import concurrent.futures
 import logging
-from typing import Any, Awaitable, Callable, Concatenate, Optional, ParamSpec, TypeVar, Union
+from collections.abc import Awaitable, Callable
+from typing import Any, Concatenate, Optional, ParamSpec, TypeVar, Union
 
 from scaler.config.common.security import SecurityConfig
 from scaler.io.ymq import (

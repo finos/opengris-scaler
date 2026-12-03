@@ -1,5 +1,5 @@
 import unittest
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler.config.constants import NO_LIMIT
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
@@ -22,7 +22,7 @@ def _info(manager_id: WorkerManagerID = MANAGER_ID, worker_count: int = 1) -> Wo
 def _cluster_state(
     task_count: int,
     worker_count: int,
-    managers: Dict[WorkerManagerID, WorkerManagerInfo],
+    managers: dict[WorkerManagerID, WorkerManagerInfo],
     capabilities: Optional[dict] = None,
 ) -> ClusterState:
     capset = frozenset(capabilities or {})

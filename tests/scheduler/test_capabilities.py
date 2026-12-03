@@ -1,7 +1,6 @@
 import multiprocessing
 import unittest
 from concurrent.futures import TimeoutError
-from typing import Dict
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
@@ -18,7 +17,7 @@ from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
 
 
-def task_capabilities() -> Dict[str, int]:
+def task_capabilities() -> dict[str, int]:
     """The capabilities of the running task, as its worker received them."""
     current_processor = Processor.get_current_processor()
     assert current_processor is not None

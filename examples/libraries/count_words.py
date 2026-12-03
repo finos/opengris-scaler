@@ -1,6 +1,5 @@
 import argparse
 from collections import Counter
-from typing import List
 
 import parfun as pf
 
@@ -9,7 +8,7 @@ import parfun as pf
     split=pf.per_argument(lines=pf.py_list.by_chunk),  # Parallelize by splitting the file content
     combine_with=lambda results: sum(results, start=Counter()),  # Sum the result counters
 )
-def count_words(lines: List[str]) -> Counter:
+def count_words(lines: list[str]) -> Counter:
     counter: Counter = Counter()
     for line in lines:
         for word in line.split():

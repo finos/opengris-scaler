@@ -1,7 +1,7 @@
 import logging
 import multiprocessing
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Optional
 
 import psutil
 
@@ -64,7 +64,7 @@ class SchedulerClusterCombo:
         address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
-        per_worker_capabilities: Optional[Dict[str, int]] = None,
+        per_worker_capabilities: Optional[dict[str, int]] = None,
         worker_io_threads: int = DEFAULT_IO_THREADS,
         scheduler_io_threads: int = DEFAULT_IO_THREADS,
         max_number_of_tasks_waiting: int = DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
@@ -84,7 +84,7 @@ class SchedulerClusterCombo:
         protected: bool = True,
         scaler_policy: PolicyConfig = PolicyConfig(policy_content="allocate=even_load; scaling=static"),
         event_loop: str = "builtin",
-        logging_paths: Tuple[str, ...] = DEFAULT_LOGGING_PATHS,
+        logging_paths: tuple[str, ...] = DEFAULT_LOGGING_PATHS,
         logging_level: str = DEFAULT_LOGGING_LEVEL,
         logging_config_file: Optional[str] = None,
         worker_manager_id: str = "combo",
@@ -261,7 +261,7 @@ class SchedulerClusterCombo:
             logger.warning(f"{self.__get_prefix()} worker manager outlived the shutdown, terminating it")
 
             # On Windows terminate() is TerminateProcess: the manager's children are orphaned, so terminate them too.
-            descendants: List[psutil.Process] = []
+            descendants: list[psutil.Process] = []
             if sys.platform == "win32":
                 try:
                     descendants = psutil.Process(self._worker_manager_process.pid).children(recursive=True)

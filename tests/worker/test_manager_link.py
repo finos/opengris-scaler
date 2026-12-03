@@ -1,6 +1,5 @@
 import asyncio
 import unittest
-from typing import List
 
 from scaler import SchedulerClusterCombo
 from scaler.config.defaults import (
@@ -30,7 +29,7 @@ class _FakeManager:
 
     def __init__(self, address: AddressConfig) -> None:
         self.address = address
-        self.received: List[str] = []
+        self.received: list[str] = []
         self.heartbeat = asyncio.Event()
         self.disconnected = asyncio.Event()
         self._backend = get_network_backend_from_env(io_threads=1)

@@ -1,14 +1,14 @@
 """The Machines page: one row per host, however many workers it runs."""
 
 import unittest
-from typing import Any, Dict
+from typing import Any
 
 from scaler.config.types.address import AddressConfig
 from scaler.ui.app import WebGUIConfig, WebUIApp
 from tests.ui.test_table_columns import columns, headers
 
 
-def make_app(workers: Dict[str, Dict[str, Any]]) -> WebUIApp:
+def make_app(workers: dict[str, dict[str, Any]]) -> WebUIApp:
     app = WebUIApp(WebGUIConfig(monitor_address=AddressConfig.from_string("tcp://127.0.0.1:6380")))
     app._workers_data = workers
     return app

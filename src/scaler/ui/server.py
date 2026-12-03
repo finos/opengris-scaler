@@ -12,7 +12,7 @@ import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import MAX_VIEW_REQUEST_BYTES, STREAM_KEEPALIVE_SECONDS
@@ -76,7 +76,7 @@ class WebGUIRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002, the base class names it
         logger.debug("%s %s", self.address_string(), format % args)
 
-    def __read_json_body(self) -> Optional[Dict[str, Any]]:
+    def __read_json_body(self) -> Optional[dict[str, Any]]:
         """The posted object, or None when the request was answered with an error."""
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -180,7 +180,7 @@ class WebGUIServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address: Tuple[str, int], app: WebUIApp, security: SecurityConfig) -> None:
+    def __init__(self, address: tuple[str, int], app: WebUIApp, security: SecurityConfig) -> None:
         super().__init__(address, WebGUIRequestHandler)
         self.app = app
         if security.has_credentials():

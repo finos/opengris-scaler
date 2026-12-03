@@ -2,7 +2,8 @@ import asyncio
 import concurrent.futures
 import sys
 import time
-from typing import Any, Callable, Optional, assert_never
+from collections.abc import Callable
+from typing import Any, Optional, assert_never
 
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.mixins import Serializer

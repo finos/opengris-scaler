@@ -1,11 +1,11 @@
 import unittest
-from typing import Any, Dict
+from typing import Any
 from unittest.mock import patch
 
 from scaler.entry_points.scaler import ScalerAllConfig, _port_zero_errors
 
 
-def _parse(data: Dict[str, Any]) -> ScalerAllConfig:
+def _parse(data: dict[str, Any]) -> ScalerAllConfig:
     with (
         patch("sys.argv", ["scaler", "scaler_all.toml"]),
         patch("scaler.config.config_class._load_toml", return_value=data),

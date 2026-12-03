@@ -13,7 +13,6 @@ assertions here catch it.
 """
 
 import unittest
-from typing import Tuple
 
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.config.types.address import AddressConfig
@@ -21,7 +20,7 @@ from scaler.io.network_backends import YMQNetworkBackend
 from scaler.utility.identifiers import ClientID, ObjectID
 
 
-def _start_server(address: AddressConfig) -> Tuple[ObjectStorageServerProcess, AddressConfig]:
+def _start_server(address: AddressConfig) -> tuple[ObjectStorageServerProcess, AddressConfig]:
     server = ObjectStorageServerProcess(
         bind_address=address,
         identity="ObjectStorageServer",

@@ -1,6 +1,6 @@
 import logging
+from collections.abc import Mapping
 from math import ceil
-from typing import Dict, FrozenSet, List, Mapping, Tuple
 
 from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import WorkerManagerCommand
@@ -26,11 +26,11 @@ class CapabilityScalingPolicy(ScalingPolicy):
 
     def __init__(self):
         self._upper_task_ratio = 5
-        self._logged_desired_by_manager: Dict[WorkerManagerID, Dict[FrozenSet[Tuple[str, int]], int]] = {}
+        self._logged_desired_by_manager: dict[WorkerManagerID, dict[frozenset[tuple[str, int]], int]] = {}
 
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
-    ) -> List[WorkerManagerCommand]:
+    ) -> list[WorkerManagerCommand]:
         forget_departed_managers(self._logged_desired_by_manager, set(cluster_state.managers))
 
         info = cluster_state.managers[worker_manager_id]
@@ -42,7 +42,7 @@ class CapabilityScalingPolicy(ScalingPolicy):
         self,
         manager_id: WorkerManagerID,
         cluster_state: ClusterState,
-        desired_per_capset: List[Tuple[Mapping[str, int], int]],
+        desired_per_capset: list[tuple[Mapping[str, int], int]],
     ) -> None:
         """Logs what is asked of a manager, once per run of the same request.
 
@@ -63,13 +63,13 @@ class CapabilityScalingPolicy(ScalingPolicy):
 
     def _compute_desired_per_capset(
         self, cluster_state: ClusterState, manager_info: WorkerManagerInfo
-    ) -> List[Tuple[Mapping[str, int], int]]:
+    ) -> list[tuple[Mapping[str, int], int]]:
         """Compute desired worker count per capability set from the cluster state.
 
         Capsets with zero tasks are omitted (declarative "no opinion" for that capset).
         Each desired count is clamped by the manager's max_task_concurrency.
         """
-        result: List[Tuple[Mapping[str, int], int]] = []
+        result: list[tuple[Mapping[str, int], int]] = []
         for capset, count in cluster_state.n_tasks_by_capset.items():
             if count == 0:
                 continue

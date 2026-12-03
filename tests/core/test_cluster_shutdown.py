@@ -1,7 +1,6 @@
 import threading
 import time
 import unittest
-from typing import List
 
 import psutil
 
@@ -27,7 +26,7 @@ def noop_sleep(seconds: float) -> float:
     return seconds
 
 
-def _worker_processes(manager_pid: int) -> List[psutil.Process]:
+def _worker_processes(manager_pid: int) -> list[psutil.Process]:
     """The manager's child processes, but the multiprocessing resource tracker."""
     try:
         children = psutil.Process(manager_pid).children()

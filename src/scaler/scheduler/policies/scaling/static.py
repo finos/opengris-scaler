@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Optional
 
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
@@ -14,13 +14,13 @@ class StaticScalingPolicy(ScalingPolicy):
     With no count, a manager is asked for the maximum task concurrency it advertises, which also caps every count.
     """
 
-    def __init__(self, task_concurrency: Optional[int], task_concurrency_by_manager: Dict[WorkerManagerID, int]):
+    def __init__(self, task_concurrency: Optional[int], task_concurrency_by_manager: dict[WorkerManagerID, int]):
         self._task_concurrency = task_concurrency
         self._task_concurrency_by_manager = task_concurrency_by_manager
 
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
-    ) -> List[WorkerManagerCommand]:
+    ) -> list[WorkerManagerCommand]:
         info = cluster_state.managers[worker_manager_id]
         desired = info.max_task_concurrency
         task_concurrency = self._task_concurrency_by_manager.get(worker_manager_id, self._task_concurrency)

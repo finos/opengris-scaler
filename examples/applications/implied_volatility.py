@@ -11,7 +11,6 @@ Usage:
 """
 
 from timeit import default_timer
-from typing import List
 
 import numpy as np
 import psutil
@@ -46,7 +45,7 @@ def find_volatility(target_value, S, K, T, r) -> float:
     return sigma  # value wasn't found, return best guess so far
 
 
-def find_volatilities(dataset: np.ndarray) -> List[float]:
+def find_volatilities(dataset: np.ndarray) -> list[float]:
     return [find_volatility(*sample) for sample in dataset]
 
 

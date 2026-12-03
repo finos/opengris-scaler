@@ -1,5 +1,5 @@
 import unittest
-from typing import Callable, List
+from collections.abc import Callable
 
 from scaler.protocol.capnp import Task
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
@@ -11,7 +11,7 @@ from tests.utility.utility import logging_test_name
 
 QUEUE_SIZE = 10
 
-POLICY_FACTORIES: List[Callable[[], TaskAllocatePolicy]] = [CapabilityAllocatePolicy, EvenLoadAllocatePolicy]
+POLICY_FACTORIES: list[Callable[[], TaskAllocatePolicy]] = [CapabilityAllocatePolicy, EvenLoadAllocatePolicy]
 
 
 def _task(name: str) -> Task:

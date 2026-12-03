@@ -1,6 +1,6 @@
 import operator
 import unittest
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -123,7 +123,7 @@ def _create_mock_task(capabilities: dict) -> Task:
 def _create_worker_manager_info(
     worker_manager_id: WorkerManagerID,
     max_task_concurrency: int = 10,
-    capabilities: Optional[Dict[str, int]] = None,
+    capabilities: Optional[dict[str, int]] = None,
     worker_count: int = 0,
 ) -> WorkerManagerInfo:
     return WorkerManagerInfo(

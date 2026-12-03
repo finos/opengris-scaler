@@ -1,5 +1,4 @@
 import argparse
-from typing import List, Tuple
 
 import parfun as pf
 import pargraph as pg
@@ -25,17 +24,17 @@ def create_report(filename: str, processed_data: str) -> str:
 
 
 @pg.delayed
-def read_database_table(table_name: str) -> List[Tuple[str, str]]:
+def read_database_table(table_name: str) -> list[tuple[str, str]]:
     return [("alice", "alice@example.com"), ("bob", "bob@example.com")]
 
 
 @pg.delayed
-def extract_emails(table_content: List[Tuple[str, str]]) -> List[str]:
+def extract_emails(table_content: list[tuple[str, str]]) -> list[str]:
     return [email for _, email in table_content]
 
 
 @pg.delayed
-def send_report(report: str, email_list: List[str]) -> int:
+def send_report(report: str, email_list: list[str]) -> int:
     for email in email_list:
         print(f"Dummy send email to {email} with content: {report}")
 

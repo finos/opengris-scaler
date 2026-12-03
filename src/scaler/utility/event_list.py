@@ -1,5 +1,5 @@
 import collections
-from typing import Callable
+from collections.abc import Callable
 
 
 class EventList(collections.UserList):

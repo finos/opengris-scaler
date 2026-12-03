@@ -1,6 +1,7 @@
 import logging
+from collections.abc import Mapping
 from math import ceil
-from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Optional
 
 from scaler.config.defaults import TASKS_PER_WORKER
 from scaler.protocol.capnp import WorkerManagerCommand
@@ -26,13 +27,13 @@ class WaterfallScalingPolicy(ScalingPolicy):
     of a task capset participate in that capset's allocation chain.
     """
 
-    def __init__(self, rules: List[WaterfallRule]):
+    def __init__(self, rules: list[WaterfallRule]):
         self._rules = sorted(rules, key=lambda r: r.priority)
-        self._rule_by_manager_id: Dict[WorkerManagerID, WaterfallRule] = {r.worker_manager_id: r for r in self._rules}
+        self._rule_by_manager_id: dict[WorkerManagerID, WaterfallRule] = {r.worker_manager_id: r for r in self._rules}
 
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
-    ) -> List[WorkerManagerCommand]:
+    ) -> list[WorkerManagerCommand]:
         rule = self._rule_by_manager_id.get(worker_manager_id)
 
         if rule is None:
@@ -44,7 +45,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
 
     def _compute_desired_per_capset(
         self, current_rule: WaterfallRule, cluster_state: ClusterState
-    ) -> List[Tuple[Mapping[str, int], int]]:
+    ) -> list[tuple[Mapping[str, int], int]]:
         """Compute desired worker count per capability set for this manager only.
 
         Generic (empty-cap) tasks fill higher-priority managers first; this manager's share is
@@ -53,7 +54,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
         Capability-specific requests are emitted only for capsets this manager owns: the
         highest-priority manager whose advertised capabilities are a superset of the capset.
         """
-        result: List[Tuple[Mapping[str, int], int]] = []
+        result: list[tuple[Mapping[str, int], int]] = []
 
         generic_desired = self._allocate_generic_desired(current_rule, cluster_state)
         result.append(({}, generic_desired))
@@ -76,7 +77,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
             return max(current_tier.min_task_concurrency, current_tier.worker_count)
         return allocate(target, tiers)[current_tier.worker_manager_id]
 
-    def _online_tiers(self, cluster_state: ClusterState) -> List[Tier]:
+    def _online_tiers(self, cluster_state: ClusterState) -> list[Tier]:
         """The rules of the online managers in priority order, with their concurrency limits resolved."""
         tiers = []
         for rule in self._rules:
@@ -92,7 +93,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
         return tiers
 
     def _allocate_capset_desired(
-        self, current_rule: WaterfallRule, required_keys: FrozenSet[str], cluster_state: ClusterState
+        self, current_rule: WaterfallRule, required_keys: frozenset[str], cluster_state: ClusterState
     ) -> int:
         """Allocate this manager's share of the target for one capability set."""
         task_count = cluster_state.n_tasks_by_capset.get(required_keys, 0)
@@ -131,7 +132,7 @@ def target_worker_count(task_count: int) -> int:
     return ceil(task_count / TASKS_PER_WORKER)
 
 
-def allocate(target: int, tiers: List[Tier]) -> Dict[WorkerManagerID, int]:
+def allocate(target: int, tiers: list[Tier]) -> dict[WorkerManagerID, int]:
     """Split `target` workers over `tiers`, given in priority order.
 
     Every floor counts as supply first; the rest fills each tier above its floor, up to its cap, in order."""
@@ -144,6 +145,6 @@ def allocate(target: int, tiers: List[Tier]) -> Dict[WorkerManagerID, int]:
     return allocation
 
 
-def lower_priority_tier_above_floor(tier: Tier, tiers: List[Tier]) -> bool:
+def lower_priority_tier_above_floor(tier: Tier, tiers: list[Tier]) -> bool:
     """With no tasks, `tier` keeps its workers while a lower-priority tier still drains toward its floor."""
     return any(other.priority > tier.priority and other.worker_count > other.min_task_concurrency for other in tiers)

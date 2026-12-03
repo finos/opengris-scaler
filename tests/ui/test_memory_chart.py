@@ -3,7 +3,7 @@
 import datetime
 import json
 import unittest
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 from unittest import mock
 
 from scaler.config.types.address import AddressConfig
@@ -45,7 +45,7 @@ def status_frame() -> StateScheduler:
     )
 
 
-def next_payload(app: WebUIApp, browser_id: int) -> Dict[str, Any]:
+def next_payload(app: WebUIApp, browser_id: int) -> dict[str, Any]:
     """Run one batcher tick and return what it queued for the browser."""
     app._batch_once()
     stream = app.get_browser(browser_id)

@@ -1,5 +1,6 @@
 # PYTHON_ARGCOMPLETE_OK
-from typing import Callable, Optional
+from collections.abc import Callable
+from typing import Optional
 
 from scaler.cluster.scheduler import run_scheduler
 from scaler.config.section.scheduler import SchedulerConfig

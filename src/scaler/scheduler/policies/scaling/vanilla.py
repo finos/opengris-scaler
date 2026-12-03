@@ -1,6 +1,6 @@
 import logging
+from collections.abc import Mapping
 from math import ceil
-from typing import Dict, List, Mapping, Tuple
 
 from scaler.config.constants import NO_LIMIT, VANILLA_LOWER_TASK_RATIO, VANILLA_UPPER_TASK_RATIO
 from scaler.protocol.capnp import WorkerManagerCommand
@@ -21,17 +21,17 @@ class VanillaScalingPolicy(ScalingPolicy):
     Each manager's count is kept within its bounds; a manager without bounds ranges from 0 to its advertised maximum.
     """
 
-    def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds]):
+    def __init__(self, bounds: dict[WorkerManagerID, WorkerManagerBounds]):
         self._bounds = bounds
-        self._logged_desired_by_manager: Dict[WorkerManagerID, int] = {}
+        self._logged_desired_by_manager: dict[WorkerManagerID, int] = {}
 
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
-    ) -> List[WorkerManagerCommand]:
+    ) -> list[WorkerManagerCommand]:
         forget_departed_managers(self._logged_desired_by_manager, set(cluster_state.managers))
 
         desired = self._compute_desired_worker_count(worker_manager_id, cluster_state)
-        desired_per_capset: List[Tuple[Mapping[str, int], int]] = [({}, desired)]
+        desired_per_capset: list[tuple[Mapping[str, int], int]] = [({}, desired)]
         return [build_set_desired_command(desired_per_capset)]
 
     def _compute_desired_worker_count(self, manager_id: WorkerManagerID, cluster_state: ClusterState) -> int:

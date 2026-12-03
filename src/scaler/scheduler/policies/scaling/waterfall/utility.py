@@ -1,10 +1,8 @@
-from typing import List
-
 from scaler.scheduler.policies.scaling.waterfall.types import WaterfallRule
 from scaler.utility.identifiers import WorkerManagerID
 
 
-def parse_waterfall_rules(policy_content: str) -> List[WaterfallRule]:
+def parse_waterfall_rules(policy_content: str) -> list[WaterfallRule]:
     """Parse waterfall rules from policy_content.
 
     Expected format (one rule per line, ``#`` comments supported)::
@@ -19,7 +17,7 @@ def parse_waterfall_rules(policy_content: str) -> List[WaterfallRule]:
 
     Raises ``ValueError`` on malformed input.
     """
-    rules: List[WaterfallRule] = []
+    rules: list[WaterfallRule] = []
     for line_number, raw_line in enumerate(policy_content.splitlines(), start=1):
         # Strip inline comments
         line = raw_line.split("#", 1)[0].strip()

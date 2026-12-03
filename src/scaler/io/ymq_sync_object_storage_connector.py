@@ -1,5 +1,6 @@
+from collections.abc import Iterable
 from threading import Lock
-from typing import Iterable, NoReturn, Optional
+from typing import NoReturn, Optional
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig

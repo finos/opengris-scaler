@@ -4,7 +4,6 @@ import os
 import tempfile
 import time
 import unittest
-from typing import List
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.worker import WorkerConfig
@@ -54,7 +53,7 @@ class _FakeParent:
         self.task_concurrency = 0
         self.shutdown_requested = False
         self.child_gone = asyncio.Event()
-        self.received: List[str] = []
+        self.received: list[str] = []
         self._backend = get_network_backend_from_env(io_threads=1)
         self._binder = self._backend.create_async_binder(identity=b"fake-parent", callback=self._on_receive)
 

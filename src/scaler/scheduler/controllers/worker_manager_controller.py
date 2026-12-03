@@ -1,8 +1,9 @@
 import dataclasses
 import logging
 import time
+from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Dict, List, Mapping, Optional
+from typing import Optional
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
@@ -35,7 +36,7 @@ class _WorkerManagerHolder:
     manager_id: WorkerManagerID
     source: bytes  # network identity (ZMQ/YMQ socket address)
     last_seen_at: float  # time.monotonic() of last heartbeat
-    capabilities: Dict[str, int]
+    capabilities: dict[str, int]
     max_task_concurrency: int  # NO_LIMIT = unlimited
     last_desired_total: int = 0
 
@@ -49,8 +50,8 @@ class WorkerManagerController(Looper, Reporter):
         self._task_controller: Optional[TaskController] = None
         self._worker_controller: Optional[WorkerController] = None
 
-        self._managers: Dict[WorkerManagerID, _WorkerManagerHolder] = {}
-        self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
+        self._managers: dict[WorkerManagerID, _WorkerManagerHolder] = {}
+        self._source_to_manager: dict[bytes, _WorkerManagerHolder] = {}
 
         self._shutting_down = False
 
@@ -154,9 +155,9 @@ class WorkerManagerController(Looper, Reporter):
 
         return build_scaling_manager_status(managed_workers, details)
 
-    def get_managed_workers(self) -> Dict[WorkerManagerID, List[WorkerID]]:
+    def get_managed_workers(self) -> dict[WorkerManagerID, list[WorkerID]]:
         """Return managed workers keyed by worker_manager_id (from heartbeat)."""
-        result: Dict[WorkerManagerID, List[WorkerID]] = {}
+        result: dict[WorkerManagerID, list[WorkerID]] = {}
         for manager_id in self._managers:
             result[manager_id] = self._worker_controller.get_workers_by_manager_id(manager_id)
         return result
@@ -166,7 +167,7 @@ class WorkerManagerController(Looper, Reporter):
 
     def _build_worker_manager_infos(
         self, workers: Mapping[WorkerID, WorkerHeartbeat]
-    ) -> Dict[WorkerManagerID, WorkerManagerInfo]:
+    ) -> dict[WorkerManagerID, WorkerManagerInfo]:
         """Build frozen manager summaries with read-only views of the holders' shared capability dictionaries."""
         return {
             manager_id: WorkerManagerInfo(
@@ -210,7 +211,7 @@ class WorkerManagerController(Looper, Reporter):
         logger.info(f"{manager_id!r} disconnected")
 
 
-def _sum_desired_for_manager(commands: List[WorkerManagerCommand], manager_capabilities: Dict[str, int]) -> int:
+def _sum_desired_for_manager(commands: list[WorkerManagerCommand], manager_capabilities: dict[str, int]) -> int:
     """Sum taskConcurrency across requests whose capability set is a subset of the manager's capabilities.
 
     Mirrors the rule the worker manager itself applies to translate the declarative command into a

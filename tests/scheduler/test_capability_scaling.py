@@ -1,5 +1,5 @@
 import unittest
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler.protocol.capnp import Task
 from scaler.protocol.helpers import capabilities_to_dict
@@ -162,7 +162,7 @@ def _create_mock_task(task_id: TaskID, capabilities: dict) -> Task:
 def _create_worker_manager_info(
     worker_manager_id: WorkerManagerID,
     max_task_concurrency: int = 10,
-    capabilities: Optional[Dict[str, int]] = None,
+    capabilities: Optional[dict[str, int]] = None,
     worker_count: int = 0,
 ) -> WorkerManagerInfo:
     return WorkerManagerInfo(

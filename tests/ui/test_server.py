@@ -11,7 +11,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict
+from typing import Any
 
 from scaler.config.section.webgui import WebGUIConfig
 from scaler.config.types.address import AddressConfig
@@ -130,13 +130,13 @@ class TestWebGUIServer(unittest.TestCase):
             connection.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
             return connection.recv(4096)
 
-    def __next_event(self, stream: Any) -> Dict[str, Any]:
+    def __next_event(self, stream: Any) -> dict[str, Any]:
         for line in stream:
             if line.startswith(b"data: "):
                 return json.loads(line[len(b"data: ") :])
         raise AssertionError("the stream ended without an event")
 
-    def __post_view(self, body: Dict[str, Any]) -> Dict[str, Any]:
+    def __post_view(self, body: dict[str, Any]) -> dict[str, Any]:
         request = urllib.request.Request(
             f"{self.base}/view", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
         )

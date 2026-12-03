@@ -6,7 +6,7 @@ The scheduler reports which tasks name each object, because the store never sees
 
 import struct
 import unittest
-from typing import List, Optional
+from typing import Optional
 
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import ObjectStorageTotals
@@ -108,7 +108,7 @@ class TestStorageCard(unittest.TestCase):
         self.assertIn("storage", app._storage_section())
 
 
-def make_objects(*object_ids: bytes, name: bytes = b"payload", sizes: Optional[List[int]] = None) -> StateObject:
+def make_objects(*object_ids: bytes, name: bytes = b"payload", sizes: Optional[list[int]] = None) -> StateObject:
     """A StateObject as the GUI receives it: field reads need a deserialized struct."""
     payload_sizes = sizes if sizes is not None else [1] * len(object_ids)
     return StateObject.from_bytes(

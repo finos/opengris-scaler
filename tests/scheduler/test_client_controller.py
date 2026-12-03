@@ -1,6 +1,5 @@
 import asyncio
 import unittest
-from typing import List, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.io.utility import deserialize, serialize
@@ -21,7 +20,7 @@ class TestClientControllerDisconnect(unittest.TestCase):
     def test_disconnect_force_cancels_the_clients_tasks(self):
         controller = VanillaClientController(config_controller=MagicMock())
 
-        cancelled: List[Tuple[ClientID, TaskCancel]] = []
+        cancelled: list[tuple[ClientID, TaskCancel]] = []
 
         task_controller = MagicMock()
 
@@ -61,7 +60,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def _shutdown_targets(binder: AsyncMock) -> List[bytes]:
+def _shutdown_targets(binder: AsyncMock) -> list[bytes]:
     return [call.args[0] for call in binder.send.call_args_list if isinstance(call.args[1], UnitShutdown)]
 
 

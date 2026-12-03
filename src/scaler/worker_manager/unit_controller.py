@@ -6,7 +6,8 @@ import logging
 import math
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from collections.abc import Awaitable, Callable
+from typing import Any, Optional
 
 from scaler.config.constants import (
     NO_LIMIT,
@@ -75,12 +76,12 @@ class UnitController(Looper, Reporter):
         self._shutting_down = False
 
         self._desired_task_concurrency = 0
-        self._units: Dict[str, Unit] = {}  # in creation order
+        self._units: dict[str, Unit] = {}  # in creation order
 
         # The event loop keeps only a weak reference to a task: without this set, a provisioner call could be
         # collected mid-flight and leak the resource it was creating. A call leaves it only after its done
         # callback ran, so terminate() never sees it empty while a follow-up call is about to start.
-        self._tasks: Set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task] = set()
         self._shut_down = asyncio.Event()  # set once is_shut_down() holds
 
         self._consecutive_unit_losses = 0
@@ -144,7 +145,7 @@ class UnitController(Looper, Reporter):
     async def wait_until_shut_down(self) -> None:
         await self._shut_down.wait()
 
-    def get_connected_unit_ids(self) -> List[str]:
+    def get_connected_unit_ids(self) -> list[str]:
         """The units that sent a heartbeat and are not being destroyed: the ones a message can reach."""
         return [
             unit.unit_id
@@ -333,7 +334,7 @@ class UnitController(Looper, Reporter):
         if self.is_shut_down():
             self._shut_down.set()
 
-    def _select_units_to_shed(self, count: int) -> List[Unit]:
+    def _select_units_to_shed(self, count: int) -> list[Unit]:
         """The `count` active units with the fewest assigned tasks.
 
         Emptying whole units, rather than one worker from each, is what releases a resource that costs money.
@@ -347,7 +348,7 @@ class UnitController(Looper, Reporter):
         unit.state = state
         unit.state_since = time.monotonic()
 
-    def _units_in(self, *states: UnitState) -> List[Unit]:
+    def _units_in(self, *states: UnitState) -> list[Unit]:
         """The units whose state is one of `states`, in creation order."""
         return [unit for unit in self._units.values() if unit.state in states]
 
