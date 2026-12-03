@@ -1,7 +1,7 @@
 import dataclasses
 import unittest
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Self, Tuple
 from unittest.mock import mock_open, patch
 
 from scaler.config.config_class import ConfigClass
@@ -14,11 +14,6 @@ try:
     from typing import override  # type: ignore[attr-defined]
 except ImportError:
     from typing_extensions import override
-
-try:
-    from typing import Self  # type: ignore[attr-defined]
-except ImportError:
-    from typing_extensions import Self
 
 
 class MockArgParser:

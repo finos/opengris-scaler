@@ -45,17 +45,16 @@ class TestGetProcessMemory(unittest.TestCase):
 
 class TestGetMemoryLimitAndAvailable(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
+        self._tmp_dir = self.enterContext(tempfile.TemporaryDirectory())
 
     def _path(self, name: str, content: str) -> str:
-        path = os.path.join(self._tmp.name, name)
+        path = os.path.join(self._tmp_dir, name)
         with open(path, "w") as handle:
             handle.write(content)
         return path
 
     def _patch_cgroup_paths(self, v2_max=None, v2_current=None, v1_limit=None, v1_usage=None):
-        missing = os.path.join(self._tmp.name, "does_not_exist")
+        missing = os.path.join(self._tmp_dir, "does_not_exist")
         return mock.patch.multiple(
             memory,
             _CGROUP_V2_MAX=self._path("v2_max", v2_max) if v2_max is not None else missing,
