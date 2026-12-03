@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import multiprocessing
-import signal
 import sys
 from collections import deque
 from typing import Callable, Dict, Optional
@@ -26,6 +25,7 @@ from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
+from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.utility.telemetry import ServiceName, TelemetryService, relay_routines, send_remaining_telemetry
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
@@ -326,8 +326,7 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
         await self.__notify_of_exit()
 
     def __register_signal(self) -> None:
-        self._loop.add_signal_handler(signal.SIGINT, self.__destroy)
-        self._loop.add_signal_handler(signal.SIGTERM, self.__destroy)
+        install_async_shutdown_handler(self._loop, self.__destroy)
 
     async def __notify_of_exit(self) -> None:
         """Tell the scheduler and the manager this worker is leaving: the scheduler re-dispatches our tasks instead of
