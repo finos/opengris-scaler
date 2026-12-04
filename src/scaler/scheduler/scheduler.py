@@ -23,8 +23,10 @@ from scaler.protocol.capnp import (
     TaskCancelConfirm,
     TaskLog,
     TaskResult,
+    UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
+    WorkerManagerDisconnectNotification,
     WorkerManagerHeartbeat,
 )
 from scaler.scheduler.controllers.balance_controller import VanillaBalanceController
@@ -54,7 +56,7 @@ class BoundSchedulerAddresses:
 
 
 class Scheduler:
-    def __init__(self, config: SchedulerConfig):
+    def __init__(self, config: SchedulerConfig) -> None:
         self._config_controller = VanillaConfigController(config)
 
         self._identity = generate_identity_from_name("scheduler")
@@ -91,7 +93,11 @@ class Scheduler:
         )
 
         self._client_manager.register(
-            self._binder, self._binder_monitor, self._object_controller, self._task_controller, self._worker_controller
+            self._binder,
+            self._binder_monitor,
+            self._object_controller,
+            self._task_controller,
+            self._worker_manager_controller,
         )
         self._object_controller.register(
             self._binder, self._binder_monitor, self._connector_storage, self._client_manager, self._worker_controller
@@ -129,18 +135,17 @@ class Scheduler:
 
     @property
     def address(self) -> AddressConfig:
-        assert self._address is not None
         return self._address
 
     async def __initialize_network(self) -> None:
         # Scheduler's binder
-        assert self._address is not None
         default_monitor = default_monitor_address(self._address)
 
         await self._binder.bind(self._address, security_config=self._security_config)
 
-        self._address = self._binder.address
-        assert self._address is not None
+        bound_address = self._binder.address
+        assert bound_address is not None
+        self._address = bound_address
         self._config_controller.update_config("bind_address", self._address)
 
         logger.info(f"{self.__class__.__name__}: listen to scheduler address {self._address}")
@@ -151,6 +156,7 @@ class Scheduler:
             self._config_controller.get_config("object_storage_address"), security_config=self._security_config
         )
         object_storage_address = self._connector_storage.address
+        assert object_storage_address is not None
 
         logger.info(f"{self.__class__.__name__}: connected to object storage server {object_storage_address!r}")
 
@@ -179,7 +185,7 @@ class Scheduler:
 
         logger.info(f"{self.__class__.__name__}: listen to scheduler monitor address {monitor_address!r}")
 
-    async def on_receive_message(self, source: bytes, message: BaseMessage):
+    async def on_receive_message(self, source: bytes, message: BaseMessage) -> None:
         # Any inbound message from a tracked client refreshes its liveness
         # timestamp, not only ClientHeartbeat. This prevents heartbeat-based
         # eviction of clients that are actively talking to the scheduler but
@@ -199,6 +205,12 @@ class Scheduler:
         # scheduler receives client shutdown request from upstream
         if isinstance(message, ClientDisconnect):
             await self._client_manager.on_client_disconnect(ClientID(source), message)
+            return
+
+        # UnitShutdown stops the cluster even in protected mode, which guards only a client's shutdown
+        if isinstance(message, UnitShutdown):
+            logger.info(f"{self.__class__.__name__}: {source!r} requested a shutdown")
+            await self._worker_manager_controller.begin_shutdown()
             return
 
         # =====================================================================================
@@ -259,6 +271,10 @@ class Scheduler:
         # worker manager controller
         if isinstance(message, WorkerManagerHeartbeat):
             await self._worker_manager_controller.on_heartbeat(source, message)
+            return
+
+        if isinstance(message, WorkerManagerDisconnectNotification):
+            await self._worker_manager_controller.on_disconnect_notification(source)
             return
 
         logger.error(f"{self.__class__.__name__}: unknown message from {source=}: {message}")

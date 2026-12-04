@@ -16,7 +16,7 @@ from scaler.worker_manager.proxy.mixins import ExecutionBackend
 logger = logging.getLogger(__name__)
 
 CancelConfirmSender = Callable[[TaskID, TaskCancelConfirmType], Awaitable[None]]
-ResultReporter = Callable[[Task, asyncio.Future, ProfileResult], None]
+ResultReporter = Callable[[Task, asyncio.Future[Any], ProfileResult], None]
 
 
 class _TaskState(enum.Enum):
@@ -32,7 +32,7 @@ class _TaskEntry:
     task: Task
     state: _TaskState
     start_time: Optional[float] = None
-    future: Optional[asyncio.Future] = None
+    future: Optional[asyncio.Future[Any]] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -48,13 +48,13 @@ class _CancelRequested:
 @dataclasses.dataclass(frozen=True)
 class _Started:
     task_id: TaskID
-    future: asyncio.Future
+    future: asyncio.Future[Any]
 
 
 @dataclasses.dataclass(frozen=True)
 class _Finished:
     task_id: TaskID
-    future: asyncio.Future
+    future: asyncio.Future[Any]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -80,6 +80,7 @@ class TaskActor:
         execution_backend: ExecutionBackend,
         send_cancel_confirm: CancelConfirmSender,
         report_result: ResultReporter,
+        on_drained: Callable[[], None],
     ) -> None:
         if isinstance(base_concurrency, int) and base_concurrency <= 0:
             raise ValueError(f"base_concurrency must be a positive integer, got {base_concurrency}")
@@ -88,13 +89,17 @@ class TaskActor:
         self._execution_backend = execution_backend
         self._send_cancel_confirm = send_cancel_confirm
         self._report_result = report_result
+        self._on_drained = on_drained
 
         self._events: asyncio.Queue[_Event] = asyncio.Queue()
-        self._background_tasks: Set[asyncio.Task] = set()
+        self._background_tasks: Set[asyncio.Task[None]] = set()
 
         self._task_id_to_entry: Dict[TaskID, _TaskEntry] = dict()
         self._queued_task_id_queue: StablePriorityQueue[int, TaskID] = StablePriorityQueue()
         self._permit_holder_queue: StablePriorityQueue[int, TaskID] = StablePriorityQueue()
+
+        # a draining worker starts no task: the scheduler cancels the queued ones
+        self._draining = False
 
     def post_task_new(self, task: Task) -> None:
         self._events.put_nowait(_TaskNew(task))
@@ -104,6 +109,14 @@ class TaskActor:
 
     def post_result_sent(self, task_id: TaskID) -> None:
         self._events.put_nowait(_ResultSent(task_id))
+
+    def drain(self) -> None:
+        self._draining = True
+        self._notify_if_drained()
+
+    @property
+    def is_draining(self) -> bool:
+        return self._draining
 
     @property
     def queued_task_count(self) -> int:
@@ -133,6 +146,13 @@ class TaskActor:
             case _CancelDone(task_id, succeeded):
                 await self._handle_cancel_done(task_id, succeeded)
 
+        # after the handler, so a result or confirm it sends goes out before on_drained may stop the worker
+        self._notify_if_drained()
+
+    def _notify_if_drained(self) -> None:
+        if self._draining and not self._task_id_to_entry:
+            self._on_drained()
+
     def _handle_task_new(self, task: Task) -> None:
         if task.taskId in self._task_id_to_entry:
             logger.warning(f"Ignoring a task already on this worker: task_id={task.taskId.hex()}")
@@ -142,7 +162,7 @@ class TaskActor:
         entry = _TaskEntry(task=task, state=_TaskState.QUEUED)
         self._task_id_to_entry[task.taskId] = entry
 
-        if len(self._permit_holder_queue) == self._base_concurrency:
+        if not self._draining and len(self._permit_holder_queue) == self._base_concurrency:
             negated_highest_held_priority, _ = self._permit_holder_queue.max_priority_item()
             if task_priority > -negated_highest_held_priority:
                 # Bypass tasks intentionally exceed base_concurrency to service higher-priority requests immediately.
@@ -173,11 +193,11 @@ class TaskActor:
         # A STARTING task has nothing to cancel in the backend yet: _handle_started cancels it once it does.
         # Either way the confirm waits for _CancelDone, so it reports what the backend did.
         if entry.state == _TaskState.RUNNING:
-            self._spawn(self._cancel_in_backend(task_id, cast(asyncio.Future, entry.future)))
+            self._spawn(self._cancel_in_backend(task_id, cast(asyncio.Future[Any], entry.future)))
 
         entry.state = _TaskState.CANCELING
 
-    def _handle_started(self, task_id: TaskID, future: asyncio.Future) -> None:
+    def _handle_started(self, task_id: TaskID, future: asyncio.Future[Any]) -> None:
         entry = self._task_id_to_entry[task_id]
         entry.future = future
         future.add_done_callback(lambda done: self._events.put_nowait(_Finished(task_id, done)))
@@ -188,7 +208,7 @@ class TaskActor:
 
         entry.state = _TaskState.RUNNING
 
-    def _handle_finished(self, task_id: TaskID, future: asyncio.Future) -> None:
+    def _handle_finished(self, task_id: TaskID, future: asyncio.Future[Any]) -> None:
         entry = self._task_id_to_entry[task_id]
         if task_id in self._permit_holder_queue:
             self._permit_holder_queue.remove(task_id)
@@ -217,7 +237,7 @@ class TaskActor:
         await self._send_cancel_confirm(task_id, TaskCancelConfirmType.cancelFailed)
 
     def _start_queued_tasks(self) -> None:
-        while self.has_free_permit and len(self._queued_task_id_queue) > 0:
+        while not self._draining and self.has_free_permit and len(self._queued_task_id_queue) > 0:
             _, task_id = self._queued_task_id_queue.get()
             self._start_task(self._task_id_to_entry[task_id], holds_permit=True)
 
@@ -243,7 +263,7 @@ class TaskActor:
 
         self._events.put_nowait(_Started(task.taskId, future))
 
-    async def _cancel_in_backend(self, task_id: TaskID, future: asyncio.Future) -> None:
+    async def _cancel_in_backend(self, task_id: TaskID, future: asyncio.Future[Any]) -> None:
         try:
             await self._execution_backend.on_cancel(
                 TaskCancel(taskId=task_id, flags=TaskCancel.TaskCancelFlags(force=True))

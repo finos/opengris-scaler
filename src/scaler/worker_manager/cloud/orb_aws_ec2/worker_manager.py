@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import dataclasses
 import functools
@@ -8,7 +6,6 @@ import logging
 import math
 import os
 import shlex
-import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit, urlunsplit
 
@@ -21,17 +18,15 @@ except ModuleNotFoundError as exc:
 
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
-from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.utility.event_loop import register_event_loop, run_task_forever
 from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.worker_manager.capacity_coordinator import CapacityCoordinator
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
 )
-from scaler.worker_manager.desired_concurrency import extract_desired_count
-from scaler.worker_manager.mixins import DeclarativeWorkerProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -70,53 +65,30 @@ def _extract_git_url_and_branch(requirements_content: str) -> Optional[Tuple[str
     return None
 
 
-class ORBWorkerProvisioner(DeclarativeWorkerProvisioner):
+class ORBWorkerProvisioner(UnitProvisioner):
     """One unit is one EC2 instance, launched from a template of its own.
 
     ORB sets the user data per template, and each instance must carry its own unit id, so each unit gets a template.
+    A handle is (template id, instance id).
     """
 
     def __init__(
         self,
-        config: ORBAWSEC2WorkerManagerConfig,
         max_instances: int,
         sdk: Any,
         template_kwargs: Dict[str, Any],
         user_data_for_unit: Callable[[str], str],
         workers_per_instance: int,
+        startup_timeout_seconds: int,
     ) -> None:
-        self._config = config
         self._max_instances = max_instances
         self._sdk = sdk
         self._template_kwargs = template_kwargs
         self._user_data_for_unit = user_data_for_unit
         self._workers_per_instance = workers_per_instance
-        self._units: List[Tuple[str, str]] = []  # (template id, EC2 instance id) of active units
-        self._capacity_coordinator = CapacityCoordinator(
-            start_units=self.start_units,
-            stop_units=self.stop_units,
-            active_unit_count=self.active_unit_count,
-            max_unit_count=max_instances,
-            scale_down_cooldown_seconds=config.worker_manager_config.scale_down_cooldown_seconds,
-        )
+        self._startup_timeout_seconds = startup_timeout_seconds
 
-    def active_unit_count(self) -> int:
-        return len(self._units)
-
-    async def set_desired_task_concurrency(
-        self, requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest]
-    ) -> None:
-        own_capabilities = self._config.worker_config.per_worker_capabilities.capabilities
-        task_concurrency = extract_desired_count(requests, own_capabilities)
-        await self._capacity_coordinator.set_desired_unit_count(
-            math.ceil(task_concurrency / self._workers_per_instance)
-        )
-
-    async def start_units(self, count: int) -> None:
-        for _ in range(count):
-            self._units.append(await self._create_unit(uuid.uuid4().hex))
-
-    async def _create_unit(self, unit_id: str) -> Tuple[str, str]:
+    async def create_unit(self, unit_id: str) -> UnitHandle:
         template_id = f"opengris-orb-{unit_id}"
         await self._sdk.create_template(
             template_id=template_id,
@@ -163,28 +135,24 @@ class ORBWorkerProvisioner(DeclarativeWorkerProvisioner):
 
         raise TimeoutError(f"ORB request {request_id} timed out after {timeout_seconds:.0f}s with no instance")
 
-    async def _destroy_unit(self, template_id: str, instance_id: str) -> None:
+    async def destroy_unit(self, handle: UnitHandle) -> None:
+        assert isinstance(handle, tuple)
+        template_id, instance_id = handle
         await self._sdk.create_return_request(machine_ids=[instance_id])
         await self._sdk.delete_template(template_id=template_id)
         logger.info(f"returned instance {instance_id}")
 
-    async def stop_units(self, count: int) -> None:
-        to_stop = self._units[:count]
-        if len(to_stop) < count:
-            logger.warning(f"Requested to stop {count} unit(s) but only {len(to_stop)} available.")
-        for template_id, instance_id in to_stop:
-            await self._destroy_unit(template_id, instance_id)
-            self._units.remove((template_id, instance_id))
+    def max_units(self) -> int:
+        return self._max_instances
 
-    async def terminate(self) -> None:
-        self._capacity_coordinator.cancel()
-        logger.info(f"Terminating {len(self._units)} unit(s)...")
-        for template_id, instance_id in self._units:
-            try:
-                await self._destroy_unit(template_id, instance_id)
-            except Exception as e:
-                logger.warning(f"Failed to terminate instance {instance_id} during cleanup: {e}")
-        self._units.clear()
+    def task_concurrency_per_unit(self) -> int:
+        return self._workers_per_instance
+
+    def startup_timeout_seconds(self) -> int:
+        return self._startup_timeout_seconds
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
 
 
 class ORBAWSEC2WorkerManager:
@@ -198,17 +166,19 @@ class ORBAWSEC2WorkerManager:
 
         self._runner: Optional[WorkerManagerRunner] = None
 
-        self._ec2: Optional[Any] = None
+        self._ec2: Any
         self._created_security_group_id: Optional[str] = None
         self._created_key_name: Optional[str] = None
         self._cleaned_up = False
         self._subnet_id: Optional[str] = None
 
         if config.image_id is None:
-            requirements_content = load_requirements_content(config.python_worker_environment.requirements_txt)
+            requirements_txt = config.python_worker_environment.requirements_txt
+            assert requirements_txt is not None
+            requirements_content = load_requirements_content(requirements_txt)
             self._validate_requirements(requirements_content)
 
-    def _build_app_config(self) -> dict:
+    def _build_app_config(self) -> Dict[str, Any]:
         region = self._config.aws_region
         return {
             "provider": {
@@ -269,11 +239,10 @@ class ORBAWSEC2WorkerManager:
             tags=self._config.instance_tags,
         )
         if self._config.debug_dump_path is not None:
-            self._dump_debug_state(resource_id, template_kwargs)
+            self._dump_debug_state(self._config.debug_dump_path, resource_id, template_kwargs)
 
-        def create_worker_provisioner(children_address: AddressConfig) -> ORBWorkerProvisioner:
+        def create_provisioner(children_address: AddressConfig) -> ORBWorkerProvisioner:
             return ORBWorkerProvisioner(
-                config=self._config,
                 max_instances=max_instances,
                 sdk=sdk,
                 template_kwargs=template_kwargs,
@@ -281,18 +250,19 @@ class ORBAWSEC2WorkerManager:
                     self._create_user_data, workers_per_instance=workers_per_instance, children_address=children_address
                 ),
                 workers_per_instance=workers_per_instance,
+                startup_timeout_seconds=self._config.cloud_children_config.unit_startup_timeout_seconds,
             )
 
+        children_address = self._config.worker_manager_config.children_address
+        assert children_address is not None
         self._runner = WorkerManagerRunner(
             name="worker_manager_orb_aws_ec2",
             worker_manager_config=self._config.worker_manager_config,
             heartbeat_interval_seconds=self._config.worker_config.heartbeat_interval_seconds,
             capabilities=self._config.worker_config.per_worker_capabilities.capabilities,
-            max_provisioner_units=max_instances,
-            create_worker_provisioner=create_worker_provisioner,
-            children_address=self._config.worker_manager_config.children_address,
+            create_provisioner=create_provisioner,
+            children_address=children_address,
             io_threads=self._config.worker_config.io_threads,
-            workers_per_provisioner_unit=workers_per_instance,
         )
 
     def run(self) -> None:
@@ -307,7 +277,7 @@ class ORBAWSEC2WorkerManager:
             from orb.infrastructure.di.container import get_container
 
             # Import from the typed submodule directly: the top-level orb package lacks py.typed,
-            # so mypy cannot see its __init__.py re-exports once the typed submodules are imported.
+            # so its __init__.py re-exports carry no types.
             from orb.sdk.client import ORBClient as orb
         except ModuleNotFoundError as exc:
             raise ModuleNotFoundError(
@@ -326,6 +296,7 @@ class ORBAWSEC2WorkerManager:
             # the root logger during __aenter__, which would otherwise suppress scaler log output.
             bootstrap_process(self._logging_paths, self._logging_config_file, self._logging_level)
             await self._setup(sdk)
+            assert self._runner is not None
             try:
                 await self._runner.run_in_loop(self._loop)
             except asyncio.CancelledError:
@@ -360,8 +331,7 @@ class ORBAWSEC2WorkerManager:
     def __del__(self) -> None:
         self._cleanup()
 
-    def _dump_debug_state(self, template_id: str, template_kwargs: dict) -> None:
-        dump_dir = self._config.debug_dump_path
+    def _dump_debug_state(self, dump_dir: str, template_id: str, template_kwargs: Dict[str, Any]) -> None:
         config_path = os.path.join(dump_dir, f"orb_debug_config_{template_id}.json")
         template_path = os.path.join(dump_dir, f"orb_debug_template_{template_id}.json")
         with open(config_path, "w") as f:
@@ -378,7 +348,9 @@ class ORBAWSEC2WorkerManager:
 
         if self._config.image_id is None:
             python_version = self._config.python_worker_environment.python_version
-            requirements_content = load_requirements_content(self._config.python_worker_environment.requirements_txt)
+            requirements_txt = self._config.python_worker_environment.requirements_txt
+            assert requirements_txt is not None
+            requirements_content = load_requirements_content(requirements_txt)
 
             # User data runs as root so no sudo is needed.
             # set -e ensures any install failure aborts the script rather than launching a broken worker.
@@ -447,9 +419,16 @@ set +e
 """
 
         backend_prefix = f"SCALER_NETWORK_BACKEND={self._config.network_backend.name} "
-        wm_id = shlex.quote(worker_manager_config.worker_manager_id)
+        wm_id = shlex.quote(str(worker_manager_config.worker_manager_id))
+        link_arguments = child_link_arguments(
+            children_address,
+            self._config.cloud_children_config,
+            unit_id,
+            workers_per_instance,
+            worker_manager_config.drain_timeout_seconds,
+        )
         script += f"""{backend_prefix}nohup scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} \\
-    {child_link_arguments(children_address, self._config.cloud_children_config, unit_id, workers_per_instance)} \\
+    {link_arguments} \\
     --worker-type ORB \\
     --worker-manager-id {wm_id} \\
     --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \\
@@ -493,7 +472,7 @@ set +e
             ],
             Owners=["amazon"],
         )
-        images = response.get("Images", [])
+        images: List[Dict[str, Any]] = response.get("Images", [])
         if not images:
             raise RuntimeError("No AL2023 AMI found in the current region.")
         images.sort(key=lambda img: img["CreationDate"], reverse=True)

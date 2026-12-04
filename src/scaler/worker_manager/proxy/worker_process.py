@@ -4,7 +4,9 @@ import multiprocessing
 import signal
 import sys
 from collections import deque
-from typing import Callable, Dict, Optional
+from typing import Callable, Deque, Dict, Optional
+
+from typing_extensions import override
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
@@ -14,16 +16,16 @@ from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector, Connec
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
-    ClientDisconnect,
     ObjectInstruction,
     Task,
     TaskCancel,
+    UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeatEcho,
 )
 from scaler.utility.event_loop import create_async_loop_routine, register_event_loop, run_task_forever
-from scaler.utility.exceptions import ClientShutdownException, ObjectStorageException
-from scaler.utility.identifiers import WorkerID
+from scaler.utility.exceptions import ObjectStorageException
+from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
@@ -34,13 +36,13 @@ logger = logging.getLogger(__name__)
 
 # YMQ errors that mean the scheduler connection is already gone.
 _EXPECTED_TEARDOWN_ERROR_CODES = frozenset(
-    {ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd, ymq.ErrorCode.SocketStopRequested}
+    {ymq.ErrorCode.ConnectionLost, ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd, ymq.ErrorCode.SocketStopRequested}
 )
 
 _SpawnProcess = multiprocessing.get_context("spawn").Process
 
 
-class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
+class WorkerProcess(_SpawnProcess):
     def __init__(
         self,
         name: str,
@@ -53,7 +55,7 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
         task_queue_size: int,
         io_threads: int,
         event_loop: str,
-        worker_manager_id: bytes,
+        worker_manager_id: WorkerManagerID,
         worker_manager_address: AddressConfig,
         unit_id: str,
         processor_status_provider_factory: Callable[[], ProcessorStatusProvider],
@@ -88,17 +90,18 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
         self._connector_external: Optional[AsyncConnector] = None
         self._connector_manager: Optional[AsyncConnector] = None
         self._connector_storage: Optional[AsyncObjectStorageConnector] = None
-        self._execution_backend: Optional[ExecutionBackend] = None
-        self._task_manager: Optional[TaskManager] = None
-        self._heartbeat_manager: Optional[HeartbeatManager] = None
+        self._execution_backend: ExecutionBackend
+        self._task_manager: TaskManager
+        self._heartbeat_manager: HeartbeatManager
 
         self._heartbeat_received: bool = False
-        self._backoff_message_queue: deque = deque()
+        self._backoff_message_queue: Deque[BaseMessage] = deque()
 
     @property
     def identity(self) -> WorkerID:
         return self._ident
 
+    @override
     def run(self) -> None:
         self._loop = asyncio.new_event_loop()
         exit_code = run_task_forever(self._loop, self._run(), cleanup_callback=self._cleanup)
@@ -139,8 +142,6 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             else:
                 logger.exception(f"{self.identity!r}: failed with unhandled exception:\n{e}")
                 exit_code = 1
-        except ClientShutdownException as e:
-            logger.info(f"{self.identity!r}: {str(e)}")
         except TimeoutError as e:
             # The worker decided on its own that it is orphaned (no heartbeat from the scheduler
             # within death_timeout_seconds), not that anyone asked it to stop: an anomaly worth a
@@ -200,9 +201,16 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             security_config=self._security_config,
         )
         self._task_manager = TaskManager(
-            base_concurrency=self._base_concurrency, execution_backend=self._execution_backend
+            base_concurrency=self._base_concurrency,
+            execution_backend=self._execution_backend,
+            on_drained=self.__on_drained,
         )
-        self._timeout_manager = VanillaTimeoutManager(death_timeout_seconds=self._death_timeout_seconds)
+        self._timeout_manager = VanillaTimeoutManager(
+            death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
+        )
+        self._manager_timeout_manager = VanillaTimeoutManager(
+            death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_manager_timeout
+        )
 
         self._heartbeat_manager.register(
             connector_external=self._connector_external,
@@ -244,21 +252,40 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             await self._task_manager.on_object_instruction(message)
             return
 
-        if isinstance(message, ClientDisconnect):
-            if message.disconnectType == ClientDisconnect.DisconnectType.shutdown:
-                raise ClientShutdownException("received client shutdown, quitting")
-            logger.error(f"Worker received invalid ClientDisconnect type, ignoring {message=}")
-            return
-
         raise TypeError(f"Unknown {message=}")
 
     async def __on_receive_manager(self, message: BaseMessage) -> None:
         if isinstance(message, WorkerHeartbeatEcho):
+            self._manager_timeout_manager.update_last_seen_time()
+            return
+
+        if isinstance(message, UnitShutdown):
+            self.__drain("the worker manager asked")
             return
 
         logger.error(f"{self.identity!r}: unknown message from the worker manager: {message}")
 
+    def __on_scheduler_timeout(self) -> None:
+        raise TimeoutError("timeout when connect to scheduler, quitting")
+
+    def __on_manager_timeout(self) -> None:
+        self.__drain("no heartbeat echo from the worker manager")
+
+    def __drain(self, reason: str) -> None:
+        if self._task_manager.is_draining():
+            return
+
+        logger.info(f"{self.identity!r}: draining: {reason}")
+        self._task_manager.drain()
+
+    def __on_drained(self) -> None:
+        logger.info(f"{self.identity!r}: drained, quitting")
+        self._task.cancel()
+
     async def __main_loop(self) -> None:
+        assert self._connector_external is not None and self._connector_manager is not None
+        assert self._connector_storage is not None
+
         await self._connector_external.connect(
             self._address, ConnectorRemoteType.Binder, security_config=self._security_config
         )
@@ -276,6 +303,7 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             create_async_loop_routine(self._connector_storage.routine, 0),
             create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._timeout_manager.routine, 1),
+            create_async_loop_routine(self._manager_timeout_manager.routine, 1),
             create_async_loop_routine(self._execution_backend.routine, 0),
             create_async_loop_routine(self._task_manager.routine, 0),
             create_async_loop_routine(self._task_manager.upload_results, 0),
@@ -302,14 +330,13 @@ class WorkerProcess(_SpawnProcess):  # type: ignore[valid-type, misc]
             return
 
         try:
-            await asyncio.wait_for(
-                connector.send(WorkerDisconnectNotification(), detached=False), WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
-            )
+            async with asyncio.timeout(WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS):
+                await connector.send(WorkerDisconnectNotification(), detached=False)
         except ymq.YMQException as e:
             if e.code not in _EXPECTED_TEARDOWN_ERROR_CODES:
                 raise
             logger.info(f"{self.identity!r}: could not notify the {peer} of exit: {e}")
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 f"{self.identity!r}: could not notify the {peer} of exit within "
                 f"{WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS}s, quitting anyway"

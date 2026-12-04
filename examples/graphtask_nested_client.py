@@ -4,11 +4,11 @@ from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 
 
-def minus(a, b):
+def minus(a: int, b: int) -> int:
     return a - b
 
 
-def fibonacci(client: Client, n: int):
+def fibonacci(client: Client, n: int) -> int:
     if n == 0:
         return 0
     if n == 1:
@@ -30,7 +30,7 @@ def fibonacci(client: Client, n: int):
     return a.result() + b.result()
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
 
     with Client(address=cluster.get_address()) as client:

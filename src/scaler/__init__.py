@@ -1,8 +1,16 @@
 import logging
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .about import __version__
+
+if TYPE_CHECKING:
+    # __getattr__ loads these on first use, so without this block a type checker reads them as Any.
+    from scaler.client.client import Client
+    from scaler.client.future import ScalerFuture
+    from scaler.client.serializer.mixins import Serializer
+    from scaler.cluster.combo import SchedulerClusterCombo
+    from scaler.scheduler.scheduler import Scheduler
 
 # Library-mode safety: attach a NullHandler to the "scaler" logger so importing
 # scaler (e.g. `from scaler import Client`) never emits "no handler" warnings

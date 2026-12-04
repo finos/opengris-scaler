@@ -331,7 +331,7 @@ def _current_task_label(processor_statuses: Iterable[ProcessorStatus]) -> str:
     if not busy:
         return "\u2014"
     if len(busy) == 1:
-        return bytes(busy[0].currentTaskId).hex()[:TASK_ID_DISPLAY_LENGTH]
+        return busy[0].currentTaskId.hex()[:TASK_ID_DISPLAY_LENGTH]
     return f"{len(busy)} tasks"
 
 
@@ -1506,7 +1506,7 @@ class WebUIApp:
         full_client = state_task.client.decode(errors="replace") if state_task.client else ""
         client_str = _format_client_name(full_client) if full_client else ""
 
-        entry = self._task_log_by_id.get(task_id_hex)
+        entry: Optional[Dict[str, Any]] = self._task_log_by_id.get(task_id_hex)
         first_sighting = entry is None
         if entry is None:
             entry = {
@@ -1857,7 +1857,7 @@ class WebUIApp:
     def _fleet_worker_count(self) -> int:
         """Full fleet size, for the "N of M" indicator next to a bounded worker list.
 
-        Workers can run without a registered manager (a native manager in fixed mode), zeroing those totals.
+        Workers can run before their manager registers or after it times out, zeroing those totals.
         The workers this backend holds are then the fleet it knows about.
         """
         return max(self._total_workers, len(self._workers_data))

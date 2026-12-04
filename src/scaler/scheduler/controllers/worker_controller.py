@@ -1,10 +1,9 @@
 import logging
 import time
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
 from scaler.protocol.capnp import (
-    ClientDisconnect,
     ObjectStorageAddress,
     ProcessorStatus,
     Resource,
@@ -22,7 +21,7 @@ from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import TaskController, WorkerController
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
-from scaler.utility.identifiers import ClientID, TaskID, WorkerID
+from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
 
 logger = logging.getLogger(__name__)
@@ -35,13 +34,13 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
     def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
         self._config_controller = config_controller
 
-        self._binder: Optional[AsyncBinder] = None
-        self._binder_monitor: Optional[AsyncPublisher] = None
-        self._task_controller: Optional[TaskController] = None
+        self._binder: AsyncBinder
+        self._binder_monitor: AsyncPublisher
+        self._task_controller: TaskController
 
         self._worker_alive_since: Dict[WorkerID, Tuple[float, WorkerHeartbeat]] = dict()
-        self._worker_to_manager: Dict[WorkerID, bytes] = dict()
-        self._manager_to_workers: Dict[bytes, Set[WorkerID]] = dict()
+        self._worker_to_manager: Dict[WorkerID, WorkerManagerID] = dict()
+        self._manager_to_workers: Dict[WorkerManagerID, Set[WorkerID]] = dict()
         self._allocation_policy = allocation_policy
 
     def register(self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskController) -> None:
@@ -101,10 +100,6 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             detached=True,
         )
 
-    async def on_client_shutdown(self, client_id: ClientID) -> None:
-        for worker in self._allocation_policy.get_worker_ids():
-            await self.__shutdown_worker(worker)
-
     async def on_disconnect_notification(self, worker_id: WorkerID, notification: WorkerDisconnectNotification) -> None:
         # The notification always refers to its sender, whose identity comes from the binder and
         # cannot be spoofed by the payload.
@@ -124,7 +119,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
 
     @staticmethod
     def __worker_status_from_heartbeat(
-        worker_id: WorkerID, worker_task_numbers: Dict, last: float, info: WorkerHeartbeat
+        worker_id: WorkerID, worker_task_numbers: Dict[str, Any], last: float, info: WorkerHeartbeat
     ) -> WorkerStatus:
         current_processor = next((p for p in info.processors if not p.suspended), None)
         suspended = min(len([p for p in info.processors if p.suspended]), UINT8_MAX)
@@ -173,7 +168,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
     def get_worker_ids(self) -> Set[WorkerID]:
         return self._allocation_policy.get_worker_ids()
 
-    def get_workers_by_manager_id(self, manager_id: bytes) -> List[WorkerID]:
+    def get_workers_by_manager_id(self, manager_id: WorkerManagerID) -> List[WorkerID]:
         return list(self._manager_to_workers.get(manager_id, set()))
 
     async def __clean_workers(self) -> None:
@@ -235,9 +230,3 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         logger.info(f"{worker_id!r} is draining: taking back {len(task_ids)} task(s)")
         for task_id in task_ids:
             await self._task_controller.on_task_balance_cancel(task_id)
-
-    async def __shutdown_worker(self, worker_id: WorkerID) -> None:
-        await self._binder.send(
-            worker_id, ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.shutdown), detached=True
-        )
-        await self.__disconnect_worker(worker_id, reason="client shutdown")

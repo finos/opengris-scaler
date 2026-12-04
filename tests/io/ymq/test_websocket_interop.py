@@ -18,7 +18,7 @@ def _decode_message(frame: bytes) -> bytes:
 
 
 class TestWebSocketInterop(unittest.IsolatedAsyncioTestCase):
-    async def test_ymq_server_websocket_client(self):
+    async def test_ymq_server_websocket_client(self) -> None:
         """A standard websockets client can connect to a YMQ BinderSocket and exchange messages."""
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
@@ -48,7 +48,7 @@ class TestWebSocketInterop(unittest.IsolatedAsyncioTestCase):
             assert isinstance(reply_frame, bytes)
             self.assertEqual(_decode_message(reply_frame), b"hello from ymq")
 
-    async def test_websocket_server_ymq_client(self):
+    async def test_websocket_server_ymq_client(self) -> None:
         """A YMQ ConnectorSocket can connect to a standard websockets server and exchange messages."""
         received: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
         ymq_recv: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()

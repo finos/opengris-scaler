@@ -4,10 +4,7 @@
 from enum import IntEnum
 from typing import Callable, Optional, SupportsBytes, Union
 
-try:
-    from collections.abc import Buffer  # type: ignore[attr-defined]
-except ImportError:
-    from typing_extensions import Buffer
+from typing_extensions import Buffer, override
 
 DEFAULT_MAX_RETRY_TIMES: int
 DEFAULT_INIT_RETRY_DELAY: int
@@ -169,6 +166,7 @@ class ErrorCode(IntEnum):
     ConnectorSocketClosedByRemoteEnd = 4
     SocketStopRequested = 5
     SysCallError = 6
+    ConnectionLost = 7
 
     def explanation(self) -> str: ...
 
@@ -180,7 +178,9 @@ class YMQException(Exception):
     """Error message"""
 
     def __init__(self, /, code: ErrorCode, message: str) -> None: ...
+    @override
     def __repr__(self) -> str: ...
+    @override
     def __str__(self) -> str: ...
 
 class InvalidPortFormatError(YMQException): ...
@@ -189,3 +189,4 @@ class RemoteEndDisconnectedOnSocketWithoutGuaranteedDeliveryError(YMQException):
 class ConnectorSocketClosedByRemoteEndError(YMQException): ...
 class SocketStopRequestedError(YMQException): ...
 class SysCallError(YMQException): ...
+class ConnectionLostError(YMQException): ...

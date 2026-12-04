@@ -1,8 +1,11 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from typing_extensions import override
+
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
-from scaler.protocol.capnp import WorkerHeartbeat
+from scaler.protocol.capnp import ProcessorStatus, WorkerHeartbeat
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.mixins import TimeoutManager
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
@@ -13,17 +16,18 @@ from tests.utility.utility import logging_test_name
 
 def _make_heartbeat_manager() -> HeartbeatManager:
     provider = MagicMock(spec=ProcessorStatusProvider)
-    provider.get_processor_statuses.return_value = []
+    provider.get_processor_statuses.return_value = list[ProcessorStatus]()
     return HeartbeatManager(
         object_storage_address=None,
         capabilities={},
         task_queue_size=10,
-        worker_manager_id=b"test_manager",
+        worker_manager_id=WorkerManagerID(b"test_manager"),
         processor_status_provider=provider,
     )
 
 
 class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -34,6 +38,7 @@ class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
         self.task_manager = MagicMock(spec=TaskManager)
         self.task_manager.get_queued_size.return_value = 0
         self.timeout_manager = MagicMock(spec=TimeoutManager)
+        self.task_manager.is_draining.return_value = False
         self.hm.register(
             self.connector_external,
             self.connector_manager,

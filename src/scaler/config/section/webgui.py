@@ -45,7 +45,7 @@ class WebGUIConfig(ConfigClass):
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.broadcast_interval_seconds <= 0:
             raise ValueError("broadcast_interval_seconds must be positive.")
         if self.task_log_max_size <= 0:

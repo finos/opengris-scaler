@@ -6,11 +6,13 @@ The TOML content is copied verbatim from the README.  Only positional arguments
 (addresses) are supplied on the command line, as the README commands show.
 """
 
+import tomllib
 import unittest
 from unittest.mock import mock_open, patch
 
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.section.webgui import WebGUIConfig
+from scaler.utility.identifiers import WorkerManagerID
 
 README_TOML = b"""
 [scheduler]
@@ -66,11 +68,6 @@ class TestReadmeConfig(unittest.TestCase):
     def test_baremetal_native_section(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib
-
         toml_data = tomllib.loads(README_TOML.decode())
         entries = toml_data.get("worker_manager", [])
         (section_data,) = [e for e in entries if e.get("type") == "baremetal_native"]
@@ -80,7 +77,7 @@ class TestReadmeConfig(unittest.TestCase):
         )
 
         self.assertEqual(config.worker_manager_config.max_task_concurrency, 8)
-        self.assertEqual(config.worker_manager_config.worker_manager_id, "my-manager")
+        self.assertEqual(config.worker_manager_config.worker_manager_id, WorkerManagerID.from_string("my-manager"))
         self.assertEqual(config.worker_config.task_timeout_seconds, 600)
         self.assertIn("linux", config.worker_config.per_worker_capabilities.capabilities)
         self.assertEqual(config.logging_config.level, "INFO")

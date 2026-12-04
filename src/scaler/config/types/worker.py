@@ -1,11 +1,5 @@
 import dataclasses
-import sys
-from typing import Dict, List
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
+from typing import Dict, List, Self
 
 from scaler.config.mixins import ConfigType
 

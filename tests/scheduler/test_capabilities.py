@@ -3,6 +3,8 @@ import unittest
 from concurrent.futures import TimeoutError
 from typing import Dict
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
@@ -11,6 +13,7 @@ from scaler.config.section.native_worker_manager import NativeWorkerManagerConfi
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.worker import WorkerCapabilities
 from scaler.protocol.helpers import capabilities_to_dict
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor.processor import Processor
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
@@ -29,6 +32,7 @@ def task_capabilities() -> Dict[str, int]:
 
 
 class TestCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -40,10 +44,11 @@ class TestCapabilities(unittest.TestCase):
         )
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 
-    def test_capabilities(self):
+    def test_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
@@ -60,7 +65,7 @@ class TestCapabilities(unittest.TestCase):
                 NativeWorkerManagerConfig(
                     worker_manager_config=WorkerManagerConfig(
                         scheduler_address=base_config.worker_manager_config.scheduler_address,
-                        worker_manager_id="test_manager",
+                        worker_manager_id=WorkerManagerID.from_string("test_manager"),
                         object_storage_address=None,
                         max_task_concurrency=1,
                     ),
@@ -91,7 +96,7 @@ class TestCapabilities(unittest.TestCase):
             gpu_process.terminate()
             gpu_process.join()
 
-    def test_graph_capabilities(self):
+    def test_graph_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
@@ -109,7 +114,7 @@ class TestCapabilities(unittest.TestCase):
                 NativeWorkerManagerConfig(
                     worker_manager_config=WorkerManagerConfig(
                         scheduler_address=base_config.worker_manager_config.scheduler_address,
-                        worker_manager_id="test_manager",
+                        worker_manager_id=WorkerManagerID.from_string("test_manager"),
                         object_storage_address=None,
                         max_task_concurrency=1,
                     ),
@@ -142,6 +147,7 @@ class TestCapabilities(unittest.TestCase):
 
 
 class TestWorkerReceivesCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -152,6 +158,7 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 
