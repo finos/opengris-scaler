@@ -31,7 +31,7 @@ def _state_task_bytes_with_state_ordinal(ordinal: int) -> bytes:
 
 
 class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
-    def test_deserialize_known_ordinal_succeeds(self):
+    def test_deserialize_known_ordinal_succeeds(self) -> None:
         msg = StateTask(state=TaskState.success, taskId=b"t", functionName=b"f", worker=b"w")
         # deserialize() expects a Message-wrapped payload; build a Message envelope.
         from scaler.io.utility import serialize
@@ -41,7 +41,7 @@ class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
         assert isinstance(decoded, StateTask)
         self.assertEqual(decoded.state, TaskState.success)
 
-    def test_struct_from_bytes_unknown_ordinal_raises(self):
+    def test_struct_from_bytes_unknown_ordinal_raises(self) -> None:
         # Deserialization succeeds (lazy); the ValueError is raised on first
         # access of the invalid enum field, before the value can be used.
         bad_payload = _state_task_bytes_with_state_ordinal(99)
@@ -49,7 +49,7 @@ class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
         with self.assertRaises(ValueError):
             _ = st.state
 
-    def test_deserialize_unknown_ordinal_raises_on_field_access(self):
+    def test_deserialize_unknown_ordinal_raises_on_field_access(self) -> None:
         # Wrap StateTask in a Message envelope, then patch the inner state ordinal.
         # deserialize() itself succeeds (lazy); the ValueError surfaces when the
         # caller first reads the invalid enum field.
@@ -67,7 +67,7 @@ class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
         with self.assertRaises(ValueError):
             _ = result.state
 
-    def test_deserialize_translates_malformed_buffer(self):
+    def test_deserialize_translates_malformed_buffer(self) -> None:
         # Random garbage triggers kj::Exception inside FlatArrayMessageReader,
         # which the C++ catches and surfaces as RuntimeError, which the Python
         # wrapper translates to CapnpDeserializationError.

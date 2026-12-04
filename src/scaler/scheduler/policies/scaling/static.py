@@ -14,7 +14,9 @@ class StaticScalingPolicy(ScalingPolicy):
     With no count, a manager is asked for the maximum task concurrency it advertises, which also caps every count.
     """
 
-    def __init__(self, task_concurrency: Optional[int], task_concurrency_by_manager: Dict[WorkerManagerID, int]):
+    def __init__(
+        self, task_concurrency: Optional[int], task_concurrency_by_manager: Dict[WorkerManagerID, int]
+    ) -> None:
         self._task_concurrency = task_concurrency
         self._task_concurrency_by_manager = task_concurrency_by_manager
 

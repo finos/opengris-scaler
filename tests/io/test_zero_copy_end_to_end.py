@@ -8,7 +8,7 @@ from scaler.protocol.capnp import Message, StateTask, TaskState
 
 
 class TestZeroCopyEndToEnd(unittest.TestCase):
-    def test_ymq_bytes_and_capnp_deserialization_are_zero_copy(self):
+    def test_ymq_bytes_and_capnp_deserialization_are_zero_copy(self) -> None:
         """Demonstrates the full zero-copy pipeline between the Python Capnp and Python YMQ modules"""
 
         # serialize an inactive and success message

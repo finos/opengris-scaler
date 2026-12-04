@@ -18,6 +18,6 @@ class SymphonyWorkerManagerConfig(ConfigClass):
     worker_config: WorkerConfig = dataclasses.field(default_factory=WorkerConfig)
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.service_name:
             raise ValueError("service_name cannot be an empty string.")

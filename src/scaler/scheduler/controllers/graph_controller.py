@@ -52,7 +52,7 @@ class _TaskInfo:
 @dataclasses.dataclass
 class _Graph:
     target_task_ids: List[TaskID]
-    sorter: TopologicalSorter
+    sorter: TopologicalSorter[TaskID]
     tasks: Dict[TaskID, _TaskInfo]
     depended_task_id_to_task_id: ManyToManyDict[TaskID, TaskID]
     client: ClientID
@@ -83,18 +83,18 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
     }
     """
 
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
 
-        self._binder: Optional[AsyncBinder] = None
-        self._binder_monitor: Optional[AsyncPublisher] = None
-        self._connector_storage: Optional[AsyncObjectStorageConnector] = None
+        self._binder: AsyncBinder
+        self._binder_monitor: AsyncPublisher
+        self._connector_storage: AsyncObjectStorageConnector
 
-        self._client_controller: Optional[ClientController] = None
-        self._task_controller: Optional[TaskController] = None
-        self._object_controller: Optional[ObjectController] = None
+        self._client_controller: ClientController
+        self._task_controller: TaskController
+        self._object_controller: ObjectController
 
-        self._unassigned: Queue = Queue()
+        self._unassigned: Queue[Tuple[ClientID, GraphTask]] = Queue()
 
         self._graph_task_id_to_graph: Dict[TaskID, _Graph] = dict()
         self._task_id_to_graph_task_id: Dict[TaskID, TaskID] = dict()
@@ -107,7 +107,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         client_controller: ClientController,
         task_controller: TaskController,
         object_controller: ObjectController,
-    ):
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
         self._connector_storage = connector_storage
@@ -115,19 +115,19 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         self._task_controller = task_controller
         self._object_controller = object_controller
 
-    async def on_graph_task(self, client_id: ClientID, graph_task: GraphTask):
+    async def on_graph_task(self, client_id: ClientID, graph_task: GraphTask) -> None:
         await self._unassigned.put((client_id, graph_task))
 
-    async def on_graph_task_cancel(self, task_cancel: TaskCancel):
-        graph_task_id = self._task_id_to_graph_task_id.get(task_cancel.taskId)
+    async def on_graph_task_cancel(self, graph_task_cancel: TaskCancel) -> None:
+        graph_task_id = self._task_id_to_graph_task_id.get(graph_task_cancel.taskId)
         if graph_task_id is None or graph_task_id not in self._graph_task_id_to_graph:
-            logger.info(f"{task_cancel.taskId!r}: ignoring cancel, its graph is already gone")
+            logger.info(f"{graph_task_cancel.taskId!r}: ignoring cancel, its graph is already gone")
             return
 
         # received any subtask canceling will lead the whole graph canceling
         await self.__cancel_whole_graph(graph_task_id)
 
-    async def on_graph_sub_task_result(self, result: TaskResult):
+    async def on_graph_sub_task_result(self, result: TaskResult) -> None:
         graph_info = self.__graph_for_subtask(result.taskId)
         if graph_info is None:
             logger.info(f"{result.taskId!r}: dropping subtask result, its graph is already gone")
@@ -152,7 +152,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         logger.warning(f"graph {graph_task_id!r}: aborting -- subtask {result.taskId!r} returned {result.resultType}")
         await self.__abort_whole_graph(graph_task_id, result)
 
-    async def on_graph_sub_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm):
+    async def on_graph_sub_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm) -> None:
         graph_info = self.__graph_for_subtask(task_cancel_confirm.taskId)
         if graph_info is None:
             logger.info(f"{task_cancel_confirm.taskId!r}: dropping subtask cancel confirm, its graph is already gone")
@@ -162,7 +162,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
 
         await self.__cancel_whole_graph(graph_task_id)
 
-    def is_graph_subtask(self, task_id: TaskID):
+    def is_graph_subtask(self, task_id: TaskID) -> bool:
         return task_id in self._task_id_to_graph_task_id
 
     def __graph_for_subtask(self, task_id: TaskID) -> Optional[_Graph]:
@@ -172,14 +172,14 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
             return None
         return self._graph_task_id_to_graph.get(graph_task_id)
 
-    async def routine(self):
+    async def routine(self) -> None:
         client, graph_task = await self._unassigned.get()
         await self.__add_new_graph(client, graph_task)
 
-    def get_status(self) -> Dict:
+    def get_status(self) -> Dict[str, Dict[str, int]]:
         return {"graph_manager": {"unassigned": self._unassigned.qsize()}}
 
-    async def __add_new_graph(self, client_id: ClientID, graph_task: GraphTask):
+    async def __add_new_graph(self, client_id: ClientID, graph_task: GraphTask) -> None:
         graph = {}
 
         self._client_controller.on_task_begin(client_id, graph_task.taskId)
@@ -224,7 +224,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         )
         await self.__check_one_graph(graph_task.taskId)
 
-    async def __check_one_graph(self, graph_task_id: TaskID):
+    async def __check_one_graph(self, graph_task_id: TaskID) -> None:
         graph_info = self._graph_task_id_to_graph[graph_task_id]
         if not graph_info.sorter.is_active():
             await self.__done_graph_umbrella_task(graph_task_id, TaskResultType.success)
@@ -263,7 +263,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
 
             await self._task_controller.on_task_new(task)
 
-    async def __cancel_whole_graph(self, graph_task_id: TaskID):
+    async def __cancel_whole_graph(self, graph_task_id: TaskID) -> None:
         if self.__is_graph_finished(graph_task_id):
             await self.__cancel_graph_umbrella_task(graph_task_id)
             return
@@ -309,7 +309,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
             await self.__cancel_graph_umbrella_task(graph_task_id)
 
     @staticmethod
-    def __mark_node_canceled(graph_info: _Graph, task_cancel_confirm: TaskCancelConfirm):
+    def __mark_node_canceled(graph_info: _Graph, task_cancel_confirm: TaskCancelConfirm) -> None:
         if task_cancel_confirm.taskId not in graph_info.tasks:
             return
 
@@ -329,7 +329,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         if task_cancel_confirm.taskId in graph_info.running_task_ids:
             graph_info.running_task_ids.remove(task_cancel_confirm.taskId)
 
-    async def __abort_whole_graph(self, graph_task_id: TaskID, result: TaskResult):
+    async def __abort_whole_graph(self, graph_task_id: TaskID, result: TaskResult) -> None:
         if self.__is_graph_finished(graph_task_id):
             await self.__done_graph_umbrella_task(graph_task_id, result.resultType)
             return
@@ -378,7 +378,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
             await self.__done_graph_umbrella_task(graph_task_id, result.resultType)
             return
 
-    def __mark_node_done(self, result: TaskResult):
+    def __mark_node_done(self, result: TaskResult) -> None:
         graph_task_id = self._task_id_to_graph_task_id.pop(result.taskId)
         graph_info = self._graph_task_id_to_graph[graph_task_id]
         task_info = graph_info.tasks[result.taskId]
@@ -401,7 +401,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         if result.taskId in graph_info.running_task_ids:
             graph_info.running_task_ids.remove(result.taskId)
 
-    async def __cancel_graph_umbrella_task(self, graph_task_id: TaskID):
+    async def __cancel_graph_umbrella_task(self, graph_task_id: TaskID) -> None:
         if not self.__is_graph_finished(graph_task_id):
             return
 
@@ -412,7 +412,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
             detached=True,
         )
 
-    async def __done_graph_umbrella_task(self, graph_task_id: TaskID, result_type: TaskResultType):
+    async def __done_graph_umbrella_task(self, graph_task_id: TaskID, result_type: TaskResultType) -> None:
         info = self.__pop_graph(graph_task_id)
         await self._binder.send(
             info.client,
@@ -436,7 +436,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
 
         return graph_info
 
-    def __is_graph_finished(self, graph_task_id: TaskID):
+    def __is_graph_finished(self, graph_task_id: TaskID) -> bool:
         if graph_task_id not in self._graph_task_id_to_graph:
             return True
 
@@ -456,7 +456,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
 
         return task_info.result_object_ids[0]
 
-    def __clean_intermediate_result(self, graph_task_id: TaskID, task_id: TaskID):
+    def __clean_intermediate_result(self, graph_task_id: TaskID, task_id: TaskID) -> None:
         graph_info = self._graph_task_id_to_graph[graph_task_id]
         task_info = graph_info.tasks[task_id]
 
@@ -497,7 +497,7 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
 
     async def __duplicate_object(
         self, owner: ClientID, object_id: ObjectID, object_name: bytes, new_object_id: ObjectID
-    ):
+    ) -> None:
         await self._connector_storage.duplicate_object_id(object_id, new_object_id)
 
         self._object_controller.on_add_object(
@@ -508,10 +508,12 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
             self._object_controller.get_object_size(object_id),
         )
 
-    async def __send_results(self, client_id: ClientID, results: List[TaskResult]):
+    async def __send_results(self, client_id: ClientID, results: List[TaskResult]) -> None:
         await asyncio.gather(*[self._binder.send(client_id, result, detached=True) for result in results])
 
-    async def __send_task_cancel_confirms(self, client_id: ClientID, task_cancel_confirms: List[TaskCancelConfirm]):
+    async def __send_task_cancel_confirms(
+        self, client_id: ClientID, task_cancel_confirms: List[TaskCancelConfirm]
+    ) -> None:
         await asyncio.gather(
             *[
                 self._binder.send(client_id, task_cancel_confirm, detached=True)

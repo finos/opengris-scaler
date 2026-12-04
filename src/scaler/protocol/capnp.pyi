@@ -1,6 +1,8 @@
 from enum import IntEnum
 from typing import Any, ClassVar
 
+from typing_extensions import Buffer
+
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
 
@@ -9,7 +11,7 @@ class CapnpStruct:
     def to_bytes(self) -> bytes: ...
     def get_message(self) -> "CapnpStruct": ...
     @classmethod
-    def from_bytes(cls, data: bytes | bytearray, traversal_limit_in_words: int = ...) -> Any:
+    def from_bytes(cls, data: Buffer, traversal_limit_in_words: int = ...) -> Any:
         """Deserialize zero-copy: fields are read lazily from *data*'s buffer.
         If *data* is a bytearray, mutations to it after this call are visible
         on first field access.  Pass bytes for an immutable view."""

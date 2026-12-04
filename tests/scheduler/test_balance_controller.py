@@ -19,7 +19,7 @@ class TestBalanceControllerTriggersOnce(unittest.TestCase):
         config.get_config.return_value = trigger_times
         return VanillaBalanceController(config_controller=config, allocation_policy=MagicMock())
 
-    def test_stable_advice_triggers_exactly_once(self):
+    def test_stable_advice_triggers_exactly_once(self) -> None:
         balancer = self._controller(trigger_times=2)
         should_balance = balancer._VanillaBalanceController__should_balance  # type: ignore[attr-defined]
 
@@ -28,7 +28,7 @@ class TestBalanceControllerTriggersOnce(unittest.TestCase):
 
         self.assertEqual(results.count(True), 1, f"expected exactly one trigger, got {results}")
 
-    def test_changed_advice_retriggers(self):
+    def test_changed_advice_retriggers(self) -> None:
         balancer = self._controller(trigger_times=1)
         should_balance = balancer._VanillaBalanceController__should_balance  # type: ignore[attr-defined]
 
@@ -39,7 +39,7 @@ class TestBalanceControllerTriggersOnce(unittest.TestCase):
         # each distinct advice becomes actionable once it stabilizes
         self.assertEqual(results, [False, True, False, True], results)
 
-    def test_empty_advice_never_triggers(self):
+    def test_empty_advice_never_triggers(self) -> None:
         balancer = self._controller(trigger_times=1)
         should_balance = balancer._VanillaBalanceController__should_balance  # type: ignore[attr-defined]
 

@@ -2,6 +2,8 @@ import argparse
 import dataclasses
 from typing import ClassVar, Optional
 
+from typing_extensions import override
+
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker import WorkerConfig
@@ -42,6 +44,7 @@ class NativeWorkerManagerConfig(ConfigClass):
         if (self.parent_address is None) != (self.unit_id is None):
             raise ValueError("parent_address and unit_id must be set together.")
 
+    @override
     @classmethod
     def configure_parser(cls, parser: argparse.ArgumentParser) -> None:
         super().configure_parser(parser)

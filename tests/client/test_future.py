@@ -4,8 +4,10 @@ import time
 import unittest
 from concurrent.futures import CancelledError, Future, InvalidStateError, TimeoutError, as_completed
 from threading import Event
-from typing import Tuple
+from typing import Any, Tuple
 from unittest.mock import Mock
+
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.client.future import ScalerFuture
@@ -20,11 +22,12 @@ from scaler.utility.serialization import deserialize_failure
 from tests.utility.utility import logging_test_name
 
 
-def noop_sleep(sec: int):
+def noop_sleep(sec: int) -> None:
     time.sleep(sec)
 
 
 class TestFuture(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -32,13 +35,14 @@ class TestFuture(unittest.TestCase):
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
         self.address = self.cluster.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.cluster.shutdown()
 
-    def test_callback(self):
+    def test_callback(self) -> None:
         done_called_event = Event()
 
-        def on_done_callback(fut):
+        def on_done_callback(fut: ScalerFuture) -> None:
             self.assertTrue(fut.done())
             self.assertAlmostEqual(fut.result(), 4.0)
             done_called_event.set()
@@ -48,14 +52,14 @@ class TestFuture(unittest.TestCase):
             fut.add_done_callback(on_done_callback)
             done_called_event.wait()  # wait for the callback to be called, DO NOT call result().
 
-    def test_as_completed(self):
+    def test_as_completed(self) -> None:
         with Client(address=self.address) as client:
             fut = client.submit(math.sqrt, 100.0)
 
             for finished in as_completed([fut], timeout=5):
                 self.assertAlmostEqual(finished.result(), 10.0)
 
-    def test_state(self):
+    def test_state(self) -> None:
         with Client(address=self.address) as client:
             fut = client.submit(noop_sleep, 0.5)
             self.assertTrue(fut.running())
@@ -66,7 +70,7 @@ class TestFuture(unittest.TestCase):
             self.assertFalse(fut.running())
             self.assertTrue(fut.done())
 
-    def test_cancel(self):
+    def test_cancel(self) -> None:
         with Client(address=self.address) as client:
             fut = client.submit(math.sqrt, 100.0)
             self.assertTrue(fut.cancel())
@@ -84,7 +88,7 @@ class TestFuture(unittest.TestCase):
             self.assertFalse(fut.cancel())
             self.assertFalse(fut.cancelled())
 
-    def test_exception(self):
+    def test_exception(self) -> None:
         with Client(address=self.address) as client:
             fut = client.submit(math.sqrt, "16")
 
@@ -95,14 +99,14 @@ class TestFuture(unittest.TestCase):
 
             self.assertIsInstance(fut.exception(), TypeError)
 
-    def test_client_disconnected(self):
+    def test_client_disconnected(self) -> None:
         with Client(address=self.address) as client:
             fut = client.submit(noop_sleep, 10.0)
 
         with self.assertRaises(CancelledError):
             fut.result()
 
-    def test_mocked_success(self):
+    def test_mocked_success(self) -> None:
         task_result = "Task result"
         client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=task_result)
 
@@ -140,7 +144,7 @@ class TestFuture(unittest.TestCase):
 
         self.assertFalse(future.cancel())
 
-    def test_mocked_as_completed(self):
+    def test_mocked_as_completed(self) -> None:
         """Ensure that a task result notifies as_completed waiters."""
 
         task_result = "Task result"
@@ -155,7 +159,7 @@ class TestFuture(unittest.TestCase):
         finished = next(it)
         self.assertEqual(finished.result(), task_result)
 
-    def test_mocked_task_failure(self):
+    def test_mocked_task_failure(self) -> None:
         exception = ValueError()
         client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=exception)
 
@@ -181,7 +185,7 @@ class TestFuture(unittest.TestCase):
 
         self.assertFalse(future.cancel())
 
-    def test_mocked_worker_failure(self):
+    def test_mocked_worker_failure(self) -> None:
         exception = WorkerDiedError()
 
         client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=exception)
@@ -199,13 +203,13 @@ class TestFuture(unittest.TestCase):
 
         object_buffer.fetch_object.assert_not_called()
 
-    def test_mocked_cancel(self):
+    def test_mocked_cancel(self) -> None:
         client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=None)
 
         # Cancel the future
 
         # Mock the client immediately receiving the cancel confirmation after the task cancellation request
-        def on_connector_send(_message):
+        def on_connector_send(_message) -> None:
             threading.Thread(target=future.set_canceled).start()
 
         _connector_agent.send.side_effect = on_connector_send
@@ -227,7 +231,7 @@ class TestFuture(unittest.TestCase):
 
         object_buffer.fetch_object.assert_not_called()
 
-    def test_mocked_cancel_concurrent(self):
+    def test_mocked_cancel_concurrent(self) -> None:
         """
         Simulate a very specific cancellation case, where the client tries to cancel a future that just finished,
         but for which it hasn't received the result yet. In this scenario, `future.cancel()` returns `False` and the
@@ -241,7 +245,7 @@ class TestFuture(unittest.TestCase):
         # Cancel the finishing future
 
         # Mock the client receiving the task result immediately after the cancellation request
-        def on_connector_send(_message):
+        def on_connector_send(_message) -> None:
             threading.Thread(target=lambda: future.set_result_ready(task_result_id, TaskResultType.success)).start()
 
         _connector_agent.send.side_effect = on_connector_send
@@ -254,7 +258,7 @@ class TestFuture(unittest.TestCase):
 
         self.assertEqual(future.result(), task_result)
 
-    def test_mocked_cancel_as_completed(self):
+    def test_mocked_cancel_as_completed(self) -> None:
         """Ensure that a canceled future notifies as_completed waiters."""
 
         client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=None)
@@ -269,16 +273,18 @@ class TestFuture(unittest.TestCase):
         self.assertTrue(finished.cancelled())
 
     @staticmethod
-    def __create_mocked_future(future_result, is_delayed: bool = True) -> Tuple[ClientID, ScalerFuture, Mock, Mock]:
+    def __create_mocked_future(
+        future_result: Any, is_delayed: bool = True
+    ) -> Tuple[ClientID, ScalerFuture, Mock, Mock]:
         client_id = ClientID.generate_client_id()
         connector_agent = Mock(spec=SyncConnector)
         object_buffer = Mock(spec=ObjectBuffer)
 
-        def fetch_object(object_id: ObjectID, is_exception: bool, delete_after_fetch: bool) -> Future:
+        def fetch_object(object_id: ObjectID, is_exception: bool, delete_after_fetch: bool) -> Future[Any]:
             # The object storage server is not available, the serialized result is returned immediately.
             payload = DefaultSerializer.serialize(future_result)
 
-            fetched: Future = Future()
+            fetched: Future[Any] = Future()
             fetched.set_result(deserialize_failure(payload) if is_exception else DefaultSerializer.deserialize(payload))
             return fetched
 

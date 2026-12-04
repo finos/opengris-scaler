@@ -22,6 +22,8 @@ import subprocess
 import sys
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.logging.utility import setup_logger
 from tests.io import interpreter_shutdown_subject
 from tests.utility.utility import logging_test_name
@@ -32,6 +34,7 @@ INTERPRETER_EXIT_TIMEOUT_SECONDS = 60
 class TestYMQInterpreterShutdown(unittest.TestCase):
     """A ymq socket still alive at interpreter exit must not hang or abort the process."""
 
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

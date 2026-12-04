@@ -5,6 +5,7 @@ import unittest
 from typing import Any
 
 import cloudpickle
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo, Serializer
 from scaler.utility.logging.scoped_logger import ScopedLogger
@@ -12,11 +13,11 @@ from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 
-def noop(sec: int):
+def noop(sec: int) -> int:
     return sec * 1
 
 
-def heavy_function(sec: int, payload: bytes):
+def heavy_function(sec: int, payload: bytes) -> int:
     return len(payload) * sec
 
 
@@ -50,6 +51,7 @@ class MySerializer(Serializer):
 
 
 class TestSerializer(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -57,11 +59,12 @@ class TestSerializer(unittest.TestCase):
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
         self.address = self.cluster.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.cluster.shutdown()
         pass
 
-    def test_one_task(self):
+    def test_one_task(self) -> None:
         client = Client(self.address, serializer=MySerializer())
 
         with ScopedLogger("submitting task"):
@@ -73,7 +76,7 @@ class TestSerializer(unittest.TestCase):
         self.assertEqual(result, 1)
         print("done test_one_task")
 
-    def test_heavy_function(self):
+    def test_heavy_function(self) -> None:
         with Client(self.address, serializer=MySerializer()) as client:
             size = 500_000_000
             tasks = [random.randint(0, 100) for _ in range(5)]

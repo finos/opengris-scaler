@@ -73,7 +73,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         unit_id: str,
         deterministic_worker_ids: bool = False,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="Agent")
 
         self._event_loop = event_loop
@@ -112,9 +112,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._connector_manager: Optional[AsyncConnector] = None
         self._binder_internal: Optional[AsyncBinder] = None
         self._connector_storage: Optional[AsyncObjectStorageConnector] = None
-        self._task_manager: Optional[VanillaTaskManager] = None
-        self._heartbeat_manager: Optional[VanillaHeartbeatManager] = None
-        self._profiling_manager: Optional[VanillaProfilingManager] = None
+        self._task_manager: VanillaTaskManager
+        self._heartbeat_manager: VanillaHeartbeatManager
+        self._profiling_manager: VanillaProfilingManager
         self._processor_manager: Optional[VanillaProcessorManager] = None
 
         # True once the scheduler has acknowledged us at least once. Used to distinguish "the
@@ -187,13 +187,13 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: quit")
         return exit_code
 
-    def _cleanup(self):
+    def _cleanup(self) -> None:
         # the storage connector has asyncio resources that need to be cleaned up
         # before the event loop is closed
         if self._connector_storage is not None:
             self._connector_storage.destroy()
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         bootstrap_process()
         register_event_loop(self._event_loop)
 
@@ -269,7 +269,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             connector_storage=self._connector_storage,
         )
 
-    async def __on_receive_external(self, message: BaseMessage):
+    async def __on_receive_external(self, message: BaseMessage) -> None:
+        assert self._processor_manager is not None
+
         if isinstance(message, WorkerHeartbeatEcho):
             self._connected_to_scheduler = True
             await self._heartbeat_manager.on_heartbeat_echo(message)
@@ -317,7 +319,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: drained, quitting")
         self._task.cancel()
 
-    async def __on_receive_internal(self, processor_id_bytes: bytes, message: BaseMessage):
+    async def __on_receive_internal(self, processor_id_bytes: bytes, message: BaseMessage) -> None:
+        assert self._processor_manager is not None and self._connector_external is not None
         processor_id = ProcessorID(processor_id_bytes)
 
         if isinstance(message, ProcessorInitialized):
@@ -339,6 +342,10 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         raise TypeError(f"Unknown message from {processor_id!r}: {message}")
 
     async def __main_loop(self) -> None:
+        assert self._connector_external is not None and self._connector_manager is not None
+        assert self._binder_internal is not None and self._connector_storage is not None
+        assert self._processor_manager is not None and self._address_internal is not None
+
         await self._connector_external.connect(
             self._address, ConnectorRemoteType.Binder, security_config=self._security_config
         )
@@ -401,7 +408,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         if failed_to_destroy:
             raise RuntimeError(f"failed to destroy {', '.join(failed_to_destroy)}")
 
-    def __register_signal(self):
+    def __register_signal(self) -> None:
         install_async_shutdown_handler(self._loop, self.__destroy)
 
     async def __notify_of_exit(self) -> None:
@@ -418,9 +425,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             return
 
         try:
-            await asyncio.wait_for(
-                connector.send(WorkerDisconnectNotification(), detached=False), WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
-            )
+            async with asyncio.timeout(WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS):
+                await connector.send(WorkerDisconnectNotification(), detached=False)
         except ymq.YMQException as e:
             if e.code not in _EXPECTED_TEARDOWN_ERROR_CODES:
                 raise
@@ -431,5 +437,5 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
                 f"{WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS}s, quitting anyway"
             )
 
-    def __destroy(self):
+    def __destroy(self) -> None:
         self._task.cancel()

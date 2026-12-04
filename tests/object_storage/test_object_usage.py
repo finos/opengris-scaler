@@ -1,5 +1,8 @@
 import dataclasses
 import unittest
+from typing import Dict
+
+from typing_extensions import override
 
 from scaler.scheduler.object_usage.object_tracker import ObjectTracker, ObjectUsage
 from scaler.utility.logging.utility import setup_logger
@@ -7,7 +10,7 @@ from tests.utility.utility import logging_test_name
 
 
 @dataclasses.dataclass
-class Sample(ObjectUsage):
+class Sample(ObjectUsage[str]):
     key: str
     value: str
     size: int = 0
@@ -19,16 +22,17 @@ class Sample(ObjectUsage):
         return self.size
 
 
-def sample_ready(obj: Sample):
+def sample_ready(obj: Sample) -> None:
     print(f"obj {obj.get_object_key()} is ready")
 
 
 class TestObjectUsage(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_object_usage(self):
+    def test_object_usage(self) -> None:
         object_usage: ObjectTracker[str, str, Sample] = ObjectTracker("sample", sample_ready)
 
         object_usage.add_object(Sample("a", "value1"))
@@ -56,7 +60,7 @@ class TestLargestObjects(unittest.TestCase):
     """`largest` walks whole size classes, so it never sorts the store to answer."""
 
     @staticmethod
-    def tracker_holding(sizes) -> ObjectTracker[str, str, Sample]:
+    def tracker_holding(sizes: Dict[str, int]) -> ObjectTracker[str, str, Sample]:
         tracker: ObjectTracker[str, str, Sample] = ObjectTracker("sample", sample_ready)
         for name, size in sizes.items():
             tracker.add_object(Sample(name, "value", size))

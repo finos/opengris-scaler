@@ -8,7 +8,7 @@ from scaler.utility.logging.utility import get_logger_info
 from scaler.utility.process_bootstrap import bootstrap_process
 
 
-def main():
+def main() -> None:
     oss_config = ObjectStorageServerConfig.parse("Scaler Object Storage Server", "object_storage_server")
 
     bootstrap_process(

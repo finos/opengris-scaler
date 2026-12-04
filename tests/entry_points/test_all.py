@@ -1,10 +1,13 @@
 import dataclasses
 import unittest
-from typing import List, Optional
-from unittest.mock import patch
+from typing import Any, ContextManager, Dict, List, Optional
+from unittest.mock import MagicMock, patch
 
 from scaler.config.config_class import ConfigClass
 from scaler.config.reconstruction import _from_args
+from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
+from scaler.entry_points.scaler import ScalerAllConfig
 
 # ---------------------------------------------------------------------------
 # Minimal stub configs for section= tests
@@ -31,7 +34,7 @@ class _SectionTestConfig(ConfigClass):
 class TestSectionMetadata(unittest.TestCase):
     """Tests the section= metadata path in ConfigClass / _from_args."""
 
-    def _build(self, toml_data):
+    def _build(self, toml_data: Dict[str, Any]) -> _SectionTestConfig:
         return _from_args(_SectionTestConfig, {}, toml_data)
 
     def test_single_table_populates_optional(self) -> None:
@@ -85,7 +88,7 @@ class _StubScalerAllConfig(ConfigClass):
 class TestScalerAllEndToEnd(unittest.TestCase):
     """End-to-end tests for the section= flow through ConfigClass.parse."""
 
-    def _make_toml_data(self, data):
+    def _make_toml_data(self, data: Dict[str, Any]) -> ContextManager[MagicMock]:
         """Return a mock _load_toml that yields the given data dict."""
         return patch("scaler.config.config_class._load_toml", return_value=data)
 
@@ -140,9 +143,7 @@ class TestScalerMain(unittest.TestCase):
 class TestScalerAllConfigShape(unittest.TestCase):
     """Tests that ScalerAllConfig reads the [[worker_manager]] sections."""
 
-    def _parse(self, toml_data):
-        from scaler.entry_points.scaler import ScalerAllConfig
-
+    def _parse(self, toml_data: Dict[str, Any]) -> ScalerAllConfig:
         with (
             patch("scaler.config.config_class._load_toml", return_value=toml_data),
             patch("sys.argv", ["scaler", "test.toml"]),
@@ -150,8 +151,6 @@ class TestScalerAllConfigShape(unittest.TestCase):
             return ScalerAllConfig.parse("scaler", "all", disable_config_flag=True)
 
     def test_worker_manager_native_parsed_from_toml(self) -> None:
-        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-
         toml = {
             "worker_manager": {
                 "type": "baremetal_native",
@@ -197,7 +196,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
         config = self._parse(toml)
         self.assertEqual(len(config.worker_managers), 2)
 
-    def _native_base(self, **extra):
+    def _native_base(self, **extra: Any) -> Dict[str, Any]:
         return {
             "worker_manager": {
                 "type": "baremetal_native",
@@ -227,8 +226,6 @@ class TestScalerAllConfigShape(unittest.TestCase):
         self.assertEqual(config.worker_managers[0].worker_config.task_timeout_seconds, 300)
 
     def test_orb_aws_ec2_worker_manager_parsed_from_toml(self) -> None:
-        from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
-
         toml = {
             "worker_manager": {
                 "type": "orb_aws_ec2",
@@ -256,14 +253,13 @@ class TestScalerAllConfigShape(unittest.TestCase):
             }
         }
         config = self._parse(toml)
-        self.assertEqual(config.worker_managers[0].image_id, "ami-0528819f94f4f5fa5")
-        self.assertEqual(config.worker_managers[0].instance_type, "t3.medium")
-        self.assertEqual(config.worker_managers[0].aws_region, "eu-west-1")
+        worker_manager = config.worker_managers[0]
+        assert isinstance(worker_manager, ORBAWSEC2WorkerManagerConfig)
+        self.assertEqual(worker_manager.image_id, "ami-0528819f94f4f5fa5")
+        self.assertEqual(worker_manager.instance_type, "t3.medium")
+        self.assertEqual(worker_manager.aws_region, "eu-west-1")
 
     def test_mixed_native_and_orb_aws_ec2_worker_managers(self) -> None:
-        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-        from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
-
         toml = {
             "worker_manager": [
                 {"type": "baremetal_native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"},
@@ -327,11 +323,12 @@ class TestScalerAllConfigShape(unittest.TestCase):
 class TestRunWorkerManager(unittest.TestCase):
     """Tests that _run_worker_manager calls register_event_loop and bootstrap_process from the per-manager config."""
 
-    def _make_native_config(self, event_loop="builtin", logging_level="INFO"):
+    def _make_native_config(
+        self, event_loop: str = "builtin", logging_level: str = "INFO"
+    ) -> NativeWorkerManagerConfig:
         from scaler.config.common.logging import LoggingConfig
         from scaler.config.common.worker import WorkerConfig
         from scaler.config.common.worker_manager import WorkerManagerConfig
-        from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
         from scaler.config.types.address import AddressConfig
         from scaler.utility.identifiers import WorkerManagerID
 
@@ -377,11 +374,12 @@ class TestRunWorkerManager(unittest.TestCase):
             config.logging_config.paths, config.logging_config.config_file, "WARNING", process_name=config._tag
         )
 
-    def _make_orb_aws_ec2_config(self, event_loop="builtin", logging_level="INFO"):
+    def _make_orb_aws_ec2_config(
+        self, event_loop: str = "builtin", logging_level: str = "INFO"
+    ) -> ORBAWSEC2WorkerManagerConfig:
         from scaler.config.common.logging import LoggingConfig
         from scaler.config.common.worker import WorkerConfig
         from scaler.config.common.worker_manager import WorkerManagerConfig
-        from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
         from scaler.config.types.address import AddressConfig
         from scaler.utility.identifiers import WorkerManagerID
 

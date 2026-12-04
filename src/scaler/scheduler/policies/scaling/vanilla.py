@@ -21,7 +21,7 @@ class VanillaScalingPolicy(ScalingPolicy):
     Each manager's count is kept within its bounds; a manager without bounds ranges from 0 to its advertised maximum.
     """
 
-    def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds]):
+    def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds]) -> None:
         self._bounds = bounds
         self._logged_desired_by_manager: Dict[WorkerManagerID, int] = {}
 
