@@ -2,9 +2,10 @@ import concurrent.futures
 import threading
 import time
 import unittest
-from typing import List
+from typing import Any, List
 
 import psutil
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
@@ -12,11 +13,12 @@ from tests.utility.utility import logging_test_name
 
 
 class TestDeadWorker(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_scheduler_responsive_after_worker_death(self):
+    def test_scheduler_responsive_after_worker_death(self) -> None:
         """
         Regression test: the scheduler must not block because of a dead worker.
 
@@ -42,6 +44,7 @@ class TestDeadWorker(unittest.TestCase):
             # Ensures the workers are connected and registered by the scheduler.
             self.assertEqual(client.submit(round, 3.14).result(), 3)
 
+            assert combo._worker_manager_process is not None and combo._worker_manager_process.pid is not None
             worker_processes = self.__wait_for_worker_processes(combo._worker_manager_process.pid, N_WORKERS)
 
             # Kill the first worker
@@ -81,7 +84,7 @@ class TestDeadWorker(unittest.TestCase):
 
         CLIENT_TIMEOUT_SECONDS = 2.0
 
-        outcome: concurrent.futures.Future = concurrent.futures.Future()
+        outcome: concurrent.futures.Future[Any] = concurrent.futures.Future()
 
         def connect_and_run_task() -> None:
             try:

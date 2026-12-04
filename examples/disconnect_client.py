@@ -4,7 +4,7 @@ from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
     client = Client(address=cluster.get_address())
     client.clear()

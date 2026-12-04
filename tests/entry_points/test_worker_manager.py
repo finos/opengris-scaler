@@ -14,6 +14,7 @@ from scaler.config.config_class import ConfigClass
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
+from scaler.worker_manager.cloud.orb_aws_ec2.worker_manager import ORBAWSEC2WorkerManager
 
 
 @dataclasses.dataclass
@@ -1036,7 +1037,7 @@ def _make_orb_config(
     python_version: Optional[str] = None,
     requirements_txt: Optional[str] = None,
     aws_region: str = "us-east-1",
-):
+) -> ORBAWSEC2WorkerManagerConfig:
     wmc = WorkerManagerConfig(
         scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:6378"),
         worker_manager_id=WorkerManagerID.from_string("wm-test"),
@@ -1057,9 +1058,7 @@ def _make_orb_config(
 class TestORBAWSEC2CreateUserData(unittest.TestCase):
     """Tests for ORBAWSEC2WorkerManager._create_user_data covering the two environment modes."""
 
-    def _make_worker_manager(self, **kwargs):
-        from scaler.worker_manager.cloud.orb_aws_ec2.worker_manager import ORBAWSEC2WorkerManager
-
+    def _make_worker_manager(self, **kwargs: str) -> ORBAWSEC2WorkerManager:
         return ORBAWSEC2WorkerManager(_make_orb_config(**kwargs))
 
     def test_image_id_mode_skips_install(self) -> None:

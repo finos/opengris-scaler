@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class ZMQAsyncBinder(AsyncBinder):
     def __init__(
         self, context: zmq.asyncio.Context, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]
-    ):
+    ) -> None:
         self._zmq_context = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
@@ -31,10 +31,10 @@ class ZMQAsyncBinder(AsyncBinder):
         self._received: Dict[str, int] = defaultdict(lambda: 0)
         self._sent: Dict[str, int] = defaultdict(lambda: 0)
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket.closed:
             return
 
@@ -59,7 +59,7 @@ class ZMQAsyncBinder(AsyncBinder):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def routine(self):
+    async def routine(self) -> None:
         frames: List[Frame] = await self._socket.recv_multipart(copy=False)
         if not self.__is_valid_message(frames):
             return
@@ -77,7 +77,7 @@ class ZMQAsyncBinder(AsyncBinder):
         self.__count_received(message.__class__.__name__)
         await self._callback(source.bytes, message)
 
-    async def send(self, to: bytes, message: BaseMessage, *, detached: bool):
+    async def send(self, to: bytes, message: BaseMessage, *, detached: bool) -> None:
         # `detached` is ignored: a ZMQ ROUTER socket is always fire-and-forget.
         self.__count_sent(message.__class__.__name__)
         await self._socket.send_multipart([to, serialize(message)], copy=False)
@@ -90,7 +90,7 @@ class ZMQAsyncBinder(AsyncBinder):
             sent=[BinderStatus.Pair(client=message_type, number=count) for message_type, count in self._sent.items()],
         )
 
-    def __set_socket_options(self):
+    def __set_socket_options(self) -> None:
         self._socket.setsockopt(zmq.IDENTITY, self._identity)
         self._socket.setsockopt(zmq.SNDHWM, 0)
         self._socket.setsockopt(zmq.RCVHWM, 0)
@@ -102,11 +102,11 @@ class ZMQAsyncBinder(AsyncBinder):
 
         return True
 
-    def __count_received(self, message_type: str):
+    def __count_received(self, message_type: str) -> None:
         self._received[message_type] += 1
 
-    def __count_sent(self, message_type: str):
+    def __count_sent(self, message_type: str) -> None:
         self._sent[message_type] += 1
 
-    def __get_prefix(self):
+    def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}[{self._identity!r}]:"

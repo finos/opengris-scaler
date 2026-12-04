@@ -1,9 +1,11 @@
 import os
 import tempfile
 import unittest
+from typing import Any, ContextManager, Dict, Optional
 from unittest import mock
 
 import psutil
+from typing_extensions import override
 
 from scaler.utility import memory
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
@@ -44,6 +46,7 @@ class TestGetProcessMemory(unittest.TestCase):
 
 
 class TestGetMemoryLimitAndAvailable(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self._tmp_dir = self.enterContext(tempfile.TemporaryDirectory())
 
@@ -53,7 +56,13 @@ class TestGetMemoryLimitAndAvailable(unittest.TestCase):
             handle.write(content)
         return path
 
-    def _patch_cgroup_paths(self, v2_max=None, v2_current=None, v1_limit=None, v1_usage=None):
+    def _patch_cgroup_paths(
+        self,
+        v2_max: Optional[str] = None,
+        v2_current: Optional[str] = None,
+        v1_limit: Optional[str] = None,
+        v1_usage: Optional[str] = None,
+    ) -> ContextManager[Dict[str, Any]]:
         missing = os.path.join(self._tmp_dir, "does_not_exist")
         return mock.patch.multiple(
             memory,
@@ -63,7 +72,7 @@ class TestGetMemoryLimitAndAvailable(unittest.TestCase):
             _CGROUP_V1_USAGE=self._path("v1_usage", v1_usage) if v1_usage is not None else missing,
         )
 
-    def _patch_host(self, total: int, available: int):
+    def _patch_host(self, total: int, available: int) -> ContextManager[mock.Mock]:
         return mock.patch.object(
             memory.psutil, "virtual_memory", return_value=mock.Mock(total=total, available=available)
         )

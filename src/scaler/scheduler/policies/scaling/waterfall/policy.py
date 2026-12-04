@@ -26,7 +26,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
     of a task capset participate in that capset's allocation chain.
     """
 
-    def __init__(self, rules: List[WaterfallRule]):
+    def __init__(self, rules: List[WaterfallRule]) -> None:
         self._rules = sorted(rules, key=lambda r: r.priority)
         self._rule_by_manager_id: Dict[WorkerManagerID, WaterfallRule] = {r.worker_manager_id: r for r in self._rules}
 

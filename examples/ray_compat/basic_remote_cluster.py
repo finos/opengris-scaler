@@ -14,13 +14,13 @@ def start_remote_cluster() -> SchedulerClusterCombo:
     return SchedulerClusterCombo(n_workers=1)
 
 
-def main(address: str):
+def main(address: str) -> None:
     # explicitly init the scaler
     # we explicitly provide the address of the remote scheduler
     scaler_init(address=address)
 
     @ray.remote
-    def my_function():
+    def my_function() -> int:
         return 1
 
     # this is executed by the remote scaler cluster

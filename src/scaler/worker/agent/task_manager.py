@@ -114,25 +114,25 @@ class _TaskTable:
 
 
 class VanillaTaskManager(Looper, TaskManager):
-    def __init__(self, task_timeout_seconds: int, on_drained: Callable[[], None]):
+    def __init__(self, task_timeout_seconds: int, on_drained: Callable[[], None]) -> None:
         self._task_timeout_seconds = task_timeout_seconds
         self._on_drained = on_drained
 
         self._tasks = _TaskTable()
 
-        self._connector_external: Optional[AsyncConnector] = None
-        self._processor_manager: Optional[ProcessorManager] = None
+        self._connector_external: AsyncConnector
+        self._processor_manager: ProcessorManager
 
-    def register(self, connector: AsyncConnector, processor_manager: ProcessorManager):
+    def register(self, connector: AsyncConnector, processor_manager: ProcessorManager) -> None:
         self._connector_external = connector
         self._processor_manager = processor_manager
 
-    async def on_task_new(self, task: Task):
+    async def on_task_new(self, task: Task) -> None:
         entry = self._tasks.add(task, self.__get_task_priority(task))
 
         await self.__suspend_if_priority_is_higher(entry)
 
-    async def on_cancel_task(self, task_cancel: TaskCancel):
+    async def on_cancel_task(self, task_cancel: TaskCancel) -> None:
         task_id = task_cancel.taskId
         entry = self._tasks.get(task_id)
 
@@ -152,7 +152,7 @@ class VanillaTaskManager(Looper, TaskManager):
         await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.canceled)
         self.__notify_if_drained()
 
-    async def on_task_result(self, result: TaskResult):
+    async def on_task_result(self, result: TaskResult) -> None:
         # A task can finish while it is being suspended, so the entry is running or suspended.
         entry = self._tasks.get(result.taskId)
         assert entry is not None, f"result for a task this worker does not hold: {result.taskId!r}"
@@ -161,10 +161,10 @@ class VanillaTaskManager(Looper, TaskManager):
         await self._connector_external.send(result, detached=True)
         self.__notify_if_drained()
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self.__processing_task()
 
-    def get_queued_size(self):
+    def get_queued_size(self) -> int:
         return self._tasks.waiting_count()
 
     def drain(self) -> None:
@@ -179,7 +179,7 @@ class VanillaTaskManager(Looper, TaskManager):
         if self._tasks.is_draining() and len(self._tasks) == 0:
             self._on_drained()
 
-    async def __processing_task(self):
+    async def __processing_task(self) -> None:
         await self._processor_manager.wait_until_can_accept_task()
 
         entry = await self._tasks.wait_for_next()
@@ -191,7 +191,7 @@ class VanillaTaskManager(Looper, TaskManager):
         else:
             await self._processor_manager.on_task(entry.task)
 
-    async def __suspend_if_priority_is_higher(self, new_entry: _TaskEntry):
+    async def __suspend_if_priority_is_higher(self, new_entry: _TaskEntry) -> None:
         current_task = self._processor_manager.current_task()
 
         if current_task is None:

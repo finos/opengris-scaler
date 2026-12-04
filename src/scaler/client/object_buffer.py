@@ -27,7 +27,7 @@ class ObjectCache:
 class ObjectBuffer:
     def __init__(
         self, identity: ClientID, serializer: Serializer, connector_agent: SyncConnector, bridge: ClientAgentBridge
-    ):
+    ) -> None:
         self._identity = identity
         self._serializer = serializer
 
@@ -47,14 +47,14 @@ class ObjectBuffer:
         #    reusing the object ID first minted for that payload. IDs are random, not derived
         #    from content, so an ID minted after clear() can't collide with one a concurrent
         #    clear()-driven delete is removing.
-        self._dedup_alive: "weakref.WeakValueDictionary[int, Any]" = weakref.WeakValueDictionary()
+        self._dedup_alive: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
         self._dedup_cache: Dict[int, ObjectCache] = {}
         self._cycle_dedup_cache: Dict[int, ObjectCache] = {}
         self._payload_hash_to_object_id: Dict[bytes, ObjectID] = {}
 
         self._serializer_object_id = self.__send_serializer()
 
-    def buffer_send_function(self, fn: Callable) -> ObjectCache:
+    def buffer_send_function(self, fn: Callable[..., Any]) -> ObjectCache:
         cached = self.__lookup_dedup(fn, ignore_persistent=False)
         if cached is not None:
             return cached
@@ -75,7 +75,7 @@ class ObjectBuffer:
             self.__remember_dedup(obj, cache)
         return cache
 
-    def commit_send_objects(self):
+    def commit_send_objects(self) -> None:
         if not self._pending_objects:
             # Nothing to upload does not mean nothing was buffered: an object whose payload was already uploaded
             # reuses that object ID, so it gets recorded in `_cycle_dedup_cache` without being added to
@@ -123,7 +123,7 @@ class ObjectBuffer:
 
     def fetch_object(
         self, object_id: ObjectID, is_exception: bool, delete_after_fetch: bool
-    ) -> concurrent.futures.Future:
+    ) -> concurrent.futures.Future[Any]:
         """
         Starts fetching and deserializing an object from the object storage server.
 
@@ -135,7 +135,7 @@ class ObjectBuffer:
 
         return self._bridge.run_in_agent(self.__get_object(object_id, is_exception, delete_after_fetch))
 
-    def clear(self):
+    def clear(self) -> None:
         """
         remove all committed and pending objects.
         """
@@ -192,7 +192,7 @@ class ObjectBuffer:
 
         return serializer_cache
 
-    def __construct_function(self, fn: Callable) -> ObjectCache:
+    def __construct_function(self, fn: Callable[..., Any]) -> ObjectCache:
         function_payload = self._serializer.serialize(fn)
         object_id = self.__object_id_for_payload(function_payload)
         function_cache = ObjectCache(

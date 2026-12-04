@@ -1,7 +1,7 @@
 import abc
 import hashlib
 import uuid
-from typing import Optional
+from typing import Optional, Self
 
 from scaler.config.mixins import ConfigType
 
@@ -77,7 +77,7 @@ class ObjectID(bytes):
       for the serializer (see ``generate_serializer_object_id``).
     """
 
-    def __new__(cls, value: bytes):
+    def __new__(cls, value: bytes) -> Self:
         if len(value) != 32:
             raise ValueError("Scaler object ID must be 32 bytes.")
 
@@ -119,8 +119,8 @@ class WorkerManagerID(Identifier, ConfigType):
     def __str__(self) -> str:
         return self.decode()
 
-    @staticmethod
-    def from_string(name: str) -> "WorkerManagerID":
-        if not name:
+    @classmethod
+    def from_string(cls, value: str) -> Self:
+        if not value:
             raise ValueError("worker manager ID cannot be empty")
-        return WorkerManagerID(name.encode())
+        return cls(value.encode())

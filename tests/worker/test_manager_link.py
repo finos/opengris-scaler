@@ -2,6 +2,8 @@ import asyncio
 import unittest
 from typing import List
 
+from typing_extensions import override
+
 from scaler import SchedulerClusterCombo
 from scaler.config.defaults import (
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -84,6 +86,7 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
 
 
 class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

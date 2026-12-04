@@ -7,6 +7,8 @@ import tempfile
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import DEFAULT_HEARTBEAT_INTERVAL_SECONDS
 from scaler.utility.exceptions import ProcessorDiedError
@@ -37,6 +39,7 @@ def square(value: int) -> int:
 
 @unittest.skipIf(sys.platform == "win32", "sends SIGKILL to a suspended processor")
 class TestDyingSuspendedProcessor(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -45,6 +48,7 @@ class TestDyingSuspendedProcessor(unittest.TestCase):
         self.address = self.cluster.get_address()
         self.directory = tempfile.mkdtemp(prefix="scaler_suspended_processor_")
 
+    @override
     def tearDown(self) -> None:
         self.cluster.shutdown()
         shutil.rmtree(self.directory, ignore_errors=True)
@@ -70,7 +74,7 @@ class TestDyingSuspendedProcessor(unittest.TestCase):
             parent_pid = int(pathlib.Path(parent_pid_path).read_text())
 
             # Kill the suspended process
-            os.kill(parent_pid, signal.SIGKILL)  # type: ignore[attr-defined, unused-ignore]
+            os.kill(parent_pid, signal.SIGKILL)  # pyrefly: ignore[missing-attribute, unused-ignore]
 
             with self.assertRaises(ProcessorDiedError):
                 future.result(timeout=RESULT_TIMEOUT_SECONDS)

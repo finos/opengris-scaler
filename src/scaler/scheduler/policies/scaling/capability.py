@@ -24,7 +24,7 @@ class CapabilityScalingPolicy(ScalingPolicy):
     logging.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._upper_task_ratio = 5
         self._logged_desired_by_manager: Dict[WorkerManagerID, Dict[FrozenSet[Tuple[str, int]], int]] = {}
 
