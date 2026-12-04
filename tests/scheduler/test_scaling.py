@@ -36,12 +36,20 @@ from scaler.config.section.native_worker_manager import NativeWorkerManagerConfi
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.worker import WorkerCapabilities
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerManagerHeartbeat
+from scaler.protocol.capnp import (
+    Resource,
+    Task,
+    UnitCounts,
+    WorkerHeartbeat,
+    WorkerManagerCommand,
+    WorkerManagerHeartbeat,
+    WorkerState,
+)
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
-from scaler.scheduler.policies.scaling.utility import build_cluster_state, build_set_desired_command
+from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
 from scaler.scheduler.policies.scaling.waterfall import WaterfallRule, WaterfallScalingPolicy
 from scaler.scheduler.policies.utility import create_scaling_policy
@@ -344,8 +352,8 @@ class TestAtCapacityEmission(unittest.TestCase):
         self.assertEqual(requests[0].taskConcurrency, 10)
 
 
-class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
-    """Pending-worker reporting in WorkerManagerController.get_status."""
+class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
+    """Manager registration and the status WorkerManagerController.get_status reports."""
 
     @override
     def setUp(self) -> None:
@@ -385,11 +393,9 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         await self.controller.on_heartbeat(source, _create_worker_manager_heartbeat(old_id))
         old_holder = self.controller._managers[old_id]
-        self.assertEqual(old_holder.last_desired_total, 3)
 
         async def check_registration_before_send(*args: object, **kwargs: object) -> None:
             self.assertEqual(set(self.controller._managers), {new_id})
-            self.assertEqual(self.controller._managers[new_id].last_desired_total, 0)
 
         self.binder.send.reset_mock()
         self.binder.send.side_effect = check_registration_before_send
@@ -403,7 +409,6 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([pair.workerManagerID for pair in status.managedWorkers], [new_id])
         cluster_state = self.scaling_policy.get_scaling_commands.call_args.kwargs["cluster_state"]
         self.assertEqual(set(cluster_state.managers), {new_id})
-        self.assertEqual(self.controller._managers[new_id].last_desired_total, 3)
         (command,) = [
             call.args[1] for call in self.binder.send.call_args_list if isinstance(call.args[1], WorkerManagerCommand)
         ]
@@ -451,57 +456,19 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
                     (detail,) = self.controller.get_status().workerManagerDetails
                     self.assertEqual(detail.lastSeenSeconds, age)
 
-    async def test_pending_equals_desired_minus_connected(self) -> None:
-        """pendingWorkers = max(0, last_desired_total - connected_count)."""
-        source = b"mgr-src"
+    async def test_status_reports_the_units_of_the_latest_heartbeat(self) -> None:
+        """Each heartbeat replaces the unit counts the status reports, not only the first one."""
         manager_id = WorkerManagerID(b"mgr-id")
-        heartbeat = _create_worker_manager_heartbeat(manager_id)
-
-        # Policy returns a setDesired command totaling 5 workers for this manager (empty caps).
-        self.scaling_policy.get_scaling_commands.return_value = [build_set_desired_command([({}, 5)])]
-        # 2 workers are currently connected to this manager.
-        self.worker_controller.get_workers_by_manager_id.return_value = [WorkerID(b"w0"), WorkerID(b"w1")]
-
-        await self.controller.on_heartbeat(source, heartbeat)
-        status = self.controller.get_status()
-
-        detail = next(d for d in status.workerManagerDetails if d.workerManagerID == manager_id)
-        self.assertEqual(detail.pendingWorkers, 3)  # 5 desired - 2 connected
-
-    async def test_pending_clamped_at_zero(self) -> None:
-        """If more workers are connected than desired, pendingWorkers is 0 (never negative)."""
-        source = b"mgr-src"
-        manager_id = WorkerManagerID(b"mgr-id")
-        heartbeat = _create_worker_manager_heartbeat(manager_id)
-
-        self.scaling_policy.get_scaling_commands.return_value = [build_set_desired_command([({}, 1)])]
-        self.worker_controller.get_workers_by_manager_id.return_value = [WorkerID(b"w0"), WorkerID(b"w1")]
-
-        await self.controller.on_heartbeat(source, heartbeat)
-        status = self.controller.get_status()
-
-        detail = next(d for d in status.workerManagerDetails if d.workerManagerID == manager_id)
-        self.assertEqual(detail.pendingWorkers, 0)
-
-    async def test_pending_only_counts_capsets_this_manager_can_serve(self) -> None:
-        """A capset whose capabilities are not a subset of the manager's capabilities is excluded."""
-        source = b"mgr-src"
-        manager_id = WorkerManagerID(b"mgr-id")
-        # Manager advertises only "cpu" capability.
-        heartbeat = WorkerManagerHeartbeat(maxTaskConcurrency=10, capabilities={"cpu": -1}, workerManagerID=manager_id)
-
-        # Generic (empty caps, wildcard) -> 2; gpu-only -> 4 (not servable); cpu-only -> 3 (servable).
-        self.scaling_policy.get_scaling_commands.return_value = [
-            build_set_desired_command([({}, 2), ({"gpu": -1}, 4), ({"cpu": -1}, 3)])
-        ]
+        self.scaling_policy.get_scaling_commands.return_value = list[WorkerID]()
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
 
-        await self.controller.on_heartbeat(source, heartbeat)
-        status = self.controller.get_status()
+        for pending, active, draining, stopping in ((1, 2, 3, 4), (5, 6, 7, 8)):
+            units = UnitCounts(pending=pending, active=active, draining=draining, stopping=stopping)
+            await self.controller.on_heartbeat(b"mgr-src", _create_worker_manager_heartbeat(manager_id, units=units))
 
-        detail = next(d for d in status.workerManagerDetails if d.workerManagerID == manager_id)
-        # 2 (empty wildcard) + 3 (cpu subset) - 0 connected = 5; gpu (4) is excluded.
-        self.assertEqual(detail.pendingWorkers, 5)
+            (detail,) = self.controller.get_status().workerManagerDetails
+            reported = (detail.units.pending, detail.units.active, detail.units.draining, detail.units.stopping)
+            self.assertEqual(reported, (pending, active, draining, stopping))
 
     async def test_heartbeat_capacity_reaches_commands_and_status(self) -> None:
         """Zero capacity heart-beats prevent bootstrap, while positive and unlimited capacity allow it."""
@@ -539,10 +506,7 @@ class TestPendingWorkersStatus(unittest.IsolatedAsyncioTestCase):
                 (request,) = command.setDesiredTaskConcurrencyRequests
                 (detail,) = controller.get_status().workerManagerDetails
                 self.assertEqual(detail.workerManagerID, manager_id)
-                self.assertEqual(
-                    (request.taskConcurrency, detail.maxTaskConcurrency, detail.pendingWorkers),
-                    (desired, advertised_max, desired),
-                )
+                self.assertEqual((request.taskConcurrency, detail.maxTaskConcurrency), (desired, advertised_max))
 
 
 class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
@@ -618,15 +582,21 @@ def _create_mock_worker_heartbeat(
         processors=[],
         capabilities=capabilities,
         workerManagerID=WorkerManagerID(b"test"),
-        draining=draining,
+        state=WorkerState.draining if draining else WorkerState.active,
     )
 
 
 def _create_worker_manager_heartbeat(
-    worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, capabilities: Optional[Dict[str, int]] = None
+    worker_manager_id: WorkerManagerID,
+    max_task_concurrency: int = 10,
+    capabilities: Optional[Dict[str, int]] = None,
+    units: Optional[UnitCounts] = None,
 ) -> WorkerManagerHeartbeat:
     return WorkerManagerHeartbeat(
-        maxTaskConcurrency=max_task_concurrency, capabilities=capabilities or {}, workerManagerID=worker_manager_id
+        maxTaskConcurrency=max_task_concurrency,
+        capabilities=capabilities or {},
+        workerManagerID=worker_manager_id,
+        units=units or UnitCounts(),
     )
 
 

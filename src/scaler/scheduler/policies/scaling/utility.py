@@ -1,7 +1,7 @@
 from types import MappingProxyType
 from typing import Dict, FrozenSet, Iterable, Mapping, Sequence, Tuple, TypeVar
 
-from scaler.protocol.capnp import Task, TaskCapability, WorkerHeartbeat, WorkerManagerCommand
+from scaler.protocol.capnp import Task, TaskCapability, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 
@@ -60,7 +60,7 @@ def build_cluster_state(
     return ClusterState(
         n_tasks=len(tasks),
         n_workers=len(workers),
-        n_draining_workers=sum(1 for w in workers.values() if w.draining),
+        n_draining_workers=sum(1 for w in workers.values() if w.state == WorkerState.draining),
         n_tasks_by_capset=MappingProxyType(n_tasks_by_capset),
         capset_representatives=MappingProxyType(capset_representatives),
         managers=MappingProxyType(worker_manager_infos),
