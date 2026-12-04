@@ -31,7 +31,7 @@ from scaler.protocol.capnp import BaseMessage
 
 
 class ZMQNetworkBackend(NetworkBackend):
-    def __init__(self, io_threads: int):
+    def __init__(self, io_threads: int) -> None:
         try:
             import zmq
             import zmq.asyncio
@@ -45,10 +45,10 @@ class ZMQNetworkBackend(NetworkBackend):
 
         self._destroyed = False
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._destroyed:
             return
 
@@ -139,15 +139,15 @@ class ZMQNetworkBackend(NetworkBackend):
 
 
 class YMQNetworkBackend(NetworkBackend):
-    def __init__(self, num_threads: int):
+    def __init__(self, num_threads: int) -> None:
         self._context: Optional[ymq.IOContext] = ymq.IOContext(num_threads=num_threads)
 
         self._destroyed = False
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         self._destroyed = True
 
         self._context = None

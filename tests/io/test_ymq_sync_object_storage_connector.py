@@ -9,6 +9,8 @@ import unittest
 from typing import Any
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
 from scaler.io.ymq import ConnectionLostError, SocketStopRequestedError
@@ -29,10 +31,12 @@ def _make_connector() -> Any:
 
 
 class SyncObjectStorageConnectorSendFailureTest(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.connector = _make_connector()
         self.object_id = ObjectID.generate_object_id(ClientID.generate_client_id("test"))
 
+    @override
     def tearDown(self) -> None:
         # the connector's __del__ would otherwise shut down the mocked socket during garbage collection
         self.connector._socket = None

@@ -19,9 +19,9 @@ import scaler.compat.ray  # noqa: F401
 ray.init(address="auto")
 
 
-def main():
+def main() -> None:
     @ray.remote
-    def pi4_sample(sample_count):
+    def pi4_sample(sample_count: int) -> Fraction:
         """pi4_sample runs sample_count experiments, and returns the
         fraction of time it was inside the circle.
         """

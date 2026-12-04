@@ -9,8 +9,11 @@ connector pair can be driven from plain CPython (no JSPI required).
 import asyncio
 import threading
 import unittest
-from typing import Any, List
+from types import ModuleType
+from typing import Any, ContextManager, List, Optional, Tuple
 from unittest.mock import Mock, patch
+
+from typing_extensions import override
 
 from scaler.client.agent import bridge as bridge_module
 from scaler.client.agent.bridge import (
@@ -22,7 +25,7 @@ from scaler.client.agent.bridge import (
     create_default_bridge,
 )
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.protocol.capnp import ClientDisconnect
+from scaler.protocol.capnp import BaseMessage, ClientDisconnect
 from scaler.utility.identifiers import ClientID
 
 
@@ -45,31 +48,25 @@ class _ImmediateRunSync:
         self.loop.close()
 
 
-def _patched_run_sync(driver: _ImmediateRunSync):
+def _patched_run_sync(driver: _ImmediateRunSync) -> ContextManager[_ImmediateRunSync]:
     return patch.object(bridge_module, "_run_sync", driver)
 
 
 class InProcessConnectorPairTest(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self._driver = _ImmediateRunSync()
         self._loop = self._driver.loop
-        # On Python 3.8 asyncio.Queue() binds to the current loop at construction
-        # time; make sure that's the loop we drive in these tests.
-        asyncio.set_event_loop(self._loop)
 
+    @override
     def tearDown(self) -> None:
         self._driver.close()
-        asyncio.set_event_loop(None)
 
-    def _make_pair(self):
-        async def _new_queues() -> Any:
-            return asyncio.Queue(), asyncio.Queue()
-
-        incoming, outgoing = self._loop.run_until_complete(_new_queues())
-
+    def _make_pair(self) -> Tuple[_InProcessAsyncConnector, _InProcessSyncConnector, List[Any]]:
+        incoming, outgoing = asyncio.Queue[Optional[BaseMessage]](), asyncio.Queue[Optional[BaseMessage]]()
         received: List[Any] = []
 
-        async def callback(msg):
+        async def callback(msg: BaseMessage) -> None:
             received.append(msg)
 
         async_conn = _InProcessAsyncConnector(
@@ -300,7 +297,7 @@ class CheckBrowserRuntimeTest(unittest.TestCase):
 
         real_import = builtins.__import__
 
-        def fake_import(name, *args, **kwargs):
+        def fake_import(name: str, *args: Any, **kwargs: Any) -> ModuleType:
             if name == "pyodide.ffi" or name.startswith("pyodide"):
                 raise ImportError("simulated: no pyodide module")
             return real_import(name, *args, **kwargs)

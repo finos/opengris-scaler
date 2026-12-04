@@ -131,7 +131,7 @@ jupyterlite_contents = [
 jupyterlite_config = "jupyter_lite_config.json"
 
 
-def _regen_jupyterlite_config():
+def _regen_jupyterlite_config() -> None:
     """Regenerate ``jupyter_lite_config.json`` from the wheels in ``_static/wasm``.
 
     Runs at conf.py import time, before jupyterlite-sphinx reads the config.

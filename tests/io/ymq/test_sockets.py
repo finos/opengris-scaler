@@ -40,7 +40,7 @@ def _ymq_frame(payload: bytes) -> bytes:
 
 
 class TestSockets(unittest.IsolatedAsyncioTestCase):
-    async def test_basic(self):
+    async def test_basic(self) -> None:
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
         self.assertEqual(binder.identity, "binder")
@@ -57,7 +57,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(msg.address.data, b"connector")
         self.assertEqual(msg.payload.data, b"payload")
 
-    async def test_connector_send_under_an_aborted_connection_raises_connection_lost(self):
+    async def test_connector_send_under_an_aborted_connection_raises_connection_lost(self) -> None:
         """A connection lost under a send raises ConnectionLostError, and the connector can send again."""
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -86,7 +86,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
                     received += await asyncio.get_running_loop().run_in_executor(None, new_peer.recv, len(expected))
                 self.assertEqual(received, expected)
 
-    async def test_binder_send_under_an_aborted_connection_raises_connection_lost(self):
+    async def test_binder_send_under_an_aborted_connection_raises_connection_lost(self) -> None:
         """A connection lost under a binder's send raises ConnectionLostError, since nobody stopped the binder."""
         binder = BinderSocket(IOContext(), "binder")
         self.addCleanup(binder.shutdown)
@@ -116,14 +116,14 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         for result in await asyncio.gather(*sends[:-1], return_exceptions=True):
             self.assertTrue(result is None or isinstance(result, ConnectionLostError), repr(result))
 
-    async def test_invalid_address(self):
+    async def test_invalid_address(self) -> None:
         ctx = IOContext()
 
         with self.assertRaises(InvalidAddressFormatError) as exc:
             await BinderSocket(ctx, "binder").bind_to("invalid_address")
         self.assertEqual(exc.exception.code, ErrorCode.InvalidAddressFormat)
 
-    async def test_routing(self):
+    async def test_routing(self) -> None:
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
 
@@ -141,7 +141,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         msg2 = await connector2.recv_message()
         self.assertEqual(msg2.payload.data, b"2")
 
-    async def test_pingpong(self):
+    async def test_pingpong(self) -> None:
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
 
@@ -188,7 +188,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         if not connector_success:
             self.fail("connector failed")
 
-    async def test_big_message(self):
+    async def test_big_message(self) -> None:
         # Remove slow asyncio routine warnings
         loop = asyncio.get_event_loop()
         loop.slow_callback_duration = 0.5
@@ -210,7 +210,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(msg.address.data, b"connector")
             self.assertEqual(msg.payload.data, b"." * 500_000_000)
 
-    async def test_multicast(self):
+    async def test_multicast(self) -> None:
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
 
@@ -246,7 +246,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(TimeoutError):
             await asyncio.wait_for(connector2.recv_message(), timeout=0.2)  # connector2 should not receive anything
 
-    async def test_tls(self):
+    async def test_tls(self) -> None:
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
 

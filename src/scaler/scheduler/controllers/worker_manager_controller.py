@@ -2,7 +2,7 @@ import dataclasses
 import logging
 import time
 from types import MappingProxyType
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
@@ -41,25 +41,27 @@ class _WorkerManagerHolder:
 
 
 class WorkerManagerController(Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController, scaling_policy: ScalingPolicy):
+    def __init__(self, config_controller: VanillaConfigController, scaling_policy: ScalingPolicy) -> None:
         self._config_controller = config_controller
         self._scaling_policy = scaling_policy
 
-        self._binder: Optional[AsyncBinder] = None
-        self._task_controller: Optional[TaskController] = None
-        self._worker_controller: Optional[WorkerController] = None
+        self._binder: AsyncBinder
+        self._task_controller: TaskController
+        self._worker_controller: WorkerController
 
         self._managers: Dict[WorkerManagerID, _WorkerManagerHolder] = {}
         self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
 
         self._shutting_down = False
 
-    def register(self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController):
+    def register(
+        self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController
+    ) -> None:
         self._binder = binder
         self._task_controller = task_controller
         self._worker_controller = worker_controller
 
-    async def on_heartbeat(self, source: bytes, heartbeat: WorkerManagerHeartbeat):
+    async def on_heartbeat(self, source: bytes, heartbeat: WorkerManagerHeartbeat) -> None:
         manager_id = heartbeat.workerManagerID
         holder = self._managers.get(manager_id)
 
@@ -124,7 +126,7 @@ class WorkerManagerController(Looper, Reporter):
             await self._disconnect_manager(holder.manager_id)
         self._quit_if_shut_down()
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self._clean_managers()
         self._quit_if_shut_down()
 
@@ -161,7 +163,7 @@ class WorkerManagerController(Looper, Reporter):
             result[manager_id] = self._worker_controller.get_workers_by_manager_id(manager_id)
         return result
 
-    async def _send_command(self, source: bytes, command: WorkerManagerCommand):
+    async def _send_command(self, source: bytes, command: WorkerManagerCommand) -> None:
         await self._binder.send(source, command, detached=True)
 
     def _build_worker_manager_infos(
@@ -191,7 +193,7 @@ class WorkerManagerController(Looper, Reporter):
         worker_manager_infos = self._build_worker_manager_infos(workers)
         return build_cluster_state(tasks, workers, worker_manager_infos)
 
-    async def _clean_managers(self):
+    async def _clean_managers(self) -> None:
         """Clean up dead worker managers that have not sent heartbeats."""
         now = time.monotonic()
         timeout_seconds = DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
@@ -201,7 +203,7 @@ class WorkerManagerController(Looper, Reporter):
         for dead_manager in dead_managers:
             await self._disconnect_manager(dead_manager)
 
-    async def _disconnect_manager(self, manager_id: WorkerManagerID):
+    async def _disconnect_manager(self, manager_id: WorkerManagerID) -> None:
         holder = self._managers.pop(manager_id, None)
         if holder is None:
             return
