@@ -395,6 +395,11 @@ class ConnectorSocket:
         return socket
 
     @classmethod
+    async def async_connect(cls, *args: Any, **kwargs: Any) -> "ConnectorSocket":
+        """Mirrors the native method, which waits for the connection without blocking the event loop."""
+        return cls.connect(*args, **kwargs)
+
+    @classmethod
     def bind(cls, *args: Any, **kwargs: Any) -> "ConnectorSocket":
         raise NotImplementedError(
             "ConnectorSocket.bind is not supported in the browser; "

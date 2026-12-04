@@ -33,7 +33,7 @@ class YMQAsyncConnector(AsyncConnector):
             raise ValueError(f"unsupported remote_type={remote_type}")
 
         self._address = address
-        self._socket = ConnectorSocket.connect(
+        self._socket = await ConnectorSocket.async_connect(
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
