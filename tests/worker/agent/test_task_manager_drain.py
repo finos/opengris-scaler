@@ -35,10 +35,11 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
         self.resumed: List[TaskID] = []
         self.current_task: Optional[Task] = None
 
-        # The processor slot is a real lock, as in VanillaProcessorManager: a routine that keeps it blocks the next one.
-        self.task_slot = asyncio.Lock()
+        self.processor_is_free = asyncio.Event()
+        self.processor_is_free.set()
         processor_manager = MagicMock()
-        processor_manager.wait_until_can_accept_task = self.task_slot.acquire
+        processor_manager.can_accept_task = self.processor_is_free.is_set
+        processor_manager.wait_until_can_accept_task = self.processor_is_free.wait
         processor_manager.current_task.side_effect = lambda: self.current_task
         processor_manager.on_task = AsyncMock(side_effect=self.__start)
         processor_manager.on_suspend_task = AsyncMock(side_effect=self.__suspend)
@@ -52,11 +53,12 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
     def __start(self, task: Task) -> None:
         self.started.append(task.taskId)
         self.current_task = task
+        self.processor_is_free.clear()
 
     def __suspend(self, task_id: TaskID) -> None:
-        # The processor manager starts a fresh processor, which frees the slot once it is initialized.
+        # The processor manager starts a fresh processor, which is free once it is initialized.
         self.current_task = None
-        self.task_slot.release()
+        self.processor_is_free.set()
 
     async def __routine(self) -> None:
         await asyncio.wait_for(self.task_manager.routine(), ROUTINE_TIMEOUT_SECONDS)
@@ -127,16 +129,16 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.resumed, [low.taskId])
         self.assertEqual(self.started, [low.taskId], "the waiting task never starts")
 
-    async def test_a_task_that_arrives_while_a_draining_worker_waits_for_the_slot_does_not_start(self) -> None:
+    async def test_a_task_that_arrives_while_a_draining_worker_waits_for_its_processor_does_not_start(self) -> None:
         low, high = await self.__suspend_low_under_high()
         await self.__cancel(high)
         self.task_manager.drain()
 
-        await self.task_slot.acquire()  # a task still runs: the routine waits for the slot
+        self.processor_is_free.clear()  # a task still runs: the routine waits for the processor
         routine = self.__start_routine()
         await asyncio.sleep(SETTLE_SECONDS)
         await self.task_manager.on_task_new(_task("late", HIGH_PRIORITY))
-        self.task_slot.release()
+        self.processor_is_free.set()
         await asyncio.wait_for(routine, ROUTINE_TIMEOUT_SECONDS)
 
         self.assertEqual(self.resumed, [low.taskId])
@@ -144,10 +146,25 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_drain_that_starts_while_the_routine_waits_for_work_holds_back_new_tasks(self) -> None:
         routine = self.__start_routine()
-        await asyncio.sleep(SETTLE_SECONDS)  # the routine holds the slot and waits for a task
+        await asyncio.sleep(SETTLE_SECONDS)  # the processor is free and the routine waits for a task
         self.task_manager.drain()
 
         await self.task_manager.on_task_new(_task("late"))
         await asyncio.sleep(SETTLE_SECONDS)
         self.assertFalse(routine.done())
         self.assertEqual(self.started, [])
+
+    async def test_a_task_waits_for_the_processor_that_replaces_a_dead_idle_one(self) -> None:
+        """It stays in the queue meanwhile, where a cancel finds it."""
+        routine = self.__start_routine()
+        await asyncio.sleep(SETTLE_SECONDS)  # the processor is free and the routine waits for a task
+        self.processor_is_free.clear()
+
+        waiting = _task("waiting")
+        await self.task_manager.on_task_new(waiting)
+        await asyncio.wait_for(routine, ROUTINE_TIMEOUT_SECONDS)
+        self.assertEqual((self.started, self.task_manager.get_queued_size()), ([], 1))
+
+        self.processor_is_free.set()
+        await self.__routine()
+        self.assertEqual(self.started, [waiting.taskId])

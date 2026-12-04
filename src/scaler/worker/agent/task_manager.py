@@ -183,6 +183,9 @@ class VanillaTaskManager(Looper, TaskManager):
         await self._processor_manager.wait_until_can_accept_task()
 
         entry = await self._tasks.wait_for_next()
+        if not self._processor_manager.can_accept_task():
+            return  # the idle processor died, so the next call of the routine waits for the one that replaces it
+
         resume = entry.state == _TaskState.SUSPENDED
         self._tasks.set_state(entry, _TaskState.RUNNING)
 
