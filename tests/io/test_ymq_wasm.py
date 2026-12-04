@@ -390,12 +390,8 @@ class SyncHelpersTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self._driver = _RunSyncShim()
-        self._patch = unittest.mock.patch.object(_ymq_wasm, "_run_sync_jspi", self._driver)
-        self._patch.start()
-
-    def tearDown(self) -> None:
-        self._patch.stop()
-        self._driver.close()
+        self.addCleanup(self._driver.close)
+        self.enterContext(unittest.mock.patch.object(_ymq_wasm, "_run_sync_jspi", self._driver))
 
     def test_send_message_sync_writes_frame(self) -> None:
         socket = _make_socket()

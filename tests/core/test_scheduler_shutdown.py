@@ -11,7 +11,7 @@ SCHEDULER_EXIT_TIMEOUT_SECONDS = 30
 
 
 def noop_sleep(seconds: float) -> float:
-    # a Python function: Python 3.10 cannot read the signature of the builtin time.sleep, which submit needs
+    # a Python function: before 3.13, Python cannot read the signature of the builtin time.sleep, which submit needs
     time.sleep(seconds)
     return seconds
 
@@ -23,9 +23,8 @@ class TestSchedulerShutdown(unittest.TestCase):
 
     def test_a_client_shutdown_logs_no_scheduler_error(self) -> None:
         """A requested shutdown is not a failure: the scheduler logs no error while it stops."""
-        log_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(log_directory.cleanup)
-        log_path = os.path.join(log_directory.name, "cluster.log")
+        log_directory = self.enterContext(tempfile.TemporaryDirectory())
+        log_path = os.path.join(log_directory, "cluster.log")
         cluster = SchedulerClusterCombo(n_workers=1, protected=False, logging_paths=(log_path,))
         address = cluster.get_address()
         self.addCleanup(cluster.shutdown)

@@ -2,7 +2,7 @@ import asyncio
 import concurrent.futures
 import sys
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, assert_never
 
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.mixins import Serializer
@@ -11,11 +11,6 @@ from scaler.protocol.capnp import Task, TaskCancel, TaskResultType
 from scaler.utility.event_list import EventList
 from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
-
-if sys.version_info >= (3, 11):
-    from typing import assert_never
-else:
-    from typing_extensions import assert_never
 
 
 class ScalerFuture(concurrent.futures.Future):
@@ -339,7 +334,7 @@ class ScalerFuture(concurrent.futures.Future):
             else:
                 remaining_seconds = deadline - time.monotonic()
                 if remaining_seconds <= 0:
-                    raise concurrent.futures.TimeoutError
+                    raise TimeoutError
 
             if sys.platform == "emscripten":
                 # The client agent runs on this very thread under Pyodide, so `Condition.wait()` would block the only
@@ -372,12 +367,12 @@ class ScalerFuture(concurrent.futures.Future):
             self.__jspi_wait_future_settled(self, timeout)
 
             if not self.done():
-                raise concurrent.futures.TimeoutError
+                raise TimeoutError
 
             return
 
         if not self._condition.wait(timeout):
-            raise concurrent.futures.TimeoutError
+            raise TimeoutError
 
     def _is_simple_task(self):
         return self._group_task_id is None and self._task_id is not None

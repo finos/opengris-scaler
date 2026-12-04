@@ -7,17 +7,11 @@ including remote function execution, object referencing, and waiting for task co
 import atexit
 import concurrent.futures
 import inspect
-import sys
-from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, Tuple, TypeVar, Union, cast
+from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
 import psutil
 import ray._private.worker
-
-if sys.version_info >= (3, 10):
-    from typing import ParamSpec
-else:
-    from typing_extensions import ParamSpec
 
 from scaler.client.client import Client
 from scaler.client.future import ScalerFuture
@@ -526,7 +520,7 @@ def wait(
 
             if num_returns is not None and len(done) == num_returns:
                 break
-    except concurrent.futures.TimeoutError:
+    except TimeoutError:
         pass
 
     return list(done), [ref for ref in refs if ref not in done]

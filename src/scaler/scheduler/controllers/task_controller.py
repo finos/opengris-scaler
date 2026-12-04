@@ -1,9 +1,8 @@
 import asyncio
 import contextlib
 import logging
-import sys
 from collections import deque
-from typing import AsyncGenerator, Deque, Dict, List, Literal, Optional, Set, Tuple
+from typing import AsyncGenerator, Deque, Dict, List, Literal, Optional, Set, Tuple, assert_never
 
 from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher
 from scaler.protocol.capnp import (
@@ -46,11 +45,6 @@ from scaler.utility.exceptions import SchedulerError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.serialization import serialize_failure
-
-if sys.version_info >= (3, 11):
-    from typing import assert_never
-else:
-    from typing_extensions import assert_never
 
 logger = logging.getLogger(__name__)
 
@@ -243,18 +237,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             return None
 
         # not wait_for: before Python 3.12 it drops a cancel landing as the lock is taken, and the routine never stops
-        acquire = asyncio.ensure_future(state_machine.lock.acquire())
         try:
-            await asyncio.wait({acquire}, timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
-        except asyncio.CancelledError:
-            if acquire.done():
-                state_machine.lock.release()  # taken as the cancel landed, and this event will not release it
-            else:
-                acquire.cancel()
-            raise
-
-        if not acquire.done():
-            acquire.cancel()
+            async with asyncio.timeout(LOCK_ACQUIRE_TIMEOUT_SECONDS):
+                await state_machine.lock.acquire()
+        except TimeoutError:
             logger.error(
                 f"{event.task_id!r}: lock not acquired in {LOCK_ACQUIRE_TIMEOUT_SECONDS}s, dropping "
                 f"{type(event).__name__}, path: {state_machine.get_path()}"

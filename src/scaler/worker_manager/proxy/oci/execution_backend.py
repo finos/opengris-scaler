@@ -360,7 +360,7 @@ class OCIExecutionBackend(TaskInputLoader, ExecutionBackend):
 
     async def _fetch_instance_logs(self, instance_id: str) -> str:
         try:
-            now = datetime.datetime.now(datetime.timezone.utc)
+            now = datetime.datetime.now(datetime.UTC)
             time_start = now - datetime.timedelta(hours=2)
             search_details = oci.loggingsearch.models.SearchLogsDetails(
                 time_start=time_start,
