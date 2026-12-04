@@ -24,11 +24,4 @@ When to choose each API:
 
 Both return the results as a list, in the order of the inputs.
 When a task fails, both raise its exception and cancel their other tasks, as ``concurrent.futures.Executor.map()`` does.
-
-Re-sending a mutated argument
------------------------------
-
-An object shared across the mapped tasks is serialized and uploaded once. If you mutate such an
-object in place between calls, pass ``reserialize=True`` to :py:func:`~Client.map()` or
-:py:func:`~Client.starmap()` to re-serialize that call's arguments and refresh the cache. See
-:doc:`client_submit_tasks` for details on object caching and ``reserialize``.
+An object that several of the tasks use is serialized and uploaded once, see :doc:`client_submit_tasks`.

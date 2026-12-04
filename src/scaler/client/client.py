@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self,
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.future import ScalerFuture
-from scaler.client.object_buffer import ObjectBuffer
+from scaler.client.object_buffer import ObjectBuffer, ObjectCache
 from scaler.client.object_reference import ObjectReference
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.client.serializer.mixins import Serializer
@@ -254,7 +254,6 @@ class Client:
         kwargs: Dict[str, Any],
         *,
         capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
     ) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future. Possibly route the task to
@@ -267,21 +266,16 @@ class Client:
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize this task's argument objects instead of reusing a cached snapshot,
-                            and refresh the cache. Because identical content uploads once, the re-serialized bytes are
-                            re-uploaded only if the content actually changed, so this is cheap when nothing changed. Use
-                            this after mutating an argument in place. Defaults to False, where a reused object is
-                            serialized and uploaded once.
-        :type reserialize: bool
         :return: future of the submitted task
         :rtype: ScalerFuture
         """
 
         self.__assert_client_not_stopped()
 
-        function_object_id = self._object_buffer.buffer_send_function(fn).object_id
+        call_cache: Dict[int, ObjectCache] = {}
+        function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
         task, future = self.__submit(
-            function_object_id, args, kwargs, delayed=True, capabilities=capabilities, reserialize=reserialize
+            function_object_id, args, kwargs, call_cache, delayed=True, capabilities=capabilities
         )
 
         self._object_buffer.commit_send_objects()
@@ -290,11 +284,7 @@ class Client:
         return future
 
     def map(
-        self,
-        fn: Callable[..., _T],
-        *iterables: Iterable[Any],
-        capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
+        self, fn: Callable[..., _T], *iterables: Iterable[Any], capabilities: Optional[Dict[str, int]] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterables, collecting the results in a list.
@@ -314,27 +304,16 @@ class Client:
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize the argument objects instead of reusing a cached snapshot, and refresh
-                            the cache. Because identical content uploads once, the re-serialized bytes are re-uploaded
-                            only if the content actually changed, so this is cheap when nothing changed. Use this after
-                            mutating an argument in place. Defaults to False, where a reused object is serialized and
-                            uploaded once.
-        :type reserialize: bool
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
         if len(iterables) == 0:
             raise TypeError("map() requires at least one iterable")
 
-        return self.starmap(fn, zip(*iterables), capabilities=capabilities, reserialize=reserialize)
+        return self.starmap(fn, zip(*iterables), capabilities=capabilities)
 
     def starmap(
-        self,
-        fn: Callable[..., _T],
-        iterable: Iterable[Iterable[Any]],
-        *,
-        capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
+        self, fn: Callable[..., _T], iterable: Iterable[Iterable[Any]], *, capabilities: Optional[Dict[str, int]] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterable, where each item is an iterable of arguments to unpack.
@@ -354,12 +333,6 @@ class Client:
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize the argument objects instead of reusing a cached snapshot, and refresh
-                            the cache. Because identical content uploads once, the re-serialized bytes are re-uploaded
-                            only if the content actually changed, so this is cheap when nothing changed. Use this after
-                            mutating an argument in place. Defaults to False, where a reused object is serialized and
-                            uploaded once.
-        :type reserialize: bool
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
@@ -367,11 +340,10 @@ class Client:
 
         self.__assert_client_not_stopped()
 
-        function_object_id = self._object_buffer.buffer_send_function(fn).object_id
+        call_cache: Dict[int, ObjectCache] = {}
+        function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
         submissions = [
-            self.__submit(
-                function_object_id, args, {}, delayed=False, capabilities=capabilities, reserialize=reserialize
-            )
+            self.__submit(function_object_id, args, {}, call_cache, delayed=False, capabilities=capabilities)
             for args in iterable_list
         ]
 
@@ -396,7 +368,6 @@ class Client:
         *,
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
     ) -> Dict[str, Union[Any, ScalerFuture[Any]]]:
         """
         .. code-block:: python
@@ -418,12 +389,6 @@ class Client:
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize the graph's data nodes instead of reusing a cached snapshot, and
-                            refresh the cache. Because identical content uploads once, the re-serialized bytes are
-                            re-uploaded only if the content actually changed, so this is cheap when nothing changed. Use
-                            this after mutating a data node in place. Defaults to False, where a reused object is
-                            serialized and uploaded once.
-        :type reserialize: bool
         :rtype: Dict[ScalerFuture]
         """
 
@@ -434,11 +399,12 @@ class Client:
 
         graph = cull_graph(graph, keys)
 
-        node_name_to_argument, call_graph = self.__split_data_and_graph(graph, reserialize=reserialize)
+        call_cache: Dict[int, ObjectCache] = {}
+        node_name_to_argument, call_graph = self.__split_data_and_graph(graph, call_cache)
         self.__check_graph(node_name_to_argument, call_graph, keys)
 
         graph_task, compute_futures, finished_futures = self.__construct_graph(
-            node_name_to_argument, call_graph, keys, block, capabilities
+            node_name_to_argument, call_graph, keys, call_cache, block, capabilities
         )
 
         # future needs to be added first to avoid having task completes too early
@@ -492,9 +458,7 @@ class Client:
 
         self.__assert_client_not_stopped()
 
-        # dedup=False: send_object() returns to the user before the next commit,
-        # so a kept dedup entry could serve a later submit() a stale snapshot.
-        cache = self._object_buffer.buffer_send_object(obj, name, reserialize=False, dedup=False)
+        cache = self._object_buffer.buffer_send_object(obj, name, {})
         return ObjectReference(cache.object_name, len(cache.object_payload), cache.object_id)
 
     def clear(self) -> None:
@@ -588,9 +552,9 @@ class Client:
         function_object_id: ObjectID,
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
+        call_cache: Dict[int, ObjectCache],
         delayed: bool,
         capabilities: Optional[Dict[str, int]],
-        reserialize: bool,
     ) -> Tuple[Task, ScalerFuture[Any]]:
         task_id = TaskID.generate_task_id()
 
@@ -605,9 +569,7 @@ class Client:
 
                 object_id = arg.object_id
             else:
-                object_id = self._object_buffer.buffer_send_object(
-                    arg, None, reserialize=reserialize, dedup=True
-                ).object_id
+                object_id = self._object_buffer.buffer_send_object(arg, None, call_cache).object_id
 
             function_args.append(
                 Task.Argument(
@@ -639,7 +601,9 @@ class Client:
         return isinstance(arg, (ObjectReference, Client))  # a client connects again for every copy
 
     def __split_data_and_graph(
-        self, graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]], reserialize: bool
+        self,
+        graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
+        call_cache: Dict[int, ObjectCache],
     ) -> Tuple[Dict[str, Tuple[ObjectID, Any]], Dict[str, _CallNode]]:
         call_graph = {}
         node_name_to_argument: Dict[str, Tuple[ObjectID, Any]] = dict()
@@ -652,9 +616,7 @@ class Client:
             if isinstance(node, ObjectReference):
                 object_id = node.object_id
             else:
-                object_id = self._object_buffer.buffer_send_object(
-                    node, name=node_name, reserialize=reserialize, dedup=True
-                ).object_id
+                object_id = self._object_buffer.buffer_send_object(node, node_name, call_cache).object_id
 
             node_name_to_argument[node_name] = (object_id, node)
 
@@ -689,6 +651,7 @@ class Client:
         node_name_to_arguments: Dict[str, Tuple[ObjectID, Any]],
         call_graph: Dict[str, _CallNode],
         keys: List[str],
+        call_cache: Dict[int, ObjectCache],
         block: bool,
         capabilities: Dict[str, int],
     ) -> Tuple[GraphTask, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
@@ -702,7 +665,7 @@ class Client:
 
         for node_name, node in call_graph.items():
             task_id = node_name_to_task_id[node_name]
-            function_cache = self._object_buffer.buffer_send_function(node.func)
+            function_cache = self._object_buffer.buffer_send_function(node.func, call_cache)
 
             arguments: List[Task.Argument] = []
             for arg in node.args:

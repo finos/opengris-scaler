@@ -25,38 +25,19 @@ Use ``submit`` when you need one-off calls or per-task argument differences.
 Reusing the same object across tasks
 ------------------------------------
 
-When the same Python object is passed to several tasks, Scaler serializes and uploads it only once
-and reuses that upload for every task that references it -- whether the tasks come from a single
-:py:func:`~Client.map()` / :py:func:`~Client.get()` call or from many separate
-:py:func:`~Client.submit()` calls. This happens automatically; no code change is required.
+Each call sends its function and arguments as they are at that moment, as ``ProcessPoolExecutor`` does.
+A change between two calls reaches the tasks of the second one, also a change to what the function is bound to.
 
 Every task gets its own copy of an argument, so it can change the argument without another task seeing it.
 The tasks that run on the same processor share the function, with everything it is bound to, and a client argument.
 
-Two layers cooperate here. A client-side cache keyed by object identity (``id(obj)``) avoids
-re-serializing the same object. Identical serialized bytes are uploaded once, also when they come from
-different objects.
+What the client saves:
 
-There is one caveat: if you **mutate an object in place** and submit it again, the identity cache
-returns the pre-mutation snapshot and the task receives the stale bytes. Pass ``reserialize=True`` to
-re-serialize that call's arguments and refresh the cache:
+* One :py:func:`~Client.map()`, :py:func:`~Client.starmap()` or :py:func:`~Client.get()` call serializes an object once, however many of its tasks use it.
+* Equal bytes are uploaded once, also when they come from different calls or objects.
 
-.. code:: python
-
-    data = load_dataframe()
-    client.submit_verbose(train, (data,), {})                    # serialized, uploaded, cached
-
-    data.drop(columns=["unused"], inplace=True)                  # mutated in place
-    client.submit_verbose(train, (data,), {}, reserialize=True)  # re-serialized and re-uploaded
-
-``reserialize`` re-serializes the call's arguments but only re-uploads the ones whose content actually
-changed -- passing it for an object that turned out not to have changed costs a re-serialization, not a
-re-upload.
-
-``reserialize`` is available on :py:func:`~Client.submit_verbose()`, :py:func:`~Client.map()`,
-:py:func:`~Client.starmap()` and :py:func:`~Client.get()`. :py:func:`~Client.submit()` forwards its
-keyword arguments to your function, so use :py:func:`~Client.submit_verbose()` when you need the
-flag. It affects only the objects in that one call; every other cached object is untouched.
+Each :py:func:`~Client.submit()` call serializes its function and arguments again, which takes about 0.3 s for 100 MB.
+That includes a large global of your script that the function reads.
 
 Sending a heavy object explicitly
 ---------------------------------
@@ -67,8 +48,7 @@ It returns a lightweight reference that you can pass wherever an argument is exp
 * **Deserialization**: each processor deserializes the object once, and its tasks share it.
   A plain argument is deserialized for every task.
 * **Serialization**: the client serializes the object once.
-  The automatic cache cannot do that for built-ins (``bytes``, ``str``, ``list``, ``dict``, ``tuple``) that many
-  separate :py:func:`~Client.submit()` calls reuse.
+  A plain argument is serialized again for every :py:func:`~Client.submit()` call.
 
 .. testcode:: python
 

@@ -12,6 +12,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from multiprocessing.context import SpawnProcess
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple, Type
 
+import numpy as np
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
@@ -348,6 +349,29 @@ class TestClient(unittest.TestCase):
 
         with Client(self.address) as client:
             client.submit(func, [1, 2, 3, 4, 5])
+
+    def test_each_call_sends_its_function_and_arguments_as_they_are(self) -> None:
+        """As with ProcessPoolExecutor, a change between two calls reaches the second one."""
+
+        class Counter:
+            count = 1
+
+            def __call__(self) -> int:
+                return self.count
+
+        array = np.zeros(3)
+        counter = Counter()
+        numbers = [1]
+        add_up = functools.partial(sum, numbers)
+
+        with Client(self.address) as client:
+            futures = [client.submit(np.max, array), client.submit(counter), client.submit(add_up)]
+            array[0] = 7
+            counter.count = 2
+            numbers.append(5)
+            futures += [client.submit(np.max, array), client.submit(counter), client.submit(add_up)]
+
+            self.assertEqual([future.result() for future in futures], [0, 1, 1, 7, 2, 6])
 
     def test_tasks_do_not_share_their_arguments(self) -> None:
         """As with ProcessPoolExecutor, what a task changes in an argument stays in that task."""
