@@ -35,6 +35,7 @@ from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import LogType, detect_log_type
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
+from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.serialization import serialize_failure
 from scaler.worker.agent.processor.object_cache import ObjectCache
@@ -370,7 +371,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         except BaseException as e:
             logger.exception(f"exception when processing task_id={task.taskId.hex()}:")
             task_result_type = TaskResultType.failed
-            result_bytes = serialize_failure(e)
+            result_bytes = serialize_failure(e, get_worker_info(e))
 
         self.__send_result(task.source, task.taskId, task_result_type, result_bytes)
 

@@ -18,6 +18,7 @@ from scaler.utility.exceptions import ProcessorDiedError
 from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
+from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.serialization import serialize_failure
 from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
 from scaler.worker.agent.processor_holder import ProcessorHolder
@@ -182,7 +183,9 @@ class VanillaProcessorManager(ProcessorManager):
             task_id = task.taskId
 
             result_object_id = ObjectID.generate_object_id(source)
-            result_object_bytes = serialize_failure(ProcessorDiedError(death))
+            # in a thread, as reading the installed packages can take seconds on a network drive
+            worker_info = await asyncio.to_thread(get_worker_info)
+            result_object_bytes = serialize_failure(ProcessorDiedError(death), worker_info)
 
             await self._connector_storage.set_object(result_object_id, result_object_bytes)
             await self._connector_external.send(

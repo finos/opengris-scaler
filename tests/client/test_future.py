@@ -23,7 +23,6 @@ from scaler.protocol.capnp import Task, TaskResultType
 from scaler.utility.exceptions import WorkerDiedError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.serialization import deserialize_failure
 from tests.utility.utility import logging_test_name
 
 RESULT_TIMEOUT_SECONDS = 60
@@ -347,11 +346,9 @@ class TestFuture(unittest.TestCase):
         object_buffer = Mock(spec=ObjectBuffer)
 
         def fetch_object(object_id: ObjectID, is_exception: bool, delete_after_fetch: bool) -> Future[Any]:
-            # The object storage server is not available, the serialized result is returned immediately.
-            payload = DefaultSerializer.serialize(future_result)
-
+            # The object storage server is not available, the result is returned immediately.
             fetched: Future[Any] = Future()
-            fetched.set_result(deserialize_failure(payload) if is_exception else DefaultSerializer.deserialize(payload))
+            fetched.set_result(future_result)
             return fetched
 
         object_buffer.fetch_object.side_effect = fetch_object

@@ -31,8 +31,7 @@ class SchedulerError(Exception):
 
 
 class TaskExceptionNotSerializableError(Exception):
-    """A task raised an exception that could not be pickled back to the client; the message preserves the
-    original exception's type name and string so the failure is still meaningful."""
+    """The worker cannot pickle a task's exception, or the client cannot load it. The message has its type and text."""
 
     pass
 

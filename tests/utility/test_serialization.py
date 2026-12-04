@@ -1,10 +1,15 @@
+import dataclasses
+import json
+import sys
 import threading
 import traceback
+import types
 import unittest
 
 from typing_extensions import override
 
 from scaler.utility.exceptions import TaskExceptionNotSerializableError
+from scaler.utility.metadata.worker_info import describe_worker, get_worker_info
 from scaler.utility.serialization import deserialize_failure, serialize_failure
 
 
@@ -39,6 +44,56 @@ class TestSerializeFailure(unittest.TestCase):
         assert isinstance(restored, LocallyDefinedError)
         self.assertEqual((str(restored), restored.code), ("3: boom", 3))
         self.assertEqual(traceback.extract_tb(restored.__traceback__)[-1].line, 'raise LocallyDefinedError(3, "boom")')
+
+    def test_an_exception_that_the_client_cannot_load_keeps_its_text(self) -> None:
+        """Its package may be missing on the client. The error of the task must not turn into one about the package."""
+        module = types.ModuleType("only_on_the_worker")
+        exec("class OddNumberError(Exception): pass", module.__dict__)
+        sys.modules[module.__name__] = module
+        try:
+            payload = serialize_failure(module.OddNumberError("7"), get_worker_info())
+        finally:
+            del sys.modules[module.__name__]
+
+        restored = deserialize_failure(payload)
+
+        self.assertIsInstance(restored, TaskExceptionNotSerializableError)
+        self.assertEqual(str(restored), "OddNumberError: 7 (the client cannot load this exception)")
+        self.assertIsInstance(restored.__cause__, ModuleNotFoundError)
+        self.assertTrue(hasattr(restored, "worker_info"))
+
+    def test_the_client_learns_where_the_task_failed(self) -> None:
+        """Also for a class that pickles itself, or that refuses new attributes."""
+
+        @dataclasses.dataclass(frozen=True)
+        class FrozenError(Exception):
+            code: int
+
+        worker = get_worker_info(ValueError())
+        for error in (ValueError("boom"), json.JSONDecodeError("boom", "{", 1), FrozenError(3)):
+            with self.subTest(type(error).__name__):
+                restored = deserialize_failure(serialize_failure(error, worker))
+
+                self.assertEqual(getattr(restored, "worker_info"), worker)
+                self.assertEqual(restored.__notes__, [describe_worker(worker)])
+
+    def test_the_notes_of_the_task_stay_first(self) -> None:
+        error = ValueError("boom")
+        error.add_note("for the third row")
+        worker = get_worker_info(error)
+
+        restored = deserialize_failure(serialize_failure(error, worker))
+
+        self.assertEqual(restored.__notes__, ["for the third row", describe_worker(worker)])
+
+    def test_the_error_of_a_nested_task_is_compared_with_the_outermost_client_only(self) -> None:
+        worker = dataclasses.replace(get_worker_info(), host="nested")
+        error = deserialize_failure(serialize_failure(ValueError("boom"), worker))
+        error.__notes__[0] = f"{error.__notes__[0]} (client: the worker of the outer task)"
+
+        restored = deserialize_failure(serialize_failure(error, get_worker_info(error)))
+
+        self.assertEqual(restored.__notes__, [describe_worker(worker)])
 
     def test_exception_with_broken_str_still_serializes(self) -> None:
         class BrokenStr(Exception):

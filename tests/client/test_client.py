@@ -25,6 +25,7 @@ from scaler.utility.exceptions import DisconnectedError, MissingObjects, Process
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
+from scaler.utility.network_util import get_hostname
 from scaler.worker.preload import PreloadSpecError, _parse_preload_spec, execute_preload
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
@@ -342,6 +343,19 @@ class TestClient(unittest.TestCase):
         with Client(self.address) as client:
             with self.assertRaises(ProcessorDiedError):
                 client.submit(func).result()
+
+    def test_an_error_names_the_worker_that_it_comes_from(self) -> None:
+        """Also when the task's process died, which is all that a worker of another Python version may leave."""
+
+        def die() -> None:
+            os._exit(1)
+
+        with Client(self.address) as client:
+            for error in [client.submit(int, "x").exception(), client.submit(die).exception()]:
+                assert error is not None
+                with self.subTest(type(error).__name__):
+                    self.assertEqual(getattr(error, "worker_info").host, get_hostname())
+                    self.assertTrue(error.__notes__[-1].startswith(f"Worker host {get_hostname()}, Python"))
 
     def test_non_hashable_client(self) -> None:
         def func(a: List[int]) -> List[int]:
