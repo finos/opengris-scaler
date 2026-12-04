@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from typing import Awaitable, Callable, Optional, Set
 
 from scaler.config.common.security import SecurityConfig
@@ -9,8 +8,6 @@ from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import Bytes, ConnectorSocket, IOContext
 from scaler.io.ymq.utils import run_detached, to_tls_config
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class YMQAsyncConnector(AsyncConnector):
@@ -89,7 +86,6 @@ class YMQAsyncConnector(AsyncConnector):
 
         result: Optional[BaseMessage] = deserialize(payload_data)
         if result is None:
-            logger.error(f"received unknown message: {payload_data!r}")
             return None
 
         return result

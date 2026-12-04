@@ -1,4 +1,3 @@
-import logging
 from typing import Awaitable, Callable, Optional
 
 import zmq
@@ -10,8 +9,6 @@ from scaler.io.mixins import AsyncConnector, ConnectorRemoteType
 from scaler.io.network_backends import ZMQNetworkBackend
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class ZMQAsyncConnector(AsyncConnector):
@@ -93,7 +90,6 @@ class ZMQAsyncConnector(AsyncConnector):
         payload = await self._socket.recv(copy=False)
         result: Optional[BaseMessage] = deserialize(payload.bytes)
         if result is None:
-            logger.error(f"received unknown message: {payload.bytes!r}")
             return None
 
         return result

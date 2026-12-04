@@ -1,4 +1,3 @@
-import logging
 import threading
 from typing import Optional
 
@@ -8,8 +7,6 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import ConnectorRemoteType, SyncConnector
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class ZMQSyncConnector(SyncConnector):
@@ -66,7 +63,6 @@ class ZMQSyncConnector(SyncConnector):
     def __compose_message(self, payload: bytes) -> Optional[BaseMessage]:
         result: Optional[BaseMessage] = deserialize(payload)
         if result is None:
-            logger.error(f"{self.__get_prefix()}: received unknown message: {payload!r}")
             return None
 
         return result

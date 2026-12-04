@@ -1,4 +1,3 @@
-import logging
 from typing import Optional
 
 from scaler.config.common.security import SecurityConfig
@@ -8,8 +7,6 @@ from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import Bytes, ConnectorSocket, IOContext
 from scaler.io.ymq.utils import to_tls_config
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class YMQSyncConnector(SyncConnector):
@@ -69,7 +66,6 @@ class YMQSyncConnector(SyncConnector):
     def __compose_message(self, payload: bytes) -> Optional[BaseMessage]:
         result: Optional[BaseMessage] = deserialize(payload)
         if result is None:
-            logger.error(f"received unknown message: {payload!r}")
             return None
 
         return result
