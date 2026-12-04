@@ -45,8 +45,9 @@ class TaskState(IntEnum):
     failedSchedulerFault = 9
 
 class WorkerState(IntEnum):
-    connected = 0
+    active = 0
     disconnected = 1
+    draining = 2
 
 class TaskCapability(CapnpStruct):
     name: str
@@ -134,9 +135,16 @@ class WorkerStatus(CapnpStruct):
     hostname: str
     netSentBytes: int
     netRecvBytes: int
+    state: WorkerState
 
 class WorkerManagerStatus(CapnpStruct):
     workers: Any
+
+class UnitCounts(CapnpStruct):
+    pending: int
+    active: int
+    draining: int
+    stopping: int
 
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
@@ -149,7 +157,7 @@ class ScalingManagerStatus(CapnpStruct):
         lastSeenSeconds: int
         maxTaskConcurrency: int
         capabilities: str
-        pendingWorkers: int
+        units: UnitCounts
 
     managedWorkers: Any
     workerManagerDetails: Any
@@ -241,7 +249,7 @@ class WorkerHeartbeat(BaseMessage):
     hostname: str
     netSentBytes: int
     netRecvBytes: int
-    draining: bool
+    state: WorkerState
 
 class WorkerHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
@@ -252,9 +260,7 @@ class WorkerManagerHeartbeat(BaseMessage):
     workerManagerID: WorkerManagerID
     activeTaskConcurrency: int
     assignedTasks: int
-    activeUnits: int
-    pendingUnits: int
-    drainingUnits: int
+    units: UnitCounts
 
 class WorkerManagerHeartbeatEcho(BaseMessage): ...
 

@@ -2,6 +2,7 @@
 
 using Cxx = import "/capnp/c++.capnp";
 $Cxx.namespace("scaler::protocol");
+using CommonType = import "common.capnp";
 
 struct Resource {
     cpu @0 :UInt16;   # 99.2% will be represented as 992 as integer
@@ -74,10 +75,19 @@ struct WorkerStatus {
     hostname @12 :Text;          # machine this worker runs on, so the UI can group by host
     netSentBytes @13 :UInt64;    # host-wide network counters; identical for workers sharing a host,
     netRecvBytes @14 :UInt64;    # so the UI reads them once per hostname
+    state @15 :CommonType.WorkerState;  # active or draining
 }
 
 struct WorkerManagerStatus {
     workers @0 :List(WorkerStatus);
+}
+
+# The units of a worker manager by state: a unit is a worker, or a resource that runs a child manager.
+struct UnitCounts {
+    pending @0 :UInt32;   # created, no heartbeat yet
+    active @1 :UInt32;    # takes new tasks
+    draining @2 :UInt32;  # finishes its running tasks, takes no new one
+    stopping @3 :UInt32;  # being destroyed; a failed destroy retries
 }
 
 struct ScalingManagerStatus {
@@ -95,9 +105,7 @@ struct ScalingManagerStatus {
         lastSeenSeconds @2 :UInt16;
         maxTaskConcurrency @3 :UInt32;
         capabilities @4 :Text;
-        # Workers the scheduler has requested but that have not yet connected.
-        # Computed each tick as max(0, total_requested - connected_count).
-        pendingWorkers @5 :UInt32;
+        units @5 :UnitCounts;  # as the manager reports them
     }
 }
 
