@@ -98,7 +98,7 @@ class OTLPReceiver:
 
     def logs_with_event(self, event_name: str) -> List[ReceivedLog]:
         with self._lock:
-            return [log for log in self.logs if log.attributes.get("event.name") == event_name]
+            return [log for log in self.logs if log.record.event_name == event_name]
 
     def __receive_traces(self, body: bytes, user_agent: str) -> None:
         request = ExportTraceServiceRequest.FromString(body)
