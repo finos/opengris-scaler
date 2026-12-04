@@ -1,8 +1,13 @@
 import asyncio
 import unittest
 from typing import Dict, List, Set
+from unittest import mock
 from unittest.mock import patch
 
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
 from typing_extensions import override
 
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
@@ -96,6 +101,21 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
             drain_timeout_seconds=drain_timeout_seconds,
             restart_backoff_seconds=RESTART_BACKOFF_SECONDS,
         )
+
+    def __record_spans(self) -> InMemorySpanExporter:
+        """Route the controller's spans to an in-memory exporter, and give the test a tracer for parent spans."""
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        self.decision_tracer = provider.get_tracer(__name__)
+        patcher = mock.patch.object(unit_controller, "tracer", provider.get_tracer(unit_controller.__name__))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return exporter
+
+    @staticmethod
+    def __spans_named(exporter: InMemorySpanExporter, name: str) -> List[ReadableSpan]:
+        return [span for span in exporter.get_finished_spans() if span.name == name]
 
     async def __tick(self, controller: UnitController) -> None:
         """Run one routine, then let the provisioner calls it started finish."""
@@ -448,6 +468,150 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         await self.__tick(self.controller)
         self.assertEqual(self.controller._units, {})
         self.assertEqual(len(self.provisioner.destroyed), 1)
+
+    async def test_a_shed_units_destroy_span_starts_its_own_trace_linked_to_the_scale_down_decision(self) -> None:
+        exporter = self.__record_spans()
+        (unit_id,) = await self.__active_units(1)
+
+        with self.decision_tracer.start_as_current_span("decision") as decision:
+            self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+        self.controller.on_unit_disconnect(unit_id)  # the drain finished
+        await self.__tick(self.controller)
+
+        (destroy,) = self.__spans_named(exporter, "scaler.worker_manager.destroy_unit")
+        assert destroy.attributes is not None
+        self.assertEqual(destroy.attributes["scaler.unit.id"], unit_id)
+        self.assertIsNone(destroy.parent)
+        self.assertEqual([link.context for link in destroy.links], [decision.get_span_context()])
+        self.assertEqual(destroy.status.status_code, StatusCode.UNSET)
+
+    async def test_a_drain_is_a_span_linked_to_the_scale_down_decision_until_the_unit_disconnects(self) -> None:
+        """Between shedding a unit and destroying it, the drain is its own span, ending OK once the unit drained."""
+        exporter = self.__record_spans()
+        (unit_id,) = await self.__active_units(1)
+
+        with self.decision_tracer.start_as_current_span("decision") as decision:
+            self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__spans_named(exporter, "scaler.worker_manager.drain_unit"), [])
+
+        self.controller.on_unit_disconnect(unit_id)  # the drain finished
+        (drain,) = self.__spans_named(exporter, "scaler.worker_manager.drain_unit")
+        assert drain.attributes is not None
+        self.assertEqual(drain.attributes["scaler.unit.id"], unit_id)
+        self.assertIsNone(drain.parent)
+        self.assertEqual([link.context for link in drain.links], [decision.get_span_context()])
+        self.assertEqual(drain.status.status_code, StatusCode.UNSET)
+
+    async def test_a_drain_past_its_deadline_ends_its_span_with_an_error(self) -> None:
+        self.controller = self.__make_controller(self.provisioner, drain_timeout_seconds=ZERO_DRAIN_TIMEOUT_SECONDS)
+        exporter = self.__record_spans()
+        await self.__active_units(1)
+
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+        await self.__tick(self.controller)
+
+        (drain,) = self.__spans_named(exporter, "scaler.worker_manager.drain_unit")
+        self.assertEqual(drain.status.status_code, StatusCode.ERROR)
+        assert drain.status.description is not None
+        self.assertIn("did not drain", drain.status.description)
+
+    async def test_a_shutdown_drain_has_no_link_to_the_last_scaling_decision(self) -> None:
+        """The shutdown, not the decision that last set the desired concurrency, is why the unit drains."""
+        exporter = self.__record_spans()
+        with self.decision_tracer.start_as_current_span("decision"):
+            (unit_id,) = await self.__active_units(1)
+
+        self.controller.begin_shutdown()
+        await self.__tick(self.controller)
+        self.controller.on_unit_disconnect(unit_id)  # the drain finished
+        await self.__tick(self.controller)
+
+        (drain,) = self.__spans_named(exporter, "scaler.worker_manager.drain_unit")
+        (destroy,) = self.__spans_named(exporter, "scaler.worker_manager.destroy_unit")
+        self.assertEqual(list(drain.links), [])
+        self.assertEqual(list(destroy.links), [])
+
+    async def test_a_lost_units_destroy_span_starts_its_own_trace_with_no_link(self) -> None:
+        exporter = self.__record_spans()
+        with self.decision_tracer.start_as_current_span("decision"):
+            (unit_id,) = await self.__active_units(1)
+
+        self.controller.on_unit_disconnect(unit_id)
+        await self.__tick(self.controller)
+
+        (destroy,) = self.__spans_named(exporter, "scaler.worker_manager.destroy_unit")
+        self.assertIsNone(destroy.parent)
+        self.assertEqual(list(destroy.links), [])
+
+    async def test_create_spans_start_their_own_traces_linked_to_the_decision_they_reconcile_toward(self) -> None:
+        """A scale-up's create and the later replacement of its lost unit each get a trace, both linked to it."""
+        exporter = self.__record_spans()
+        with self.decision_tracer.start_as_current_span("decision") as decision:
+            (unit_id,) = await self.__active_units(1)
+
+        self.controller.on_unit_disconnect(unit_id)
+        await self.__tick(self.controller)
+        self.controller._create_not_before = 0  # skip the crash-loop backoff
+        await self.__tick(self.controller)
+        self.__heartbeat_all(self.controller, self.provisioner)
+
+        first, replacement = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        for create in (first, replacement):
+            self.assertIsNone(create.parent)
+            self.assertEqual([link.context for link in create.links], [decision.get_span_context()])
+        assert first.context is not None and replacement.context is not None
+        self.assertNotEqual(first.context.trace_id, replacement.context.trace_id)
+
+    async def test_each_destroy_attempt_is_a_span_and_a_failed_one_records_the_error(self) -> None:
+        exporter = self.__record_spans()
+        (unit_id,) = await self.__active_units(1)
+
+        self.provisioner.fail_destroys = True
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+        self.controller.on_unit_disconnect(unit_id)  # the drain finished
+        await self.__tick(self.controller)
+        self.provisioner.fail_destroys = False
+        await self.__tick(self.controller)
+
+        failed, succeeded = self.__spans_named(exporter, "scaler.worker_manager.destroy_unit")
+        self.assertEqual(failed.status.status_code, StatusCode.ERROR)
+        self.assertEqual([event.name for event in failed.events], ["exception"])
+        self.assertEqual(succeeded.status.status_code, StatusCode.UNSET)
+        self.assertEqual(failed.parent, succeeded.parent)
+
+    async def test_a_create_span_lasts_until_the_units_first_heartbeat(self) -> None:
+        exporter = self.__record_spans()
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__spans_named(exporter, "scaler.worker_manager.create_unit"), [])
+
+        self.__heartbeat_all(self.controller, self.provisioner)
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.UNSET)
+
+    async def test_a_failed_create_ends_its_span_with_the_error(self) -> None:
+        exporter = self.__record_spans()
+        self.provisioner.fail_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.ERROR)
+        self.assertEqual([event.name for event in create.events], ["exception"])
+
+    async def test_a_unit_that_never_reports_ends_its_create_span_with_an_error(self) -> None:
+        exporter = self.__record_spans()
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (unit_id,) = self.controller._units
+
+        self.controller.on_unit_disconnect(unit_id)
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.ERROR)
 
     async def test_status_counts_a_unit_whose_destroy_fails_as_stopping(self) -> None:
         """A unit the provisioner fails to destroy still shows in the status, so the manager never reads as empty."""

@@ -3,7 +3,7 @@ import dataclasses
 import logging
 from typing import Callable, Optional
 
-from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET
+from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET, RELAY_SEND_INTERVAL_SECONDS
 from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig
@@ -23,6 +23,7 @@ from scaler.protocol.capnp import (
     TaskCancelConfirm,
     TaskLog,
     TaskResult,
+    TelemetryBatch,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -38,11 +39,14 @@ from scaler.scheduler.controllers.object_controller import VanillaObjectControll
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
+from scaler.scheduler.metrics import EventLoopLagMonitor
 from scaler.scheduler.policies.utility import create_policies
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.exceptions import ClientShutdownException, ObjectStorageException
 from scaler.utility.identifiers import ClientID, WorkerID
 from scaler.utility.network_util import OS_PICKED_PORT, resolve_port_zero
+from scaler.utility.telemetry import is_export_configured
+from scaler.utility.telemetry_forwarder import TelemetryForwarder
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +92,10 @@ class Scheduler:
             config_controller=self._config_controller, allocation_policy=self._allocation_policy
         )
         self._information_controller = VanillaInformationController(config_controller=self._config_controller)
+        self._event_loop_lag_monitor = EventLoopLagMonitor()
+        self._telemetry_forwarder = TelemetryForwarder()
+        # until the object storage server answers that it exports by itself, or not at all
+        self._object_storage_relays = True
         self._worker_manager_controller = WorkerManagerController(
             config_controller=self._config_controller, scaling_policy=self._scaling_policy
         )
@@ -240,6 +248,10 @@ class Scheduler:
             await self._task_controller.on_task_result(WorkerID(source), message)
             return
 
+        if isinstance(message, TelemetryBatch):
+            self._telemetry_forwarder.forward(message)
+            return
+
         if isinstance(message, TaskLog):
             client = self._client_manager.get_client_id(message.taskId)
             if client is not None:
@@ -278,6 +290,24 @@ class Scheduler:
             return
 
         logger.error(f"{self.__class__.__name__}: unknown message from {source=}: {message}")
+
+    async def __relay_object_storage_telemetry(self) -> None:
+        """Forward the telemetry the object storage server buffered; the first pull makes it start recording."""
+        if not self._object_storage_relays:
+            return
+
+        # no timeout: the server empties its buffer when it handles the pull, so a late reply is the only copy
+        try:
+            answer = await self._connector_storage.take_telemetry()
+        except ObjectStorageException:
+            return
+
+        for batch in answer.batches:
+            self._telemetry_forwarder.forward(batch)
+
+        if not answer.relays:
+            self._object_storage_relays = False
+            logger.info("the object storage server does not relay its telemetry: no longer pulling it")
 
     async def get_loops(self, on_ready: Optional[Callable[[BoundSchedulerAddresses], None]] = None) -> None:
         await self.__initialize_network()
@@ -318,7 +348,14 @@ class Scheduler:
                 self._config_controller.get_config("status_report_interval_seconds"),
                 swallow_routine_errors=True,
             ),
+            create_async_loop_routine(self._event_loop_lag_monitor.routine, 0, swallow_routine_errors=True),
         ]
+        if is_export_configured():
+            loops.append(
+                create_async_loop_routine(
+                    self.__relay_object_storage_telemetry, RELAY_SEND_INTERVAL_SECONDS, swallow_routine_errors=True
+                )
+            )
 
         loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
         try:
@@ -339,6 +376,8 @@ class Scheduler:
             loop_task.cancel()
         await asyncio.gather(*loop_tasks, return_exceptions=True)
 
+        self._task_controller.end_task_spans()
+        self._telemetry_forwarder.stop()
         self._binder.destroy()
         self._binder_monitor.destroy()
         self._connector_storage.destroy()

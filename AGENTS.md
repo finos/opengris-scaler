@@ -26,7 +26,7 @@ examples/                runnable examples, executed by CI
 The devcontainer (`REMOTE_CONTAINERS=true`) ships the third-party C++ libraries. Elsewhere, build them once:
 
 ```bash
-for library in capnp libuv openssl; do
+for library in capnp libuv openssl zlib abseil protobuf curl nlohmann_json opentelemetry_cpp; do
     ./scripts/library_tool.sh $library download
     ./scripts/library_tool.sh $library compile
     ./scripts/library_tool.sh $library install
@@ -119,6 +119,7 @@ python -m pytest -n auto tests
 ### Python
 
 - Type hints on every parameter and return value.
+- Annotations name types directly, never as strings: define a type before its first use, and a module that cannot takes `from __future__ import annotations`.
 - Naming:
   - Classes: `PascalCase`, acronyms fully capitalized (`HTTPRequest`, not `HttpRequest`)
   - Functions and methods: `snake_case`

@@ -4,10 +4,15 @@ import time
 from types import MappingProxyType
 from typing import Dict, List, Mapping
 
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
+from opentelemetry.util.types import AttributeValue
+
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
     ScalingManagerStatus,
+    TraceContext,
     UnitCounts,
     UnitShutdown,
     WorkerHeartbeat,
@@ -26,8 +31,17 @@ from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.semantic_conventions import (
+    DESIRED_TASK_CONCURRENCY_ATTRIBUTE,
+    PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE,
+    SCHEDULER_SCALING_DECISION_SPAN,
+    WORKER_MANAGER_ID_ATTRIBUTE,
+)
+from scaler.utility.telemetry import empty_trace_context, inject_trace_context, is_export_configured
 
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
 
 UINT16_MAX = 2**16 - 1
 
@@ -40,6 +54,7 @@ class _WorkerManagerHolder:
     capabilities: Dict[str, int]
     max_task_concurrency: int  # NO_LIMIT = unlimited
     units: UnitCounts
+    last_desired_total: int = 0
 
 
 class WorkerManagerController(Looper, Reporter):
@@ -99,7 +114,9 @@ class WorkerManagerController(Looper, Reporter):
             holder.max_task_concurrency = heartbeat.maxTaskConcurrency
             holder.units = heartbeat.units
 
-        await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
+        await self._binder.send(
+            source, WorkerManagerHeartbeatEcho(forwardsTelemetry=is_export_configured()), detached=True
+        )
 
         if self._shutting_down:
             # Every heartbeat, not once: a manager that connects during the shutdown must drain too.
@@ -110,8 +127,13 @@ class WorkerManagerController(Looper, Reporter):
 
         commands = self._scaling_policy.get_scaling_commands(worker_manager_id=manager_id, cluster_state=cluster_state)
 
+        desired_total = _sum_desired_for_manager(commands, capabilities)
+        trace_context = self.__trace_scaling_decision(manager_id, holder.last_desired_total, desired_total)
         for command in commands:
+            command.traceContext = trace_context
             await self._send_command(source, command)
+
+        holder.last_desired_total = desired_total
 
     async def begin_shutdown(self) -> None:
         """Drain every worker manager, then quit. The scheduler stays up to cancel the queued tasks of draining
@@ -135,6 +157,26 @@ class WorkerManagerController(Looper, Reporter):
     def _quit_if_shut_down(self) -> None:
         if self._shutting_down and not self._managers:
             raise ClientShutdownException("every worker manager is gone, quitting")
+
+    def __trace_scaling_decision(
+        self, worker_manager_id: WorkerManagerID, previous_total: int, desired_total: int
+    ) -> TraceContext:
+        """A span for a change of a manager's desired concurrency; the manager's unit creates and destroys link to it.
+
+        Commands repeat on every manager heartbeat, so an unchanged desired concurrency starts no span.
+        """
+        if desired_total == previous_total:
+            return empty_trace_context()
+
+        attributes: Dict[str, AttributeValue] = {
+            WORKER_MANAGER_ID_ATTRIBUTE: worker_manager_id.decode(errors="replace"),
+            DESIRED_TASK_CONCURRENCY_ATTRIBUTE: desired_total,
+            PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE: previous_total,
+        }
+        with tracer.start_as_current_span(
+            SCHEDULER_SCALING_DECISION_SPAN, kind=SpanKind.PRODUCER, attributes=attributes
+        ):
+            return inject_trace_context()
 
     def get_status(self) -> ScalingManagerStatus:
         managed_workers = self.get_managed_workers()
@@ -210,3 +252,19 @@ class WorkerManagerController(Looper, Reporter):
 
         del self._source_to_manager[holder.source]
         logger.info(f"{manager_id!r} disconnected")
+
+
+def _sum_desired_for_manager(commands: List[WorkerManagerCommand], manager_capabilities: Dict[str, int]) -> int:
+    """Sum taskConcurrency across requests whose capability set is a subset of the manager's capabilities.
+
+    Mirrors the rule the worker manager itself applies to translate the declarative command into a
+    concrete worker count. An empty capability set on a request acts as a wildcard.
+    """
+    manager_items = manager_capabilities.items()
+    total = 0
+    for command in commands:
+        for request in getattr(command, "setDesiredTaskConcurrencyRequests", ()):
+            req_caps = capabilities_to_dict(request.capabilities)
+            if req_caps.items() <= manager_items:
+                total += request.taskConcurrency
+    return total

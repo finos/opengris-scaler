@@ -1,15 +1,37 @@
 import asyncio
 import dataclasses
 import enum
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
+
+from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 
 from scaler.io.mixins import AsyncConnector
-from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType, TaskResult
+from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType, TaskResult, TaskResultType
 from scaler.utility.identifiers import TaskID
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.mixins import Looper
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
+from scaler.utility.semantic_conventions import (
+    TASK_ID_ATTRIBUTE,
+    WORKER_EXITED_EVENT,
+    WORKER_QUEUED_SPAN,
+    WORKER_TASK_CANCELED_EVENT,
+    WORKER_TASK_SPAN,
+    WORKER_TASK_SUSPENDED_EVENT,
+)
+from scaler.utility.telemetry import extract_trace_context, inject_trace_context
 from scaler.worker.agent.mixins import ProcessorManager, TaskManager
+
+tracer = trace.get_tracer(__name__)
+
+
+RESULT_STATUS: Dict[TaskResultType, StatusCode] = {
+    TaskResultType.success: StatusCode.OK,
+    TaskResultType.failed: StatusCode.ERROR,
+    TaskResultType.failedWorkerDied: StatusCode.ERROR,
+}
 
 
 class _TaskState(enum.Enum):
@@ -23,6 +45,9 @@ class _TaskEntry:
     task: Task
     priority: int  # higher runs first
     state: _TaskState
+    # the worker task span's context, with the client's baggage, from receipt to the result or cancel sent back
+    context: Context
+    queued_span: Optional[Span] = None  # open while the task waits in a queue for a processor
 
 
 class _TaskTable:
@@ -47,6 +72,9 @@ class _TaskTable:
     def get(self, task_id: TaskID) -> Optional[_TaskEntry]:
         return self._entries.get(task_id)
 
+    def entries(self) -> List[_TaskEntry]:
+        return list(self._entries.values())
+
     def waiting_count(self) -> int:
         return len(self._waiting_task_ids)
 
@@ -56,8 +84,8 @@ class _TaskTable:
     def is_draining(self) -> bool:
         return self._draining
 
-    def add(self, task: Task, priority: int) -> _TaskEntry:
-        entry = _TaskEntry(task=task, priority=priority, state=_TaskState.WAITING)
+    def add(self, task: Task, priority: int, context: Context) -> _TaskEntry:
+        entry = _TaskEntry(task=task, priority=priority, state=_TaskState.WAITING, context=context)
         self._entries[task.taskId] = entry
         self.__add_to_queue(entry)
         return entry
@@ -128,7 +156,19 @@ class VanillaTaskManager(Looper, TaskManager):
         self._processor_manager = processor_manager
 
     async def on_task_new(self, task: Task) -> None:
-        entry = self._tasks.add(task, self.__get_task_priority(task))
+        parent_context = extract_trace_context(task.traceContext)
+        span = tracer.start_span(
+            WORKER_TASK_SPAN,
+            context=parent_context,
+            kind=SpanKind.CONSUMER,
+            attributes={TASK_ID_ATTRIBUTE: task.taskId.hex()},
+        )
+        task_context = trace.set_span_in_context(span, parent_context)
+        # the processor nests under this span, and receives the client's baggage with it
+        task.traceContext = inject_trace_context(task_context)
+
+        entry = self._tasks.add(task, self.__get_task_priority(task), task_context)
+        self.__start_queued_span(entry)
 
         await self.__suspend_if_priority_is_higher(entry)
 
@@ -149,6 +189,7 @@ class VanillaTaskManager(Looper, TaskManager):
         if entry.state != _TaskState.WAITING:
             await self._processor_manager.on_cancel_task(task_id)
 
+        self.__end_spans(entry, StatusCode.UNSET, WORKER_TASK_CANCELED_EVENT)
         await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.canceled)
         self.__notify_if_drained()
 
@@ -157,12 +198,19 @@ class VanillaTaskManager(Looper, TaskManager):
         entry = self._tasks.get(result.taskId)
         assert entry is not None, f"result for a task this worker does not hold: {result.taskId!r}"
         self._tasks.remove(entry)
-
+        self.__end_spans(
+            entry, RESULT_STATUS.get(result.resultType, StatusCode.UNSET), TaskResultType(result.resultType).name
+        )
         await self._connector_external.send(result, detached=True)
         self.__notify_if_drained()
 
     async def routine(self) -> None:
         await self.__processing_task()
+
+    def end_task_spans(self) -> None:
+        """End the span of every task still held, as the worker exits without sending their results."""
+        for entry in self._tasks.entries():
+            self.__end_spans(entry, StatusCode.ERROR, WORKER_EXITED_EVENT)
 
     def get_queued_size(self) -> int:
         return self._tasks.waiting_count()
@@ -185,6 +233,7 @@ class VanillaTaskManager(Looper, TaskManager):
         entry = await self._tasks.wait_for_next()
         resume = entry.state == _TaskState.SUSPENDED
         self._tasks.set_state(entry, _TaskState.RUNNING)
+        self.__end_queued_span(entry)
 
         if resume:
             await self._processor_manager.on_resume_task(entry.task.taskId)
@@ -204,13 +253,32 @@ class VanillaTaskManager(Looper, TaskManager):
             return
 
         self._tasks.set_state(running, _TaskState.SUSPENDED)
-
+        self.__start_queued_span(running)
+        trace.get_current_span(running.context).add_event(WORKER_TASK_SUSPENDED_EVENT)
         await self._processor_manager.on_suspend_task(current_task.taskId)
 
     async def __send_cancel_confirm(self, task_id: TaskID, cancel_confirm_type: TaskCancelConfirmType) -> None:
         await self._connector_external.send(
             TaskCancelConfirm(taskId=task_id, cancelConfirmType=cancel_confirm_type), detached=True
         )
+
+    @staticmethod
+    def __start_queued_span(entry: _TaskEntry) -> None:
+        entry.queued_span = tracer.start_span(WORKER_QUEUED_SPAN, context=entry.context)
+
+    @staticmethod
+    def __end_queued_span(entry: _TaskEntry) -> None:
+        if entry.queued_span is not None:
+            entry.queued_span.end()
+            entry.queued_span = None
+
+    @staticmethod
+    def __end_spans(entry: _TaskEntry, status: StatusCode, outcome: str) -> None:
+        VanillaTaskManager.__end_queued_span(entry)
+        span = trace.get_current_span(entry.context)
+        span.add_event(outcome)
+        span.set_status(Status(status))
+        span.end()
 
     @staticmethod
     def __get_task_priority(task: Task) -> int:

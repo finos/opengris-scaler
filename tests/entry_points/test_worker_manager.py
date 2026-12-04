@@ -1,5 +1,6 @@
 import dataclasses
 import importlib.util
+import os
 import unittest
 from typing import Optional
 from unittest.mock import mock_open, patch
@@ -807,6 +808,74 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
 
         mock_mgr.assert_called_once()
         mock_mgr.return_value.run.assert_called_once()
+
+
+_ECS_BASE_ARGV = [
+    "tcp://127.0.0.1:6378",
+    "--worker-manager-id",
+    "wm-test",
+    "--children-address",
+    "tcp://203.0.113.10:6390",
+    "--ecs-subnets",
+    "subnet-0abc123",
+    "--python-version",
+    "3.12",
+    "--requirements-txt",
+    "tomli\nopengris-scaler[otel]\n",
+]
+
+
+class TestECSWorkerManagerConfig(unittest.TestCase):
+    """Tests that ECSWorkerManagerConfig takes its requirements the way the other cloud worker managers do."""
+
+    def test_python_worker_environment_parsed(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
+        self.assertEqual(config.python_worker_environment.python_version, "3.12")
+        self.assertEqual(config.python_worker_environment.requirements_txt, "tomli\nopengris-scaler[otel]\n")
+
+    def test_missing_requirements_txt_raises(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+
+        argv = _ECS_BASE_ARGV[: _ECS_BASE_ARGV.index("--requirements-txt")]
+        with self.assertRaisesRegex(ValueError, "--requirements-txt"):
+            ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+    def test_missing_python_version_raises(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+
+        argv = [arg for arg in _ECS_BASE_ARGV if arg not in ("--python-version", "3.12")]
+        with self.assertRaisesRegex(ValueError, "--python-version"):
+            ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+    def test_telemetry_check_accepts_otel_extra_after_other_requirements(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
+        with (
+            patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
+            patch("scaler.worker_manager.cloud.aws_ecs.worker_manager.boto3"),
+        ):
+            ECSWorkerProvisioner(config, children_address)
+
+    def test_telemetry_check_rejects_requirements_without_otel_extra(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+
+        argv = [*_ECS_BASE_ARGV[:-1], "tomli\nopengris-scaler\n"]
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
+        with (
+            patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
+            patch("scaler.worker_manager.cloud.aws_ecs.worker_manager.boto3"),
+            self.assertRaisesRegex(ValueError, "opengris-scaler\\[otel\\]"),
+        ):
+            ECSWorkerProvisioner(config, children_address)
 
 
 class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):

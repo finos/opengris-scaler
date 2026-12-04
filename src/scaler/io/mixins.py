@@ -10,7 +10,7 @@ from typing_extensions import override
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
-from scaler.protocol.capnp import BaseMessage, BinderStatus
+from scaler.protocol.capnp import BaseMessage, BinderStatus, TelemetryBatchList
 from scaler.utility.identifiers import ObjectID
 from scaler.utility.mixins import Looper, Reporter
 
@@ -267,6 +267,10 @@ class AsyncObjectStorageConnector(Looper, metaclass=abc.ABCMeta):
 
     @abc.abstractmethod
     async def info_get_total(self) -> ObjectStorageTotals:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    async def take_telemetry(self) -> TelemetryBatchList:
         raise NotImplementedError()
 
 

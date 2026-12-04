@@ -5,9 +5,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 from typing_extensions import override
 
-from scaler.protocol.capnp import Task, TaskCancel
+from scaler.protocol.capnp import Task, TaskCancel, TaskResultType
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
+from scaler.utility.telemetry import empty_trace_context
 from scaler.worker.agent.task_manager import VanillaTaskManager
 
 TASK_TIMEOUT_SECONDS = 10
@@ -25,6 +26,7 @@ def _task(name: str, priority: int = LOW_PRIORITY) -> Task:
         funcObjectId=b"",
         functionArgs=[],
         capabilities={},
+        traceContext=empty_trace_context(),
     )
 
 
@@ -105,7 +107,7 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
             self.on_drained.assert_not_called()
 
         self.connector.send.side_effect = check_not_drained
-        await self.task_manager.on_task_result(MagicMock(taskId=running.taskId))
+        await self.task_manager.on_task_result(MagicMock(taskId=running.taskId, resultType=TaskResultType.success))
         self.connector.send.assert_called_once()
         self.on_drained.assert_called_once_with()
 

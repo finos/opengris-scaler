@@ -21,6 +21,7 @@ dependencies = [
     "argcomplete",
     "bidict",
     "cloudpickle",
+    "opentelemetry-api>=1.45",
     "psutil==7.2.2; sys_platform != 'emscripten'",
     "sortedcontainers==2.4.0",
     "tblib",
@@ -51,12 +52,19 @@ orb = [
 oci = [
     "oci==2.185.1",
 ]
+otel = [
+    "opentelemetry-sdk>=1.45",
+    "opentelemetry-exporter-otlp-proto-http>=1.45",
+    "opentelemetry-instrumentation-botocore>=0.66b0",
+    "opentelemetry-instrumentation-logging>=0.66b0",
+]
 all = [
     "opengris-scaler[aws]",
     # graphblas need compile on 3.14, and this python condition prevents up from building 3.14 wheel, comment it out for now
     # "opengris-scaler[graphblas]; python_version <= '3.13'",
     "opengris-scaler[orb]",
     "opengris-scaler[oci]",
+    "opengris-scaler[otel]",
     "opengris-scaler[uvloop]",
 ]
 
@@ -202,6 +210,24 @@ source /opt/rh/gcc-toolset-14/enable; \
 ./scripts/library_tool.sh openssl download; \
 ./scripts/library_tool.sh openssl compile; \
 ./scripts/library_tool.sh openssl install; \
+./scripts/library_tool.sh zlib download; \
+./scripts/library_tool.sh zlib compile; \
+./scripts/library_tool.sh zlib install; \
+./scripts/library_tool.sh abseil download; \
+./scripts/library_tool.sh abseil compile; \
+./scripts/library_tool.sh abseil install; \
+./scripts/library_tool.sh protobuf download; \
+./scripts/library_tool.sh protobuf compile; \
+./scripts/library_tool.sh protobuf install; \
+./scripts/library_tool.sh curl download; \
+./scripts/library_tool.sh curl compile; \
+./scripts/library_tool.sh curl install; \
+./scripts/library_tool.sh nlohmann_json download; \
+./scripts/library_tool.sh nlohmann_json compile; \
+./scripts/library_tool.sh nlohmann_json install; \
+./scripts/library_tool.sh opentelemetry_cpp download; \
+./scripts/library_tool.sh opentelemetry_cpp compile; \
+./scripts/library_tool.sh opentelemetry_cpp install; \
 echo "/usr/local/lib" > /etc/ld.so.conf.d/local.conf; \
 ldconfig;
 """
@@ -220,6 +246,24 @@ apk add cmake g++ make perl; \
 ./scripts/library_tool.sh openssl download; \
 ./scripts/library_tool.sh openssl compile; \
 ./scripts/library_tool.sh openssl install; \
+./scripts/library_tool.sh zlib download; \
+./scripts/library_tool.sh zlib compile; \
+./scripts/library_tool.sh zlib install; \
+./scripts/library_tool.sh abseil download; \
+./scripts/library_tool.sh abseil compile; \
+./scripts/library_tool.sh abseil install; \
+./scripts/library_tool.sh protobuf download; \
+./scripts/library_tool.sh protobuf compile; \
+./scripts/library_tool.sh protobuf install; \
+./scripts/library_tool.sh curl download; \
+./scripts/library_tool.sh curl compile; \
+./scripts/library_tool.sh curl install; \
+./scripts/library_tool.sh nlohmann_json download; \
+./scripts/library_tool.sh nlohmann_json compile; \
+./scripts/library_tool.sh nlohmann_json install; \
+./scripts/library_tool.sh opentelemetry_cpp download; \
+./scripts/library_tool.sh opentelemetry_cpp compile; \
+./scripts/library_tool.sh opentelemetry_cpp install; \
 ldconfig /usr/local/lib;
 """
 
@@ -237,6 +281,24 @@ set -ex && \
 ./scripts/library_tool.sh openssl download; \
 ./scripts/library_tool.sh openssl compile --prefix="$CMAKE_PREFIX_PATH"; \
 ./scripts/library_tool.sh openssl install --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh zlib download; \
+./scripts/library_tool.sh zlib compile --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh zlib install --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh abseil download; \
+./scripts/library_tool.sh abseil compile --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh abseil install --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh protobuf download; \
+./scripts/library_tool.sh protobuf compile --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh protobuf install --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh curl download; \
+./scripts/library_tool.sh curl compile --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh curl install --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh nlohmann_json download; \
+./scripts/library_tool.sh nlohmann_json compile --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh nlohmann_json install --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh opentelemetry_cpp download; \
+./scripts/library_tool.sh opentelemetry_cpp compile --prefix="$CMAKE_PREFIX_PATH"; \
+./scripts/library_tool.sh opentelemetry_cpp install --prefix="$CMAKE_PREFIX_PATH"; \
 """
 
 [tool.cibuildwheel.windows]

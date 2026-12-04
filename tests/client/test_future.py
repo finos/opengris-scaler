@@ -4,9 +4,14 @@ import time
 import unittest
 from concurrent.futures import CancelledError, Future, InvalidStateError, TimeoutError, as_completed
 from threading import Event
-from typing import Any, Tuple
+from typing import Any, List, Tuple
 from unittest.mock import Mock
 
+from opentelemetry import trace
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import Span, StatusCode
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
@@ -306,8 +311,83 @@ class TestFuture(unittest.TestCase):
             serializer=DefaultSerializer(),
             connector_agent=connector_agent,
             object_buffer=object_buffer,
+            span=trace.INVALID_SPAN,
         )
 
         future.set_running_or_notify_cancel()
 
         return client_id, future, connector_agent, object_buffer
+
+
+class TestFutureSpan(unittest.TestCase):
+    """A future ends the span it carries once, when the client learns the task's outcome."""
+
+    @override
+    def setUp(self) -> None:
+        self.exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(self.exporter))
+        self.tracer = provider.get_tracer(__name__)
+
+    def test_the_span_ends_when_the_result_is_ready_before_a_delayed_result_is_fetched(self) -> None:
+        future, object_buffer = self.__future(is_delayed=True)
+        future.set_result_ready(ObjectID.generate_object_id(ClientID.generate_client_id()), TaskResultType.success)
+
+        (span,) = self.__finished()
+        self.assertEqual(span.status.status_code, StatusCode.OK)
+        object_buffer.fetch_object.assert_not_called()
+
+    def test_a_failed_task_ends_the_span_with_an_error_once(self) -> None:
+        future, object_buffer = self.__future(is_delayed=False)
+        fetched: Future[Any] = Future()
+        object_buffer.fetch_object.return_value = fetched
+        future.set_result_ready(ObjectID.generate_object_id(ClientID.generate_client_id()), TaskResultType.failed)
+        fetched.set_result(ValueError("task failed"))
+
+        (span,) = self.__finished()
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+
+    def test_a_worker_death_ends_the_span_with_an_error(self) -> None:
+        future, _ = self.__future(is_delayed=False)
+        future.set_exception(WorkerDiedError("worker died"))
+
+        (span,) = self.__finished()
+        self.assertEqual(span.status.status_code, StatusCode.ERROR)
+
+    def test_a_cancel_ends_the_span_without_an_error(self) -> None:
+        future, _ = self.__future(is_delayed=False)
+        future.set_canceled()
+        future.force_set_canceled()
+
+        (span,) = self.__finished()
+        self.assertEqual(span.status.status_code, StatusCode.UNSET)
+
+    def test_the_span_stays_open_while_the_task_runs(self) -> None:
+        self.__future(is_delayed=False)
+        self.assertEqual(self.__finished(), [])
+
+    def __finished(self) -> List[ReadableSpan]:
+        return list(self.exporter.get_finished_spans())
+
+    def __future(self, is_delayed: bool) -> Tuple[ScalerFuture, Mock]:
+        client_id = ClientID.generate_client_id()
+        object_buffer = Mock(spec=ObjectBuffer)
+        span: Span = self.tracer.start_span("task")
+        future = ScalerFuture(
+            task=Task(
+                taskId=TaskID.generate_task_id(),
+                source=client_id,
+                metadata=b"",
+                funcObjectId=ObjectID.generate_object_id(client_id),
+                functionArgs=[],
+                capabilities={},
+            ),
+            is_delayed=is_delayed,
+            group_task_id=None,
+            serializer=DefaultSerializer(),
+            connector_agent=Mock(spec=SyncConnector),
+            object_buffer=object_buffer,
+            span=span,
+        )
+        future.set_running_or_notify_cancel()
+        return future, object_buffer
