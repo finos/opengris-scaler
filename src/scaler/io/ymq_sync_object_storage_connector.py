@@ -1,5 +1,5 @@
 from threading import Lock
-from typing import Iterable, NoReturn, Optional
+from typing import Iterable, NoReturn, Optional, Tuple
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
@@ -22,8 +22,8 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
         identity: bytes,
         address: AddressConfig,
         security_config: Optional[SecurityConfig] = None,
-    ):
-        self._ymq_context = context
+    ) -> None:
+        self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address = address
 
@@ -36,10 +36,10 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         with self._socket_lock:
             if self._socket is None:
                 return
@@ -53,7 +53,7 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
     def address(self) -> AddressConfig:
         return self._address
 
-    def set_object(self, object_id: ObjectID, payload: bytes):
+    def set_object(self, object_id: ObjectID, payload: bytes) -> None:
         """
         Sets the object's payload on the object storage server.
         """
@@ -118,19 +118,19 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
         self.__ensure_response_type(response_header, [ObjectResponseHeader.ObjectResponseType.duplicateOK])
         self.__ensure_empty_payload(response_payload)
 
-    def __ensure_is_connected(self):
+    def __ensure_is_connected(self) -> None:
         if self._socket is None:
             raise ObjectStorageException("connector is closed.")
 
     @staticmethod
     def __ensure_response_type(
         header: ObjectResponseHeader, valid_response_types: Iterable[ObjectResponseHeader.ObjectResponseType]
-    ):
+    ) -> None:
         if header.responseType not in valid_response_types:
             raise RuntimeError(f"unexpected object storage response_type={header.responseType}.")
 
     @staticmethod
-    def __ensure_empty_payload(payload: bytearray):
+    def __ensure_empty_payload(payload: bytearray) -> None:
         if len(payload) != 0:
             raise RuntimeError(f"unexpected response payload_length={len(payload)}, expected 0.")
 
@@ -140,7 +140,7 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
         payload_length: int,
         request_type: ObjectRequestHeader.ObjectRequestType,
         payload: Optional[bytes] = None,
-    ):
+    ) -> None:
         self.__ensure_is_connected()
         assert self._socket is not None
 
@@ -167,7 +167,7 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
             # no socket, so it reads to the caller as a failure of whatever else it handles errors for.
             self.__raise_connection_failure(exception)
 
-    def __receive_response(self):
+    def __receive_response(self) -> Tuple[ObjectResponseHeader, bytearray]:
         assert self._socket is not None
 
         try:
@@ -187,6 +187,7 @@ class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):
         return ObjectResponseHeader.from_bytes(header_bytes)
 
     def __read_response_payload(self, header: ObjectResponseHeader) -> bytearray:
+        assert self._socket is not None
         if header.payloadLength > 0:
             payload_msg = self._socket.recv_message_sync()
             res = payload_msg.payload.data

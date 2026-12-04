@@ -47,7 +47,7 @@ class TaskStateManager:
     # every state carries a counter, so a new member of TaskState needs no edit here
     TASK_STATES: Tuple[TaskState, ...] = tuple(TaskState)
 
-    def __init__(self, debug: bool):
+    def __init__(self, debug: bool) -> None:
         self._debug = debug
         self._task_id_to_record: Dict[TaskID, _TaskRecord] = dict()
         self._statistics: Dict[TaskState, int] = {state: 0 for state in self.TASK_STATES}

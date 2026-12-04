@@ -17,6 +17,7 @@ from scaler.config.constants import (
     WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS,
     WORKER_MANAGER_UNIT_STABLE_SECONDS,
 )
+from scaler.protocol.capnp import UnitCounts
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.semantic_conventions import (
@@ -62,9 +63,7 @@ class Unit:
 class UnitControllerStatus:
     active_task_concurrency: int
     assigned_tasks: int
-    active_units: int
-    pending_units: int
-    draining_units: int
+    units: UnitCounts
 
 
 class UnitController(Looper, Reporter):
@@ -100,7 +99,7 @@ class UnitController(Looper, Reporter):
         # The event loop keeps only a weak reference to a task: without this set, a provisioner call could be
         # collected mid-flight and leak the resource it was creating. A call leaves it only after its done
         # callback ran, so terminate() never sees it empty while a follow-up call is about to start.
-        self._tasks: Set[asyncio.Task] = set()
+        self._tasks: Set[asyncio.Task[Any]] = set()
         self._shut_down = asyncio.Event()  # set once is_shut_down() holds
 
         self._consecutive_unit_losses = 0
@@ -178,9 +177,12 @@ class UnitController(Looper, Reporter):
         return UnitControllerStatus(
             active_task_concurrency=sum(unit.active_task_concurrency for unit in active),
             assigned_tasks=sum(unit.assigned_tasks for unit in self._units.values()),
-            active_units=len(active),
-            pending_units=len(self._units_in(UnitState.pending)),
-            draining_units=len(self._units_in(UnitState.draining)),
+            units=UnitCounts(
+                pending=len(self._units_in(UnitState.pending)),
+                active=len(active),
+                draining=len(self._units_in(UnitState.draining)),
+                stopping=len(self._units_in(UnitState.stopping, UnitState.destroying)),
+            ),
         )
 
     async def routine(self) -> None:
@@ -318,7 +320,7 @@ class UnitController(Looper, Reporter):
         with trace.use_span(unit.create_span, end_on_exit=False):
             self._start_task(self._provisioner.create_unit(unit.unit_id), functools.partial(self._on_create_done, unit))
 
-    def _on_create_done(self, unit: Unit, task: asyncio.Task) -> None:
+    def _on_create_done(self, unit: Unit, task: asyncio.Task[UnitHandle]) -> None:
         error = _failure_of(task)
         if error is not None:
             assert unit.create_span is not None, "a unit is pending until its create returns"
@@ -350,7 +352,7 @@ class UnitController(Looper, Reporter):
                     self._provisioner.destroy_unit(unit.handle), functools.partial(self._on_destroy_done, unit, span)
                 )
 
-    def _on_destroy_done(self, unit: Unit, span: Span, task: asyncio.Task) -> None:
+    def _on_destroy_done(self, unit: Unit, span: Span, task: asyncio.Task[None]) -> None:
         error = _failure_of(task)
         _end_span(span, error)
 
@@ -366,12 +368,12 @@ class UnitController(Looper, Reporter):
         self._units.pop(unit.unit_id, None)
         logger.info(f"destroyed unit {unit.unit_id!r}")
 
-    def _start_task(self, call: Awaitable[Any], on_done: Callable[[asyncio.Task], None]) -> None:
+    def _start_task(self, call: Awaitable[Any], on_done: Callable[[asyncio.Task[Any]], None]) -> None:
         task = asyncio.ensure_future(call)
         self._tasks.add(task)
         task.add_done_callback(functools.partial(self._on_task_done, on_done))
 
-    def _on_task_done(self, on_done: Callable[[asyncio.Task], None], task: asyncio.Task) -> None:
+    def _on_task_done(self, on_done: Callable[[asyncio.Task[Any]], None], task: asyncio.Task[Any]) -> None:
         """Run `on_done` before forgetting `task`, so a call it starts is in flight before this one leaves."""
         try:
             on_done(task)
@@ -411,7 +413,7 @@ class UnitController(Looper, Reporter):
         return [unit for unit in self._units.values() if unit.state in states]
 
 
-def _failure_of(task: asyncio.Task) -> Optional[BaseException]:
+def _failure_of(task: asyncio.Task[Any]) -> Optional[BaseException]:
     if task.cancelled():
         return asyncio.CancelledError()
     return task.exception()

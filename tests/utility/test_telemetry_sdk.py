@@ -36,7 +36,7 @@ class TestAWSAPICallSpans(unittest.TestCase):
             client.describe_instances()
 
         (call,) = [span for span in exporter.get_finished_spans() if span.name == "EC2.DescribeInstances"]
-        self.assertIsNotNone(call.parent)
+        assert call.parent is not None and call.attributes is not None
         self.assertEqual(call.parent.span_id, parent.get_span_context().span_id)
         self.assertEqual(call.attributes["rpc.method"], "DescribeInstances")
 

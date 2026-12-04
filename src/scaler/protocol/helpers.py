@@ -10,7 +10,7 @@ from scaler.utility.identifiers import ObjectID as ScalerObjectID
 OBJECT_ID_FORMAT = "!QQQQ"
 
 
-def to_capnp_object_id(object_id: ScalerObjectID):
+def to_capnp_object_id(object_id: ScalerObjectID) -> CapnpObjectID:
     field0, field1, field2, field3 = struct.unpack(OBJECT_ID_FORMAT, object_id)
     return capnp.ObjectID(field0=field0, field1=field1, field2=field2, field3=field3)
 
@@ -27,7 +27,7 @@ def from_capnp_object_id(capnp_object_id: CapnpObjectID) -> ScalerObjectID:
     )
 
 
-def capabilities_to_dict(capabilities) -> Dict[str, int]:
+def capabilities_to_dict(capabilities: dict[str, int] | list[capnp.TaskCapability]) -> Dict[str, int]:
     if isinstance(capabilities, dict):
         return dict(capabilities)
 

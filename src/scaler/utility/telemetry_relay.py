@@ -36,7 +36,8 @@ class TelemetryRelayBuffer:
     def drain(self) -> List[TelemetryBatch]:
         """Take every buffered batch, and log how many were dropped since the last drain."""
         with self._lock:
-            batches, self._batches = self._batches, []
+            batches = self._batches
+            self._batches = []
             dropped, self._dropped = self._dropped, 0
 
         if dropped:

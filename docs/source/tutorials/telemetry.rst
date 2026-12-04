@@ -254,8 +254,7 @@ The scheduler refreshes these values every ``status_report_interval_seconds``, s
 - ``scaler.scheduler.clients``: connected clients
 - ``scaler.scheduler.objects``: objects the scheduler tracks
 - ``scaler.object_storage.bytes``: bytes the object storage server holds
-- ``scaler.worker_manager.pending_workers``: workers requested from each worker manager that have not connected yet
-- ``scaler.worker_manager.units``: the units each worker manager reports, per ``state``: ``active``, ``pending``, or ``draining``
+- ``scaler.worker_manager.units``: the units each worker manager reports, per ``state``: ``pending``, ``active``, ``draining``, or ``stopping``
 - ``scaler.worker.cpu.utilization`` and ``scaler.worker.memory.rss``: CPU in cores and resident memory in bytes of each worker's agent process, with ``scaler.worker.id`` and ``host.name``
 - ``scaler.processor.cpu.utilization`` and ``scaler.processor.memory.rss``: the same for each processor, with ``scaler.worker.id`` and ``process.pid``
 - These four come from the worker heartbeats ``scaler top`` shows, with one series per worker or processor: 1000 workers of 4 processors each export 4000 series of each processor metric.

@@ -1,6 +1,6 @@
 import http.server
 import threading
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
@@ -8,12 +8,14 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
 from opentelemetry.proto.logs.v1.logs_pb2 import LogRecord
 from opentelemetry.proto.trace.v1.trace_pb2 import Span
+from typing_extensions import override
 
 from scaler.utility.network_util import OS_PICKED_PORT
 
 
 def attribute_value(value: AnyValue) -> object:
-    return getattr(value, value.WhichOneof("value")) if value.WhichOneof("value") else None
+    field = value.WhichOneof("value")
+    return getattr(value, field) if field else None
 
 
 def attributes(key_values: List[KeyValue]) -> Dict[str, object]:
@@ -61,7 +63,8 @@ class OTLPReceiver:
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
-            def log_message(self, *args: object) -> None:
+            @override
+            def log_message(self, format: str, *args: Any) -> None:
                 pass
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", OS_PICKED_PORT), Handler)

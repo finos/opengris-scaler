@@ -4,10 +4,13 @@ import tempfile
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.utility.process_bootstrap import bootstrap_process
 
 
 class TestBootstrapProcessEnablesFaulthandler(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.mock_enable = self.enterContext(mock.patch("scaler.utility.process_bootstrap.faulthandler.enable"))
         self.enterContext(mock.patch("scaler.utility.process_bootstrap.setup_logger"))

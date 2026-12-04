@@ -28,7 +28,7 @@ class SecurityConfig(ConfigClass):
         ),
     )
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if (self.tls_cert is None) != (self.tls_key is None):
             raise ValueError("tls_cert and tls_key must be provided together")
 

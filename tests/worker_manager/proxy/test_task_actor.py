@@ -1,7 +1,9 @@
 import asyncio
 import unittest
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock
+
+from typing_extensions import override
 
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirmType
 from scaler.utility.exceptions import TaskCancelUnsupportedError
@@ -35,7 +37,11 @@ def _make_task_cancel(task_id: TaskID, force: bool = False) -> TaskCancel:
 
 def _make_backend() -> MagicMock:
     backend = MagicMock(spec=ExecutionBackend)
-    backend.execute = AsyncMock(side_effect=lambda _: asyncio.get_running_loop().create_future())
+
+    def execute(_: Task) -> asyncio.Future[Any]:
+        return asyncio.get_running_loop().create_future()
+
+    backend.execute = AsyncMock(side_effect=execute)
     backend.on_cancel = AsyncMock()
     backend.register = MagicMock()
     backend.on_cleanup = MagicMock()
@@ -45,12 +51,13 @@ def _make_backend() -> MagicMock:
 class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
     BASE_CONCURRENCY = 1
 
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.backend = _make_backend()
         self.confirms: List[Tuple[TaskID, TaskCancelConfirmType]] = []
-        self.reported: List[Tuple[Task, asyncio.Future]] = []
+        self.reported: List[Tuple[Task, asyncio.Future[Any]]] = []
         self.on_drained = MagicMock()
 
         async def send_cancel_confirm(task_id: TaskID, confirm_type: TaskCancelConfirmType) -> None:
@@ -75,18 +82,18 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
                 idle_yields += 1
 
-    async def _start_task(self, task: Task) -> asyncio.Future:
-        future: asyncio.Future = asyncio.get_running_loop().create_future()
+    async def _start_task(self, task: Task) -> asyncio.Future[Any]:
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self.backend.execute = AsyncMock(return_value=future)
         self.actor.post_task_new(task)
         await self._settle()
         return future
 
-    async def _start_task_with_slow_execute(self, task: Task) -> Tuple[asyncio.Event, asyncio.Future]:
+    async def _start_task_with_slow_execute(self, task: Task) -> Tuple[asyncio.Event, asyncio.Future[Any]]:
         release = asyncio.Event()
-        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
 
-        async def slow_execute(_: Task) -> asyncio.Future:
+        async def slow_execute(_: Task) -> asyncio.Future[Any]:
             await release.wait()
             return future
 
@@ -104,6 +111,7 @@ class _TaskActorTestCase(unittest.IsolatedAsyncioTestCase):
 
 
 class TestTaskActorInit(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -518,6 +526,7 @@ class TestTaskActorCancel(_TaskActorTestCase):
 
 
 class TestTaskActorGetTaskPriority(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

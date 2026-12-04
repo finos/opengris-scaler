@@ -14,8 +14,13 @@ logger = logging.getLogger(__name__)
 
 class ZMQSyncConnector(SyncConnector):
     def __init__(
-        self, context: zmq.Context, identity: bytes, address: AddressConfig, connector_remote_type: ConnectorRemoteType
-    ):
+        self,
+        # quoted: pyzmq < 26 has no SyncContext at runtime
+        context: "zmq.SyncContext",
+        identity: bytes,
+        address: AddressConfig,
+        connector_remote_type: ConnectorRemoteType,
+    ) -> None:
         self._zmq_context = context
         self._identity = identity
         self._address = address
@@ -31,10 +36,10 @@ class ZMQSyncConnector(SyncConnector):
 
         self._lock = threading.Lock()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket.closed:
             return
 
@@ -48,7 +53,7 @@ class ZMQSyncConnector(SyncConnector):
     def identity(self) -> bytes:
         return self._identity
 
-    def send(self, message: BaseMessage):
+    def send(self, message: BaseMessage) -> None:
         with self._lock:
             self._socket.send(serialize(message), copy=False)
 
@@ -66,7 +71,7 @@ class ZMQSyncConnector(SyncConnector):
 
         return result
 
-    def __get_prefix(self):
+    def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}[{self._identity!r}]:"
 
     @staticmethod

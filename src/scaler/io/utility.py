@@ -3,17 +3,14 @@ import os
 import uuid
 from typing import List, Optional
 
+from typing_extensions import Buffer
+
 from scaler.config.defaults import CAPNP_DATA_SIZE_LIMIT, CAPNP_MESSAGE_SIZE_LIMIT
 from scaler.protocol.capnp import BaseMessage, Message
 from scaler.protocol.helpers import PROTOCOL
 from scaler.utility.exceptions import CapnpDeserializationError
 
 logger = logging.getLogger(__name__)
-
-try:
-    from collections.abc import Buffer  # type: ignore[attr-defined]
-except ImportError:
-    from typing_extensions import Buffer
 
 
 def generate_identity_from_name(name: str) -> bytes:

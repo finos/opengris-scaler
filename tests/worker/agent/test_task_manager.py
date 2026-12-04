@@ -2,6 +2,7 @@ import asyncio
 import unittest
 
 from opentelemetry.context import Context
+from typing_extensions import override
 
 from scaler.protocol.capnp import Task
 from scaler.utility.identifiers import ClientID, TaskID
@@ -25,6 +26,7 @@ def _task(name: str, priority: int) -> Task:
 
 
 class TestTaskTable(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         self.table = _TaskTable()
 

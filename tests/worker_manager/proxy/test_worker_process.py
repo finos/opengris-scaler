@@ -1,8 +1,10 @@
 import asyncio
 import os
 import unittest
-from typing import List
+from typing import Any, List
 from unittest import mock
+
+from typing_extensions import override
 
 from scaler import SchedulerClusterCombo
 from scaler.config.defaults import DEFAULT_IO_THREADS, DEFAULT_PER_WORKER_QUEUE_SIZE
@@ -41,7 +43,7 @@ class _IdleStatusProvider(ProcessorStatusProvider):
 
 
 class _IdleExecutionBackend(ExecutionBackend):
-    async def execute(self, task: Task) -> asyncio.Future:
+    async def execute(self, task: Task) -> asyncio.Future[Any]:
         raise AssertionError("no task is submitted")
 
     async def on_cancel(self, task_cancel: TaskCancel) -> None:
@@ -113,6 +115,7 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> WorkerProces
 
 
 class TestProxyWorkerTelemetryRelay(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

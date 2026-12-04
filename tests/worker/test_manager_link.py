@@ -8,6 +8,7 @@ from unittest import mock
 
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.trace.v1.trace_pb2 import Span, Status
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import (
@@ -134,6 +135,7 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager, telemetry_relay
 
 
 class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

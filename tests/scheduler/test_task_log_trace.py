@@ -3,6 +3,7 @@ import unittest
 from typing import List
 
 from opentelemetry import trace
+from typing_extensions import override
 
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig, SocketType
@@ -26,11 +27,13 @@ class _TraceIDRecorder(logging.Handler):
         super().__init__()
         self.trace_ids: List[int] = []
 
+    @override
     def emit(self, record: logging.LogRecord) -> None:
         self.trace_ids.append(trace.get_current_span().get_span_context().trace_id)
 
 
 class TestTaskLogTrace(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

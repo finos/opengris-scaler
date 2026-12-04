@@ -46,7 +46,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
         self._ecs_cluster = config.ecs_cluster
         self._ecs_task_image = config.ecs_task_image
-        self._requirements_content = load_requirements_content(config.python_worker_environment.requirements_txt)
+        requirements_txt = config.python_worker_environment.requirements_txt
+        assert requirements_txt is not None
+        self._requirements_content = load_requirements_content(requirements_txt)
         check_unit_requirements_support_telemetry(self._requirements_content, config.worker_config)
         self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
@@ -211,13 +213,15 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
 class ECSWorkerManager:
     def __init__(self, config: ECSWorkerManagerConfig) -> None:
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
         self._runner = WorkerManagerRunner(
             name="worker_manager_ecs",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             capabilities=config.worker_config.per_worker_capabilities.capabilities,
             create_provisioner=lambda children_address: ECSWorkerProvisioner(config, children_address),
-            children_address=config.worker_manager_config.children_address,
+            children_address=children_address,
             io_threads=config.worker_config.io_threads,
             telemetry_relay=config.worker_config.telemetry_relay,
         )

@@ -14,17 +14,17 @@ logger = logging.getLogger(__name__)
 
 
 class YMQAsyncConnector(AsyncConnector):
-    def __init__(self, context: IOContext, identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]):
-        self._ymq_context = context
+    def __init__(self, context: IOContext, identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]) -> None:
+        self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
 
         self._callback: Callable[[BaseMessage], Awaitable[None]] = callback
         self._socket: Optional[ConnectorSocket] = None
 
-        self._pending_tasks: Set[asyncio.Task] = set()
+        self._pending_tasks: Set[asyncio.Task[None]] = set()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
     async def connect(
@@ -48,7 +48,7 @@ class YMQAsyncConnector(AsyncConnector):
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -68,7 +68,7 @@ class YMQAsyncConnector(AsyncConnector):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def routine(self):
+    async def routine(self) -> None:
         message: Optional[BaseMessage] = await self.receive()
         if message is None:
             return
@@ -94,7 +94,7 @@ class YMQAsyncConnector(AsyncConnector):
 
         return result
 
-    async def send(self, message: BaseMessage, *, detached: bool):
+    async def send(self, message: BaseMessage, *, detached: bool) -> None:
         if self._socket is None:
             return
 

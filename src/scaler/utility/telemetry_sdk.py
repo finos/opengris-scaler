@@ -27,6 +27,7 @@ from opentelemetry.sdk.metrics.export import (
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
+from typing_extensions import override
 
 from scaler.protocol.capnp import TelemetryBatch
 from scaler.utility.semantic_conventions import PROCESS_PID_ATTRIBUTE
@@ -38,6 +39,7 @@ SCALER_LOGGER_NAME = "scaler"
 class BaggageSpanProcessor(SpanProcessor):
     """Copies the baggage of a span's parent context onto the span as attributes, so user baggage reaches every span."""
 
+    @override
     def on_start(self, span: Span, parent_context: Optional[Context] = None) -> None:
         for key, value in baggage.get_all(parent_context).items():
             span.set_attribute(key, str(value))
@@ -47,6 +49,7 @@ class RelaySpanExporter(SpanExporter):
     def __init__(self, relay_buffer: TelemetryRelayBuffer) -> None:
         self._relay_buffer = relay_buffer
 
+    @override
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
         self._relay_buffer.put(TelemetryBatch.Signal.traces, encode_spans(spans).SerializeToString())
         return SpanExportResult.SUCCESS

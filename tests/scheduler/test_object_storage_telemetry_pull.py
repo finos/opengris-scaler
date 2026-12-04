@@ -2,6 +2,8 @@ import asyncio
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.protocol.capnp import TelemetryBatch, TelemetryBatchList
@@ -16,6 +18,7 @@ SHORT_TIMEOUT_SECONDS = 0.05
 
 
 class TestObjectStorageTelemetryPull(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

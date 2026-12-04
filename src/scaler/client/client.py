@@ -7,7 +7,8 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from inspect import signature
-from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Tuple, TypeVar, Union
+from types import TracebackType
+from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
 from opentelemetry import baggage, trace
 from opentelemetry.context import Context, attach, detach, get_current
@@ -26,7 +27,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.ymq import YMQException
-from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
+from scaler.protocol.capnp import BaseMessage, ClientDisconnect, ClientShutdownResponse, GraphTask, Task
 from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.utility.exceptions import ClientQuitException, MissingObjects
 from scaler.utility.graph.optimization import cull_graph
@@ -62,10 +63,10 @@ _T = TypeVar("_T")
 
 @dataclasses.dataclass
 class _CallNode:
-    func: Callable
+    func: Callable[..., Any]
     args: Tuple[str, ...]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not callable(self.func):
             raise TypeError(f"the first item of the tuple must be function, get {self.func}")
 
@@ -90,7 +91,7 @@ class Client:
         security_config: Optional[SecurityConfig] = None,
         capabilities: Optional[Dict[str, int]] = None,
         baggage: Optional[Mapping[str, Any]] = None,
-    ):
+    ) -> None:
         """
         The Scaler Client used to send tasks to a scheduler.
 
@@ -144,11 +145,10 @@ class Client:
         security_config: Optional[SecurityConfig] = None,
         capabilities: Optional[Dict[str, int]] = None,
         baggage: Optional[Mapping[str, Any]] = None,
-    ):
+    ) -> None:
         check_browser_runtime()
         self._baggage = _validate_baggage(baggage or {})
 
-        self._future_manager: Optional[ClientFutureManager] = None
         self._bridge: Optional[ClientAgentBridge] = None
         self._connector_agent: Optional[SyncConnector] = None
 
@@ -199,16 +199,18 @@ class Client:
     def identity(self) -> ClientID:
         return self._identity
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.disconnect()
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self, exc_type: Optional[Type[BaseException]], exc_val: Optional[BaseException], exc_tb: Optional[TracebackType]
+    ) -> None:
         self.disconnect()
 
-    def __getstate__(self) -> dict:
+    def __getstate__(self) -> Dict[str, Any]:
         """
         Serializes the client object's state.
 
@@ -246,7 +248,7 @@ class Client:
             "baggage": self._baggage,
         }
 
-    def __setstate__(self, state: dict) -> None:
+    def __setstate__(self, state: Dict[str, Any]) -> None:
         # TODO: fix copy the serializer
         self.__initialize__(
             address=state["address"],
@@ -279,7 +281,7 @@ class Client:
         finally:
             _block_baggage.reset(token)
 
-    def submit(self, fn: Callable, *args, **kwargs) -> ScalerFuture:
+    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> ScalerFuture:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future.
 
@@ -297,7 +299,7 @@ class Client:
 
     def submit_verbose(
         self,
-        fn: Callable,
+        fn: Callable[..., Any],
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
         capabilities: Optional[Dict[str, int]] = None,
@@ -334,6 +336,7 @@ class Client:
         )
 
         self._object_buffer.commit_send_objects()
+        assert self._connector_agent is not None
         self._connector_agent.send(task)
         return future
 
@@ -425,6 +428,7 @@ class Client:
         )
 
         self._object_buffer.commit_send_objects()
+        assert self._connector_agent is not None
         for task in tasks:
             self._connector_agent.send(task)
 
@@ -439,7 +443,7 @@ class Client:
 
     def get(
         self,
-        graph: Dict[str, Union[Any, Tuple[Union[Callable, str], ...]]],
+        graph: Mapping[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
         keys: List[str],
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
@@ -457,7 +461,7 @@ class Client:
             }
 
         :param graph: dictionary presentation of task graphs
-        :type graph: Dict[str, Union[Any, Tuple[Union[Callable, Any]]
+        :type graph: Mapping[str, Union[Any, Tuple[Union[Callable, str], ...]]]
         :param keys: list of keys want to get results from computed graph
         :type keys: List[str]
         :param block: if True, it will directly return a dictionary that maps from keys to results
@@ -508,6 +512,7 @@ class Client:
             self._future_manager.add_future(future)
 
         self._object_buffer.commit_send_objects()
+        assert self._connector_agent is not None
         self._connector_agent.send(graph_task)
 
         # preserve the future insertion order based on inputted keys
@@ -551,7 +556,7 @@ class Client:
         cache = self._object_buffer.buffer_send_object(obj, name, reserialize=False, dedup=False)
         return ObjectReference(cache.object_name, len(cache.object_payload), cache.object_id)
 
-    def clear(self):
+    def clear(self) -> None:
         """
         clear all resources used by the client, this will cancel all running futures and invalidate all existing object
         references
@@ -563,7 +568,7 @@ class Client:
 
         self._object_buffer.clear()
 
-    def disconnect(self):
+    def disconnect(self) -> None:
         """
         disconnect from connected scheduler, this will not shut down the scheduler
         """
@@ -598,8 +603,9 @@ class Client:
 
         self.__destroy()
 
-    def __receive_shutdown_response(self):
-        message: Optional[ClientShutdownResponse] = None
+    def __receive_shutdown_response(self) -> None:
+        assert self._connector_agent is not None
+        message: Optional[BaseMessage] = None
         try:
             while not isinstance(message, ClientShutdownResponse):
                 message = self._connector_agent.receive()
@@ -614,13 +620,14 @@ class Client:
         if not message.accepted:
             raise ValueError("Scheduler is in protected mode. Can't shutdown")
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """
         shutdown all workers that connected to the scheduler this client connects to, it will cancel all other
         clients' ongoing tasks, please be aware shutdown might not success if scheduler is configured as protected mode,
         then it cannot shut down scheduler and the workers
         """
 
+        assert self._bridge is not None and self._connector_agent is not None
         if not self._bridge.is_alive():
             self.__destroy()
             return
@@ -681,7 +688,9 @@ class Client:
         return task, future
 
     @staticmethod
-    def __convert_kwargs_to_args(fn: Callable, args: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Tuple[Any, ...]:
+    def __convert_kwargs_to_args(
+        fn: Callable[..., Any], args: Tuple[Any, ...], kwargs: Dict[str, Any]
+    ) -> Tuple[Any, ...]:
         all_params = [p for p in signature(fn).parameters.values()]
 
         params = [p for p in all_params if p.kind in {p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD}]
@@ -708,10 +717,10 @@ class Client:
         return tuple(args_list)
 
     def __split_data_and_graph(
-        self, graph: Dict[str, Union[Any, Tuple[Union[Callable, str], ...]]], reserialize: bool
+        self, graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]], reserialize: bool
     ) -> Tuple[Dict[str, Tuple[ObjectID, Any]], Dict[str, _CallNode]]:
         call_graph = {}
-        node_name_to_argument: Dict[str, Tuple[ObjectID, Union[Any, Tuple[Union[Callable, Any], ...]]]] = dict()
+        node_name_to_argument: Dict[str, Tuple[ObjectID, Any]] = dict()
 
         for node_name, node in graph.items():
             if isinstance(node, tuple) and len(node) > 0 and callable(node[0]):
@@ -732,7 +741,7 @@ class Client:
     @staticmethod
     def __check_graph(
         node_to_argument: Dict[str, Tuple[ObjectID, Any]], call_graph: Dict[str, _CallNode], keys: List[str]
-    ):
+    ) -> None:
         duplicate_keys = [key for key, count in dict(Counter(keys)).items() if count > 1]
         if duplicate_keys:
             raise KeyError(f"duplicate key detected in argument keys: {duplicate_keys}")
@@ -884,11 +893,11 @@ class Client:
 
         return TaskFlags(profiling=self._profiling, priority=task_priority, stream_output=self._stream_output)
 
-    def __assert_client_not_stopped(self):
+    def __assert_client_not_stopped(self) -> None:
         if self._stop_event.is_set():
             raise ClientQuitException("client is already stopped.")
 
-    def __destroy(self):
+    def __destroy(self) -> None:
         if self._bridge is not None and not sys.is_finalizing():
             self._bridge.join()
 

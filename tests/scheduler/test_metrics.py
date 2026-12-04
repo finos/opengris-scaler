@@ -6,6 +6,7 @@ from unittest import mock
 from opentelemetry import metrics
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import HistogramDataPoint, InMemoryMetricReader, NumberDataPoint
+from typing_extensions import override
 
 from scaler.protocol.capnp import (
     BinderStatus,
@@ -16,7 +17,9 @@ from scaler.protocol.capnp import (
     ScalingManagerStatus,
     StateScheduler,
     TaskManagerStatus,
+    UnitCounts,
     WorkerManagerStatus,
+    WorkerState,
     WorkerStatus,
 )
 from scaler.scheduler.metrics import EventLoopLagMonitor, SchedulerMetrics
@@ -30,7 +33,9 @@ MAX_BUCKET_UPPER_BOUND_SECONDS = 0.1
 
 
 def lag_data_point(reader: InMemoryMetricReader) -> HistogramDataPoint:
-    for resource_metrics in reader.get_metrics_data().resource_metrics:
+    metrics_data = reader.get_metrics_data()
+    assert metrics_data is not None
+    for resource_metrics in metrics_data.resource_metrics:
         for scope_metrics in resource_metrics.scope_metrics:
             for metric in scope_metrics.metrics:
                 if metric.name == SCHEDULER_EVENT_LOOP_LAG_METRIC:
@@ -99,7 +104,7 @@ def worker_status(
         hostname=HOSTNAME,
         netSentBytes=0,
         netRecvBytes=0,
-        draining=draining,
+        state=WorkerState.draining if draining else WorkerState.active,
     )
 
 
@@ -112,17 +117,20 @@ def processor_status(pid: int, resource: Resource) -> ProcessorStatus:
 def gauge_points(reader: InMemoryMetricReader, name: str) -> Dict[Tuple[Tuple[str, Any], ...], float]:
     """Each data point of the gauge `name`, keyed by its sorted attributes."""
     points: Dict[Tuple[Tuple[str, Any], ...], float] = {}
-    for resource_metrics in reader.get_metrics_data().resource_metrics:
+    metrics_data = reader.get_metrics_data()
+    assert metrics_data is not None
+    for resource_metrics in metrics_data.resource_metrics:
         for scope_metrics in resource_metrics.scope_metrics:
             for metric in scope_metrics.metrics:
                 if metric.name == name:
                     for data_point in metric.data.data_points:
-                        assert isinstance(data_point, NumberDataPoint)
+                        assert isinstance(data_point, NumberDataPoint) and data_point.attributes is not None
                         points[tuple(sorted(data_point.attributes.items()))] = data_point.value
     return points
 
 
 class TestSchedulerMetrics(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.reader = InMemoryMetricReader()
         provider = MeterProvider(metric_readers=[self.reader])
@@ -187,10 +195,7 @@ class TestSchedulerMetrics(unittest.TestCase):
             lastSeenSeconds=0,
             maxTaskConcurrency=0,
             capabilities="",
-            pendingWorkers=0,
-            activeUnits=3,
-            pendingUnits=1,
-            drainingUnits=2,
+            units=UnitCounts(pending=1, active=3, draining=2, stopping=4),
         )
         scheduler_metrics.record(scheduler_state([], [detail]))
 
@@ -199,5 +204,5 @@ class TestSchedulerMetrics(unittest.TestCase):
 
         self.assertEqual(
             gauge_points(self.reader, "scaler.worker_manager.units"),
-            {key("active"): 3, key("pending"): 1, key("draining"): 2},
+            {key("active"): 3, key("pending"): 1, key("draining"): 2, key("stopping"): 4},
         )

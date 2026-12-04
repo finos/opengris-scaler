@@ -9,7 +9,7 @@ from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.telemetry import object_storage_telemetry
 
 
-def main():
+def main() -> None:
     oss_config = ObjectStorageServerConfig.parse("Scaler Object Storage Server", "object_storage_server")
 
     bootstrap_process(

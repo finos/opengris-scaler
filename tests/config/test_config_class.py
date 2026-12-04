@@ -1,8 +1,10 @@
 import dataclasses
 import unittest
 from enum import Enum
-from typing import Dict, List, Optional, Self, Tuple
+from typing import Any, Dict, List, Optional, Self, Tuple
 from unittest.mock import mock_open, patch
+
+from typing_extensions import override
 
 from scaler.config.config_class import ConfigClass
 from scaler.config.mixins import ConfigType
@@ -10,19 +12,14 @@ from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.type_utils import parse_bool
 
-try:
-    from typing import override  # type: ignore[attr-defined]
-except ImportError:
-    from typing_extensions import override
-
 
 class MockArgParser:
-    args: List[Tuple[Tuple, Dict]]
+    args: List[Tuple[Tuple[str, ...], Dict[str, Any]]]
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.args = []
 
-    def add_argument(self, *args, **kwargs) -> None:
+    def add_argument(self, *args: str, **kwargs: Any) -> None:
         self.args.append((args, kwargs))
 
 

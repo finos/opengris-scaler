@@ -68,7 +68,7 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
         logging_config_file: Optional[str],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="Scheduler")
 
         security_config = security_config if security_config is not None else SecurityConfig()

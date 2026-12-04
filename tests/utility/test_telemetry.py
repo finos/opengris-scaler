@@ -11,6 +11,7 @@ from opentelemetry import baggage, context, trace
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.trace.v1.trace_pb2 import Status
 from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.cluster.combo import _run_native_worker_manager
@@ -115,6 +116,7 @@ def client_parent_context() -> context.Context:
 
 
 class TestTelemetry(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -371,6 +373,7 @@ def stop(process: multiprocessing.process.BaseProcess) -> None:
 class TestTelemetryRelay(unittest.TestCase):
     """Only the scheduler has an endpoint: a worker manager and its workers relay to it by default."""
 
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -484,6 +487,7 @@ class TestTelemetryRelay(unittest.TestCase):
 
 
 class TestConfiguredEndpoints(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -540,6 +544,7 @@ class TestConfiguredEndpoints(unittest.TestCase):
 class TestObjectStorageTelemetryRelay(unittest.TestCase):
     """Only the scheduler has an endpoint: it pulls the object storage server's telemetry and forwards it."""
 
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -574,6 +579,7 @@ class TestObjectStorageTelemetryRelay(unittest.TestCase):
 
 
 class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

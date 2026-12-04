@@ -10,7 +10,7 @@ from scaler.config.constants import (
     EVENT_LOOP_LAG_SAMPLE_SECONDS,
     RESOURCE_CPU_UNITS_PER_CORE,
 )
-from scaler.protocol.capnp import Resource, StateScheduler, TaskState
+from scaler.protocol.capnp import Resource, StateScheduler, TaskState, WorkerState
 from scaler.utility.mixins import Looper
 from scaler.utility.semantic_conventions import (
     HOST_NAME_ATTRIBUTE,
@@ -28,7 +28,6 @@ from scaler.utility.semantic_conventions import (
     WORKER_CPU_UTILIZATION_METRIC,
     WORKER_ID_ATTRIBUTE,
     WORKER_MANAGER_ID_ATTRIBUTE,
-    WORKER_MANAGER_PENDING_WORKERS_METRIC,
     WORKER_MANAGER_UNITS_METRIC,
     WORKER_MEMORY_RSS_METRIC,
 )
@@ -61,11 +60,6 @@ class SchedulerMetrics:
         )
         meter.create_observable_gauge(
             SCHEDULER_OBJECTS_METRIC, callbacks=[self.__observe_objects], description="objects the scheduler tracks"
-        )
-        meter.create_observable_gauge(
-            WORKER_MANAGER_PENDING_WORKERS_METRIC,
-            callbacks=[self.__observe_pending_workers],
-            description="workers requested from a worker manager that have not connected yet",
         )
         meter.create_observable_gauge(
             WORKER_MANAGER_UNITS_METRIC,
@@ -111,7 +105,7 @@ class SchedulerMetrics:
     def __observe_workers(self, options: CallbackOptions) -> Iterable[Observation]:
         if self._state is None:
             return []
-        draining = sum(1 for worker in self._state.workerManager.workers if worker.draining)
+        draining = sum(1 for worker in self._state.workerManager.workers if worker.state == WorkerState.draining)
         serving = len(self._state.workerManager.workers) - draining
         return [
             Observation(serving, {STATE_ATTRIBUTE: "serving"}),
@@ -147,24 +141,17 @@ class SchedulerMetrics:
             return []
         return [Observation(self._state.objectManager.numberOfObjects)]
 
-    def __observe_pending_workers(self, options: CallbackOptions) -> Iterable[Observation]:
-        if self._state is None:
-            return []
-        return [
-            Observation(detail.pendingWorkers, {WORKER_MANAGER_ID_ATTRIBUTE: detail.workerManagerID.decode()})
-            for detail in self._state.scalingManager.workerManagerDetails
-        ]
-
     def __observe_units(self, options: CallbackOptions) -> Iterable[Observation]:
         if self._state is None:
             return []
-        observations = []
+        observations: List[Observation] = []
         for detail in self._state.scalingManager.workerManagerDetails:
             manager = {WORKER_MANAGER_ID_ATTRIBUTE: detail.workerManagerID.decode()}
             observations += [
-                Observation(detail.activeUnits, {**manager, STATE_ATTRIBUTE: "active"}),
-                Observation(detail.pendingUnits, {**manager, STATE_ATTRIBUTE: "pending"}),
-                Observation(detail.drainingUnits, {**manager, STATE_ATTRIBUTE: "draining"}),
+                Observation(detail.units.active, {**manager, STATE_ATTRIBUTE: "active"}),
+                Observation(detail.units.pending, {**manager, STATE_ATTRIBUTE: "pending"}),
+                Observation(detail.units.draining, {**manager, STATE_ATTRIBUTE: "draining"}),
+                Observation(detail.units.stopping, {**manager, STATE_ATTRIBUTE: "stopping"}),
             ]
         return observations
 

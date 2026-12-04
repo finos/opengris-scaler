@@ -3,6 +3,7 @@ import os
 import unittest
 
 import psutil
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.worker import WorkerConfig
@@ -28,6 +29,7 @@ def _processor_pid() -> int:
 
 
 class TestNativeWorkerSupervision(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

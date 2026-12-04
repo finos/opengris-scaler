@@ -6,6 +6,8 @@ import time
 import unittest
 from typing import List
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -117,6 +119,7 @@ def _child_manager_process(combo: SchedulerClusterCombo, parent: _FakeParent) ->
 
 
 class TestChildManager(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

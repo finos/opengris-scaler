@@ -130,7 +130,7 @@ class SchedulerConfig(ConfigClass):
 
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.max_number_of_tasks_waiting < -1:
             raise ValueError("max_number_of_tasks_waiting must be -1 (for unlimited) or non-negative.")
         if self.client_timeout_seconds <= 0 or self.worker_timeout_seconds <= 0 or self.object_retention_seconds <= 0:

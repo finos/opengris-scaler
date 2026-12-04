@@ -1,5 +1,3 @@
-from typing import Optional
-
 import psutil
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
@@ -19,19 +17,19 @@ from scaler.utility.mixins import Looper
 
 
 class VanillaInformationController(InformationController, Looper):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
 
         self._process = psutil.Process()
         self._metrics = SchedulerMetrics()
 
-        self._monitor_binder: Optional[AsyncPublisher] = None
-        self._binder: Optional[AsyncBinder] = None
-        self._client_controller: Optional[ClientController] = None
-        self._object_controller: Optional[ObjectController] = None
-        self._task_controller: Optional[TaskController] = None
-        self._worker_controller: Optional[WorkerController] = None
-        self._worker_manager_controller: Optional[WorkerManagerController] = None
+        self._monitor_binder: AsyncPublisher
+        self._binder: AsyncBinder
+        self._client_controller: ClientController
+        self._object_controller: ObjectController
+        self._task_controller: TaskController
+        self._worker_controller: WorkerController
+        self._worker_manager_controller: WorkerManagerController
 
     def register_managers(
         self,
@@ -42,7 +40,7 @@ class VanillaInformationController(InformationController, Looper):
         task_controller: TaskController,
         worker_controller: WorkerController,
         worker_manager_controller: WorkerManagerController,
-    ):
+    ) -> None:
         self._monitor_binder = monitor_binder
         self._binder = binder
         self._client_controller = client_controller
@@ -51,11 +49,11 @@ class VanillaInformationController(InformationController, Looper):
         self._worker_controller = worker_controller
         self._worker_manager_controller = worker_manager_controller
 
-    async def on_request(self, request: InformationRequest):
+    async def on_request(self, request: InformationRequest) -> None:
         # TODO: implement commands
         pass
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self.__send_scheduler_state()
         await self.__send_object_state()
 

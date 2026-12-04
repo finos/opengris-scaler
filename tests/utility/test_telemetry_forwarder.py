@@ -4,10 +4,11 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import List, Tuple
+from typing import Any, List, Tuple
 from unittest import mock
 
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from typing_extensions import override
 
 from scaler.config.constants import OTLP_ENDPOINT_ENV
 from scaler.protocol.capnp import TelemetryBatch
@@ -28,6 +29,7 @@ WAIT_SECONDS = 5
 
 
 class TestTelemetryForwarder(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -137,7 +139,8 @@ class TestTelemetryForwarder(unittest.TestCase):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
-            def log_message(self, *args: object) -> None:
+            @override
+            def log_message(self, format: str, *args: Any) -> None:
                 pass
 
         collector = ThreadingHTTPServer((HOST, 0), Collector)

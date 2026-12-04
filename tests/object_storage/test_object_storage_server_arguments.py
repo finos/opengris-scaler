@@ -1,4 +1,5 @@
 import unittest
+from typing import Dict, Tuple
 
 from scaler.object_storage.object_storage_server import ObjectStorageServer
 
@@ -6,7 +7,7 @@ from scaler.object_storage.object_storage_server import ObjectStorageServer
 NOT_UTF8 = "bad\udcff"
 
 
-def _run(logging_paths: tuple, resource_attributes: dict) -> None:
+def _run(logging_paths: Tuple[str, ...], resource_attributes: Dict[str, str]) -> None:
     ObjectStorageServer().run(
         "tcp://127.0.0.1:0", "oss", "INFO", "%(message)s", logging_paths, None, None, None, (resource_attributes, False)
     )

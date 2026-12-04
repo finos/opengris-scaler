@@ -80,8 +80,8 @@ class WorkerManagerRunner:
         self._capabilities = capabilities
         self._worker_manager_id = worker_manager_config.worker_manager_id
         self._create_provisioner = create_provisioner
-        self._provisioner: Optional[UnitProvisioner] = None
-        self._unit_controller: Optional[UnitController] = None
+        self._provisioner: UnitProvisioner
+        self._unit_controller: UnitController
         self._children_address = children_address
         self._io_threads = io_threads
         self._security_config = security_config
@@ -102,7 +102,7 @@ class WorkerManagerRunner:
         self._connector_parent: Optional[AsyncConnector] = None
         self._binder_children: Optional[AsyncBinder] = None
         self._ident: bytes = b""
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task[None]
 
     async def _initialize_network(self) -> None:
         # A child manager is known to its parent by the unit id the parent chose.
@@ -140,6 +140,7 @@ class WorkerManagerRunner:
         await self._task
 
     async def _send_heartbeat(self) -> None:
+        assert self._connector_parent is not None
         status = self._unit_controller.get_status()
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
@@ -148,15 +149,14 @@ class WorkerManagerRunner:
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,
-                activeUnits=status.active_units,
-                pendingUnits=status.pending_units,
-                drainingUnits=status.draining_units,
+                units=status.units,
             ),
             detached=True,
         )
 
     async def _get_loops(self) -> None:
         await self._initialize_network()
+        assert self._connector_parent is not None and self._binder_children is not None
         await self._connector_parent.connect(
             self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
         )
@@ -212,6 +212,7 @@ class WorkerManagerRunner:
         buffer = relay_buffer()
         if buffer is None:
             return
+        assert self._connector_parent is not None
         for batch in buffer.drain():
             await self._connector_parent.send(batch, detached=True)
 
@@ -227,6 +228,7 @@ class WorkerManagerRunner:
 
     async def _receive_from_parent(self) -> None:
         """Receive from the parent until it closes the link, then drain the fleet."""
+        assert self._connector_parent is not None
         try:
             while True:
                 await self._connector_parent.routine()
@@ -242,6 +244,7 @@ class WorkerManagerRunner:
 
     async def _begin_shutdown(self) -> None:
         """Drain the fleet, telling each reachable unit at once rather than on its next heartbeat."""
+        assert self._binder_children is not None
         self._unit_controller.begin_shutdown()
         await self._unit_controller.routine()
 
@@ -260,12 +263,11 @@ class WorkerManagerRunner:
 
     async def _notify_parent_of_exit(self) -> None:
         """Send the notification, but never let a parent that is gone block the exit."""
+        assert self._connector_parent is not None
         try:
-            await asyncio.wait_for(
-                self._connector_parent.send(WorkerManagerDisconnectNotification(), detached=False),
-                WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS,
-            )
-        except (ymq.YMQException, asyncio.TimeoutError) as e:
+            async with asyncio.timeout(WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS):
+                await self._connector_parent.send(WorkerManagerDisconnectNotification(), detached=False)
+        except (ymq.YMQException, TimeoutError) as e:
             logger.warning(f"{self._ident!r}: could not notify the parent of exit, quitting anyway: {e!r}")
 
     async def _on_receive_parent(self, message: BaseMessage) -> None:
@@ -298,7 +300,6 @@ class WorkerManagerRunner:
         if requests is None:
             logger.warning("Unknown action: received WorkerManagerCommand with no recognized payload")
             return
-        assert self._unit_controller is not None
         # unit creates and destroys link to the span current here: the scaling decision, or a unit's parent create_unit
         if command.traceContext.traceparent:
             command_context = extract_trace_context(command.traceContext)
@@ -316,6 +317,7 @@ class WorkerManagerRunner:
         unit_id = source.decode()  # each unit dials with the unit id it was created with as its identity
 
         if isinstance(message, WorkerHeartbeat):
+            assert self._binder_children is not None
             busy_processors = sum(processor.hasTask for processor in message.processors)
             self._unit_controller.on_unit_heartbeat(
                 unit_id, self._provisioner.task_concurrency_per_unit(), message.queuedTasks + busy_processors
@@ -326,6 +328,7 @@ class WorkerManagerRunner:
             return
 
         if isinstance(message, WorkerManagerHeartbeat):
+            assert self._binder_children is not None
             self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
             echo = WorkerManagerHeartbeatEcho(forwardsTelemetry=accepts_relayed_telemetry())
             await self._binder_children.send(source, echo, detached=True)

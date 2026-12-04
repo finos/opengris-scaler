@@ -1,9 +1,12 @@
 import time
 import unittest
+from typing import Any, List, Tuple
 
 import numpy as np
 import ray
 from numpy import random
+from numpy.typing import NDArray
+from typing_extensions import override
 
 from scaler.cluster.combo import SchedulerClusterCombo
 
@@ -12,7 +15,8 @@ from scaler.compat.ray import scaler_init
 
 
 class TestRayCompat(unittest.TestCase):
-    def tearDown(self):
+    @override
+    def tearDown(self) -> None:
         ray.shutdown()
 
     def test_basic(self) -> None:
@@ -30,7 +34,7 @@ class TestRayCompat(unittest.TestCase):
     def test_ray_example_square(self) -> None:
         # Define the square task.
         @ray.remote
-        def square(x):
+        def square(x: int) -> int:
             return x * x
 
         # Launch four parallel square tasks.
@@ -43,7 +47,7 @@ class TestRayCompat(unittest.TestCase):
     def test_ray_example_numpy(self) -> None:
         # Define a task that sums the values in a matrix.
         @ray.remote
-        def sum_matrix(matrix):
+        def sum_matrix(matrix: NDArray[np.float64]) -> np.float64:
             return np.sum(matrix)
 
         # Call the task with a literal argument value.
@@ -61,16 +65,16 @@ class TestRayCompat(unittest.TestCase):
     # https://docs.ray.io/en/latest/ray-core/tasks/nested-tasks.html#nested-remote-functions
     def test_ray_example_nested_simple(self) -> None:
         @ray.remote
-        def f():
+        def f() -> int:
             return 1
 
         @ray.remote
-        def g():
+        def g() -> List[Any]:
             # Call f 4 times and return the resulting object refs.
             return [f.remote() for _ in range(4)]
 
         @ray.remote
-        def h():
+        def h() -> List[int]:
             # Call f 4 times, block until those 4 tasks finish,
             # retrieve the results, and return the values.
             return ray.get([f.remote() for _ in range(4)])
@@ -79,10 +83,11 @@ class TestRayCompat(unittest.TestCase):
 
     # https://docs.ray.io/en/latest/ray-core/patterns/nested-tasks.html#code-example
     def test_ray_example_nested_quicksort(self) -> None:
-        def partition(collection):
+        def partition(collection: List[int]) -> Tuple[List[int], int, List[int]]:
             # Use the last element as the pivot
             pivot = collection.pop()
-            greater, lesser = [], []
+            greater: List[int] = []
+            lesser: List[int] = []
             for element in collection:
                 if element > pivot:
                     greater.append(element)
@@ -90,7 +95,7 @@ class TestRayCompat(unittest.TestCase):
                     lesser.append(element)
             return lesser, pivot, greater
 
-        def quick_sort(collection):
+        def quick_sort(collection: List[int]) -> List[int]:
             if len(collection) <= 200000:  # magic number
                 return sorted(collection)
             else:
@@ -100,7 +105,7 @@ class TestRayCompat(unittest.TestCase):
             return lesser + [pivot] + greater
 
         @ray.remote
-        def quick_sort_distributed(collection):
+        def quick_sort_distributed(collection: List[int]) -> List[int]:
             # Tiny tasks are an antipattern.
             # Thus, in our example we have a "magic number" to
             # toggle when distributed recursion should be used vs

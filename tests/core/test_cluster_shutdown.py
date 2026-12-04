@@ -4,6 +4,7 @@ import unittest
 from typing import List
 
 import psutil
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
@@ -22,7 +23,7 @@ SHUTDOWN_DEADLINE_SECONDS = 30
 
 
 def noop_sleep(seconds: float) -> float:
-    # a Python function: Python 3.10 cannot read the signature of the builtin time.sleep, which submit needs
+    # a Python function: before 3.13, Python cannot read the signature of the builtin time.sleep, which submit needs
     time.sleep(seconds)
     return seconds
 
@@ -39,11 +40,12 @@ def _worker_processes(manager_pid: int) -> List[psutil.Process]:
 def _is_resource_tracker(process: psutil.Process) -> bool:
     try:
         return "resource_tracker" in " ".join(process.cmdline())
-    except (psutil.NoSuchProcess, psutil.ZombieProcess):  # a worker that just exited
+    except psutil.NoSuchProcess:  # a worker that just exited, also as a zombie
         return False
 
 
 class TestClusterShutdown(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -67,6 +69,7 @@ class TestClusterShutdown(unittest.TestCase):
 
             manager_process = cluster._worker_manager_process
             scheduler_process = cluster._scheduler
+            assert manager_process is not None and manager_process.pid is not None and scheduler_process is not None
             self.assertTrue(_worker_processes(manager_process.pid), "the fleet must still be draining here")
 
             deadline = time.monotonic() + SHUTDOWN_DEADLINE_SECONDS
@@ -100,6 +103,7 @@ class TestClusterShutdown(unittest.TestCase):
             shutdown_thread.join(SHUTDOWN_DEADLINE_SECONDS)
             self.assertFalse(shutdown_thread.is_alive(), f"the shutdown did not end in {SHUTDOWN_DEADLINE_SECONDS}s")
 
+        assert cluster._worker_manager_process is not None and cluster._scheduler is not None
         self.assertEqual(cluster._worker_manager_process.exitcode, 0)
         self.assertEqual(cluster._scheduler.exitcode, 0)
 
@@ -114,6 +118,7 @@ class TestClusterShutdown(unittest.TestCase):
     def test_combo_shutdown_after_the_scheduler_crashed(self) -> None:
         """SchedulerClusterCombo.shutdown() still stops every process when the scheduler died first."""
         cluster = SchedulerClusterCombo(n_workers=1)
+        assert cluster._worker_manager_process is not None and cluster._scheduler is not None
         cluster._scheduler.kill()
         cluster._scheduler.join()
 
@@ -141,5 +146,6 @@ class TestClusterShutdown(unittest.TestCase):
             shutdown_seconds = time.monotonic() - shutdown_start
 
         self.assertLess(shutdown_seconds, SHUTDOWN_DEADLINE_SECONDS)
+        assert cluster._worker_manager_process is not None and cluster._scheduler is not None
         self.assertEqual(cluster._worker_manager_process.exitcode, 0)
         self.assertEqual(cluster._scheduler.exitcode, 0)

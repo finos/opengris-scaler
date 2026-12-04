@@ -96,7 +96,7 @@ class SchedulerClusterCombo:
         logging_config_file: Optional[str] = None,
         worker_manager_id: str = "combo",
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         self._shutdown_called = False
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
@@ -113,7 +113,7 @@ class SchedulerClusterCombo:
             self._object_storage_address = AddressConfig.from_string(object_storage_address)
 
         if monitor_address is None:
-            self._monitor_address = None
+            self._monitor_address: Optional[AddressConfig] = None
         else:
             self._monitor_address = AddressConfig.from_string(monitor_address)
 
@@ -211,11 +211,11 @@ class SchedulerClusterCombo:
 
         logger.info(f"{self.__get_prefix()} started")
 
-    def __del__(self):
+    def __del__(self) -> None:
         if not self._shutdown_called and not sys.is_finalizing():
             self.shutdown()
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self._shutdown_called = True
 
         logger.info(f"{self.__get_prefix()} shutdown")
@@ -297,5 +297,5 @@ class SchedulerClusterCombo:
     def get_address(self) -> str:
         return repr(self._address)
 
-    def __get_prefix(self):
+    def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}:"
