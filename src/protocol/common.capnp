@@ -29,8 +29,9 @@ enum TaskState {
 }
 
 enum WorkerState {
-    connected @0;
+    active @0;        # takes new tasks
     disconnected @1;
+    draining @2;      # takes no new task, and exits once its running tasks finish
 }
 
 struct TaskCapability {

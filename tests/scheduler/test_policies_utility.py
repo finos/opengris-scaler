@@ -2,7 +2,7 @@ import operator
 import unittest
 from typing import Dict, Optional
 
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat
+from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerState
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
@@ -145,5 +145,5 @@ def _create_mock_worker_heartbeat(draining: bool = False) -> WorkerHeartbeat:
         processors=[],
         capabilities={},
         workerManagerID=WorkerManagerID(b"test"),
-        draining=draining,
+        state=WorkerState.draining if draining else WorkerState.active,
     )

@@ -6,13 +6,14 @@ from typing import Any, Dict, List, Literal, Tuple, TypedDict
 from scaler.config.section.top import TopConfig
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
-from scaler.protocol.capnp import BaseMessage, StateScheduler, TaskState
+from scaler.protocol.capnp import BaseMessage, StateScheduler, TaskState, UnitCounts
 from scaler.utility.formatter import (
     format_bytes,
     format_integer,
     format_microseconds,
     format_percentage,
     format_seconds,
+    format_unit_counts,
 )
 
 SORT_BY_OPTIONS = {
@@ -131,6 +132,7 @@ def show_status(status: BaseMessage, screen: curses.window) -> None:
                 "lag": worker.lagMicroseconds,
                 "last": worker.lastSeenSeconds,
                 "ITL": worker.itl,
+                "state": worker.state.name,
             }
             for worker in status.workerManager.workers
         ],
@@ -155,13 +157,18 @@ def show_status(status: BaseMessage, screen: curses.window) -> None:
     try:
         screen.addstr(new_row, 0, "-" * max_cols)
         screen.addstr(new_row + 1, 0, "Shortcuts: " + " ".join([f"{v}[{chr(k)}]" for k, v in SORT_BY_OPTIONS.items()]))
-        total_pending = sum(d.pendingWorkers for d in status.scalingManager.workerManagerDetails)
-        pending_str = f", {total_pending} pending" if total_pending > 0 else ""
+        details = status.scalingManager.workerManagerDetails
+        units = UnitCounts(
+            pending=sum(d.units.pending for d in details),
+            active=sum(d.units.active for d in details),
+            draining=sum(d.units.draining for d in details),
+            stopping=sum(d.units.stopping for d in details),
+        )
         screen.addstr(
             new_row + 3,
             0,
             f"Total {len(status.scalingManager.managedWorkers)} manager(s) "
-            f"with {len(status.workerManager.workers)} worker(s){pending_str}",
+            f"with {len(status.workerManager.workers)} worker(s), units: {format_unit_counts(units)}",
         )
         _ = __print_table(screen, new_row + 4, table3)
     except curses.error:

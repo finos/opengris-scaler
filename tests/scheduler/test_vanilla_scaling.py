@@ -3,7 +3,7 @@ from typing import Dict, List, Optional
 
 from typing_extensions import override
 
-from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand
+from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.vanilla import (
@@ -340,7 +340,7 @@ def _create_mock_worker_heartbeat(
         processors=[],
         capabilities=capabilities,
         workerManagerID=WorkerManagerID(b"test"),
-        draining=draining,
+        state=WorkerState.draining if draining else WorkerState.active,
     )
 
 
