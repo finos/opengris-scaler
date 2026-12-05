@@ -30,11 +30,16 @@ def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str,
     name, the field name is used (which equals the auto-derived long name).
     Only returns keys that correspond to actual fields on cls (and its nested
     ConfigClass fields), so unrelated TOML keys are silently ignored.
+
+    The keys of a nested ConfigClass field are in the section itself, or in a table with the name of the field.
+    For example, the table [scheduler.logging_config] holds the keys of the scheduler's logging_config field.
     """
     # Map normalized TOML key -> argparse dest (field name).
     key_to_dest: Dict[str, str] = {}
+    nested_classes: Dict[str, type] = {}
     for f in dataclasses.fields(cls):
         if is_config_class(f.type):
+            nested_classes[f.name] = f.type  # type: ignore[assignment]
             for ff in dataclasses.fields(f.type):  # type: ignore[arg-type]
                 long = ff.metadata.get("long", f"--{ff.name.replace('_', '-')}")
                 key_to_dest[long.lstrip("-").replace("-", "_")] = ff.name
@@ -44,9 +49,11 @@ def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str,
 
     result: Dict[str, Any] = {}
     for key, value in section_data.items():
-        dest = key_to_dest.get(key.replace("-", "_"))
-        if dest is not None:
-            result[dest] = value
+        name = key.replace("-", "_")
+        if name in key_to_dest:
+            result[key_to_dest[name]] = value
+        elif name in nested_classes and isinstance(value, dict):
+            result.update(_toml_section_defaults(value, nested_classes[name]))
     return result
 
 
