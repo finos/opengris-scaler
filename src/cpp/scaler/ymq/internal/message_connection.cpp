@@ -62,7 +62,7 @@ bool MessageConnection::established() const noexcept
     return _state == State::Established;
 }
 
-void MessageConnection::connect(Client client) noexcept
+void MessageConnection::connect(Client client, unsigned int keepAliveDelaySeconds) noexcept
 {
     assert(!connected());
 
@@ -73,7 +73,7 @@ void MessageConnection::connect(Client client) noexcept
 
     // A socket option the platform refuses is not worth taking the process down for, so log it and carry on
     // with a connection that just cannot detect an idle peer going away.
-    if (auto result = _client->setKeepAlive(true, tcpKeepAliveDelaySeconds); !result.has_value()) {
+    if (auto result = _client->setKeepAlive(true, keepAliveDelaySeconds); !result.has_value()) {
         _logger.log(
             Logger::LoggingLevel::warning,
             "Could not enable TCP keep-alive: ",

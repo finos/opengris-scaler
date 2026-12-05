@@ -79,7 +79,7 @@ public:
     // Returns true if the connection is established (network link is live and identity exchange completed).
     bool established() const noexcept;
 
-    void connect(Client client) noexcept;
+    void connect(Client client, unsigned int keepAliveDelaySeconds) noexcept;
 
     void disconnect() noexcept;
 
