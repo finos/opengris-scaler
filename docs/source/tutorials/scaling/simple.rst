@@ -129,6 +129,7 @@ The ``scaling`` option controls how worker capacity grows or shrinks.
 
   * Capability-aware autoscaling for heterogeneous clusters.
   * Groups demand by capability and scales per capability group.
+  * A worker manager serves a group when it offers each of the group's capability names: values are not compared, as in task allocation.
   * Scale up when ``tasks / capable_workers > 5``.
   * Scale down when ``tasks / capable_workers < 0.5``.
 
