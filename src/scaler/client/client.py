@@ -270,10 +270,11 @@ class Client:
 
         call_cache: Dict[int, ObjectCache] = {}
         function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
-        task, future = self.__submit(
+        task, future = self.__build_task(
             function_object_id, args, kwargs, call_cache, delayed=True, capabilities=capabilities
         )
 
+        self._future_manager.add_future(future)
         self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
         self._connector_agent.send(task)
@@ -339,10 +340,12 @@ class Client:
         call_cache: Dict[int, ObjectCache] = {}
         function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
         submissions = [
-            self.__submit(function_object_id, args, {}, call_cache, delayed=False, capabilities=capabilities)
+            self.__build_task(function_object_id, args, {}, call_cache, delayed=False, capabilities=capabilities)
             for args in iterable_list
         ]
 
+        for _, future in submissions:
+            self._future_manager.add_future(future)
         self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
         for task, _ in submissions:
@@ -528,7 +531,7 @@ class Client:
         finally:
             self.__destroy()
 
-    def __submit(
+    def __build_task(
         self,
         function_object_id: ObjectID,
         args: Tuple[Any, ...],
@@ -575,9 +578,8 @@ class Client:
             capabilities=dict_to_capabilities(capabilities),
         )
 
-        future = self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
-        self._future_manager.add_future(future)
-        return task, future
+        # the caller registers the future, once every task of the call is built
+        return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
 
     @staticmethod
     def __is_shared(arg: Any) -> bool:

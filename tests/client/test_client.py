@@ -6,6 +6,7 @@ import os
 import random
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import CancelledError, ThreadPoolExecutor
@@ -31,6 +32,7 @@ from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
 
 RESULT_TIMEOUT_SECONDS = 60
+DISCONNECT_TIMEOUT_SECONDS = 10
 
 
 def noop(sec: int) -> int:
@@ -153,6 +155,17 @@ class TestClient(unittest.TestCase):
                 client.submit_verbose(round, (1.5,), {1: 0})  # type: ignore[dict-item]
 
             self.assertEqual(client.submit(round, 1.5).result(), 2)
+
+    def test_a_map_that_cannot_serialize_an_item(self) -> None:
+        """A map() that cannot serialize an item raises, and leaves no future that would block the disconnect."""
+        client = Client(self.address)
+        with self.assertRaises(TypeError):
+            client.map(abs, [1, 2, threading.Lock()])
+
+        disconnect = threading.Thread(target=client.disconnect, daemon=True)
+        disconnect.start()
+        disconnect.join(timeout=DISCONNECT_TIMEOUT_SECONDS)
+        self.assertFalse(disconnect.is_alive())
 
     def test_several_threads_submit(self) -> None:
         """Threads that submit through one client at the same time all get their results, as with an Executor."""
