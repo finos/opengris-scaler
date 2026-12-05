@@ -14,6 +14,9 @@ DEFAULT_MONITOR_PORT_OFFSET = 2
 VANILLA_LOWER_TASK_RATIO = 1
 VANILLA_UPPER_TASK_RATIO = 10
 
+# a client or worker sends its next heartbeat after the last one's echo, or after this long: a cut can lose the echo
+HEARTBEAT_ECHO_TIMEOUT_SECONDS = 5
+
 # how often a worker manager's unit controller reconciles; it reads only state that messages wrote
 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS = 1
 
