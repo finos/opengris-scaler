@@ -28,6 +28,7 @@ _STALLED_SEND_BYTES = 64 * 1024 * 1024
 _STALLED_SENDS = 3
 _SEND_SETTLE_SECONDS = 0.2
 _SEND_FAIL_TIMEOUT_SECONDS = 5.0
+_RECEIVE_TIMEOUT_SECONDS = 5.0
 
 # Peer bytes that make a YMQ socket abort the connection itself, so the abort cancels the in-flight write on every OS.
 # A reset is not enough: the OS can fail the write first, which reports success (see MessageConnection::onWriteDone).
@@ -37,6 +38,14 @@ _UNALLOCATABLE_FRAME_HEADER = struct.pack("<Q", 2**64 - 1)  # no buffer holds a 
 
 def _ymq_frame(payload: bytes) -> bytes:
     return struct.pack("<Q", len(payload)) + payload
+
+
+def _receive_until_closed(peer: socket.socket) -> None:
+    try:
+        while peer.recv(4096):
+            pass
+    except ConnectionResetError:
+        pass
 
 
 class TestSockets(unittest.IsolatedAsyncioTestCase):
@@ -271,3 +280,23 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         await binder.send_message("connector", Bytes(b"secret-reply"))
         msg = await asyncio.wait_for(connector.recv_message(), timeout=5.0)
         self.assertEqual(msg.payload.data, b"secret-reply")
+
+    async def test_tls_binder_ends_a_connection_without_tls(self) -> None:
+        """A binder that uses TLS ends a connection that sends it plain bytes, and keeps serving the others."""
+        ctx = IOContext()
+        binder = BinderSocket(ctx, "binder")
+        self.addCleanup(binder.shutdown)
+        tls_config = TLSConfig(cert_chain=_CERT_CHAIN, private_key=_PRIVATE_KEY)
+        address = await binder.bind_to("tls://127.0.0.1:0", tls_config)
+
+        # what a connector without TLS sends, such as one given tcp:// for this address
+        with socket.create_connection(("127.0.0.1", AddressConfig.from_string(repr(address)).port)) as peer:
+            peer.settimeout(_RECEIVE_TIMEOUT_SECONDS)
+            peer.sendall(MAGIC_STRING + _ymq_frame(b"peer"))
+            await asyncio.get_running_loop().run_in_executor(None, _receive_until_closed, peer)
+
+        connector = ConnectorSocket.connect(ctx, "connector", repr(address))
+        self.addCleanup(connector.shutdown)
+        await connector.send_message(Bytes(b"payload"))
+        msg = await asyncio.wait_for(binder.recv_message(), timeout=_RECEIVE_TIMEOUT_SECONDS)
+        self.assertEqual(msg.payload.data, b"payload")

@@ -373,6 +373,14 @@ void MessageConnection::onRead(std::expected<std::span<const uint8_t>, scaler::w
                 onRemoteDisconnect(*_clientAborted ? DisconnectReason::Aborted : DisconnectReason::Disconnected);
             }));
             return;
+        } else if (error.code() == UV_EPROTO) {
+            _logger.log(
+                Logger::LoggingLevel::error,
+                "TLS failed on the connection to ",
+                _remoteIdentity.value_or("an unidentified remote"),
+                ": the remote may not use TLS");
+            onRemoteDisconnect(DisconnectReason::Aborted);
+            return;
         } else if (isConnectionError(error)) {
             // Connection aborted unexpectedly
             onRemoteDisconnect(DisconnectReason::Aborted);
@@ -531,6 +539,7 @@ bool MessageConnection::isConnectionError(const scaler::wrapper::uv::Error& erro
         case UV_EPIPE:
         case UV_ENETDOWN:
         case UV_ENOTCONN:
+        case UV_EPROTO:  // TLS failed, such as with a remote that does not use TLS
         case UV_EOF: return true;
         default: return false;
     };
