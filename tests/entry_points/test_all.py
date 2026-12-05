@@ -1,4 +1,6 @@
+import contextlib
 import dataclasses
+import io
 import unittest
 from typing import Any, ContextManager, Dict, List, Optional
 from unittest.mock import MagicMock, patch
@@ -161,6 +163,29 @@ class TestScalerAllConfigShape(unittest.TestCase):
         config = self._parse(toml)
         self.assertEqual(len(config.worker_managers), 1)
         self.assertIsInstance(config.worker_managers[0], NativeWorkerManagerConfig)
+
+    def test_unknown_keys_are_named(self) -> None:
+        native = {"scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1", "type": "baremetal_native"}
+        toml = {
+            "scheduler": {
+                "bind_address": "tcp://127.0.0.1:6378",
+                "object_storage_address": "tcp://127.0.0.1:6379",
+                "worker_timeout_second": 600,
+            },
+            "worker_manager": [native, {**native, "max_task_concurency": 1}],
+        }
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self._parse(toml)
+
+        self.assertEqual(
+            stderr.getvalue().splitlines(),
+            [
+                "warning: ignoring unknown config key worker_timeout_second in [scheduler],"
+                " did you mean worker_timeout_seconds?",
+                "warning: ignoring unknown config key max_task_concurency in [worker_manager],"
+                " did you mean max_task_concurrency?",
+            ],
+        )
 
     def test_per_manager_worker_io_threads_from_toml(self) -> None:
         toml = {

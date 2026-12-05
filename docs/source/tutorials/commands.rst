@@ -30,7 +30,8 @@ All commands support either command line or ``--config <toml config>``/``-c <tom
 - Precedence: ``Command-line flags > TOML settings > built-in defaults``.
 - A config file can hold every argument of a command, also the required ones.
 - Key naming: long CLI flags converted to snake case (for example, ``--max-task-concurrency`` -> ``max_task_concurrency``).
-- Unified launcher: ``scaler`` reads ``[scheduler]``, ``[[worker_manager]]``, ``[object_storage_server]``, ``[top]``, and ``[gui]`` sections.
+- A command ignores a key or a section that it does not know, and prints a warning with the name that comes closest.
+- Unified launcher: ``scaler`` reads the ``[object_storage_server]``, ``[scheduler]``, ``[[worker_manager]]``, and ``[gui]`` sections.
 
 .. list-table:: Command to TOML mapping
    :header-rows: 1

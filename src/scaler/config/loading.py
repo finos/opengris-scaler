@@ -1,9 +1,14 @@
 import dataclasses
+import difflib
 import os
+import sys
 import tomllib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from scaler.config.type_utils import get_type_args, is_config_class
+
+# One file can configure every command: a command skips the sections of the others.
+SECTIONS = ("object_storage_server", "scheduler", "worker_manager", "gui", "top")
 
 
 def _find_config_arg(argv: List[str]) -> Optional[str]:
@@ -19,22 +24,37 @@ def _find_config_arg(argv: List[str]) -> Optional[str]:
 def _load_toml(config_path: str) -> Dict[str, Any]:
     """Parse a TOML file and return its full contents as a dict."""
     with open(config_path, "rb") as f:
-        return tomllib.load(f)
+        toml_data = tomllib.load(f)
+
+    for section in toml_data:
+        if section not in SECTIONS:
+            _print_warning(f"ignoring unknown config section [{section}]{_suggest(section, SECTIONS)}")
+
+    return toml_data
 
 
-def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str, Any]:
-    """Flatten a raw TOML section dict into argparse-compatible defaults.
+def _warn_about_unknown_keys(section: str, section_data: Dict[str, Any], cls: type) -> None:
+    """A misspelled key leaves the default of the right one in place, and nothing else would show it."""
+    key_to_dest, nested_classes = _get_toml_keys(cls)
+    for key, value in section_data.items():
+        name = key.replace("-", "_")
+        if name in nested_classes and isinstance(value, dict):
+            _warn_about_unknown_keys(f"{section}.{key}", value, nested_classes[name])
+        elif name not in key_to_dest:
+            _print_warning(f"ignoring unknown config key {key} in [{section}]{_suggest(name, key_to_dest)}")
 
-    Keys correspond to the long CLI argument name (without '--'), and may use
-    underscores or hyphens interchangeably. For fields without an explicit long
-    name, the field name is used (which equals the auto-derived long name).
-    Only returns keys that correspond to actual fields on cls (and its nested
-    ConfigClass fields), so unrelated TOML keys are silently ignored.
 
-    The keys of a nested ConfigClass field are in the section itself, or in a table with the name of the field.
-    For example, the table [scheduler.logging_config] holds the keys of the scheduler's logging_config field.
-    """
-    # Map normalized TOML key -> argparse dest (field name).
+def _print_warning(message: str) -> None:
+    print(f"warning: {message}", file=sys.stderr)  # the config that sets up logging is still being read
+
+
+def _suggest(name: str, known_names: Iterable[str]) -> str:
+    closest_names = difflib.get_close_matches(name, known_names, n=1)
+    return f", did you mean {closest_names[0]}?" if closest_names else ""
+
+
+def _get_toml_keys(cls: type) -> Tuple[Dict[str, str], Dict[str, type]]:
+    """Return the argparse dest of each TOML key of a section, and the config class of each table inside of it."""
     key_to_dest: Dict[str, str] = {}
     nested_classes: Dict[str, type] = {}
     for f in dataclasses.fields(cls):
@@ -46,6 +66,23 @@ def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str,
         elif "subcommand" not in f.metadata and "section" not in f.metadata:
             long = f.metadata.get("long", f"--{f.name.replace('_', '-')}")
             key_to_dest[long.lstrip("-").replace("-", "_")] = f.name
+
+    return key_to_dest, nested_classes
+
+
+def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str, Any]:
+    """Flatten a raw TOML section dict into argparse-compatible defaults.
+
+    Keys correspond to the long CLI argument name (without '--'), and may use
+    underscores or hyphens interchangeably. For fields without an explicit long
+    name, the field name is used (which equals the auto-derived long name).
+    Only returns keys that correspond to actual fields on cls (and its nested
+    ConfigClass fields).
+
+    The keys of a nested ConfigClass field are in the section itself, or in a table with the name of the field.
+    For example, the table [scheduler.logging_config] holds the keys of the scheduler's logging_config field.
+    """
+    key_to_dest, nested_classes = _get_toml_keys(cls)
 
     result: Dict[str, Any] = {}
     for key, value in section_data.items():

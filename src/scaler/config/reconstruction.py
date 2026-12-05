@@ -4,7 +4,7 @@ A ConfigClass is built from two data sources, which meet in _from_args():
 
   argparse   ->  _from_args(cls, kwargs)          (no subcommands)
                _from_args_with_subcommands(cls, kwargs, dest)   (with subcommands)
-  TOML dict  ->  _from_section(cls, dict)         (flattens the dict, then calls _from_args)
+  TOML dict  ->  _from_section(cls, section, dict)   (flattens the dict, then calls _from_args)
 
 Call-graph summary
 ------------------
@@ -19,7 +19,7 @@ ConfigClass.from_args()
 import dataclasses
 from typing import Any, Dict, Optional, Type, TypeVar
 
-from scaler.config.loading import _toml_section_defaults
+from scaler.config.loading import _toml_section_defaults, _warn_about_unknown_keys
 from scaler.config.type_utils import (
     get_list_type,
     get_optional_type,
@@ -34,8 +34,9 @@ from scaler.config.type_utils import (
 T = TypeVar("T")
 
 
-def _from_section(config_cls: Type[T], section_data: Dict[str, Any]) -> T:
+def _from_section(config_cls: Type[T], section: str, section_data: Dict[str, Any]) -> T:
     """Build a ConfigClass instance from a raw TOML section dict, which has no command line of its own."""
+    _warn_about_unknown_keys(section, section_data, config_cls)
     return _from_args(config_cls, _toml_section_defaults(section_data, config_cls))
 
 
@@ -109,15 +110,19 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
                 discriminator = field.metadata["discriminator"]
                 tag_map = {m._tag: m for m in get_union_args(inner_type)}
                 items = raw if isinstance(raw, list) else [raw]
-                result_kwargs[field.name] = [_from_section(tag_map[item[discriminator]], item) for item in items]
+                result_kwargs[field.name] = []
+                for item in items:
+                    # The discriminator chooses the class, so it is no field of that class.
+                    fields = {key: value for key, value in item.items() if key != discriminator}
+                    result_kwargs[field.name].append(_from_section(tag_map[item[discriminator]], section_name, fields))
             elif isinstance(raw, dict):
                 # Single TOML table [section]: reconstruct one instance.
                 # If the field expects a list, wrap the single instance.
-                instance: Any = _from_section(inner_type, raw)  # pyrefly: ignore[bad-argument-type]
+                instance: Any = _from_section(inner_type, section_name, raw)  # pyrefly: ignore[bad-argument-type]
                 result_kwargs[field.name] = [instance] if is_list(field.type) else instance
             else:  # list of dicts - TOML [[array of tables]]
                 # pyrefly: ignore[bad-argument-type]
-                result_kwargs[field.name] = [_from_section(inner_type, item) for item in raw]
+                result_kwargs[field.name] = [_from_section(inner_type, section_name, item) for item in raw]
         elif is_config_class(field.type):
             # Nested ConfigClass with no section= - recurse, sharing the same
             # mutable kwargs so the nested class pops its own fields out.

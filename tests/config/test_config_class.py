@@ -1,4 +1,6 @@
+import contextlib
 import dataclasses
+import io
 import unittest
 from enum import Enum
 from typing import Any, Dict, List, Optional, Self, Tuple
@@ -10,6 +12,7 @@ from scaler.config.config_class import ConfigClass
 from scaler.config.mixins import ConfigType
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.type_utils import parse_bool
 
 
@@ -171,6 +174,45 @@ class TestConfigClass(unittest.TestCase):
 
                 with patch("sys.argv", ["script", *argv[:1]]), self.assertRaises(SystemExit):
                     MyConfig.parse("script", "my_config")
+
+    def test_unknown_keys_are_named(self) -> None:
+        """A misspelled key or section starts the command with a default that the user did not ask for."""
+        config_file = b"""
+            [schedular]
+            [gui]
+            unknown_to_the_scheduler = 1
+
+            [scheduler]
+            bind-address = "tcp://127.0.0.1:1"
+            object_storage_address = "tcp://127.0.0.1:2"
+            worker_timeout_second = 600
+            protected = true
+            something_else = 1
+            type = "scheduler"
+
+            [scheduler.logging_config]
+            logging-pahts = "/dev/stdout"
+            logging_level = "INFO"
+            """
+        with (
+            patch("sys.argv", ["scaler_scheduler", "--config", "file"]),
+            patch("builtins.open", mock_open(read_data=config_file)),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            SchedulerConfig.parse("scaler_scheduler", "scheduler")
+
+        self.assertEqual(
+            stderr.getvalue().splitlines(),
+            [
+                "warning: ignoring unknown config section [schedular], did you mean scheduler?",
+                "warning: ignoring unknown config key worker_timeout_second in [scheduler],"
+                " did you mean worker_timeout_seconds?",
+                "warning: ignoring unknown config key something_else in [scheduler]",
+                "warning: ignoring unknown config key type in [scheduler]",
+                "warning: ignoring unknown config key logging-pahts in [scheduler.logging_config],"
+                " did you mean logging_paths?",
+            ],
+        )
 
     @patch("sys.argv", ["script", "--outer", "0", "--inner", "1"])
     def test_config_class_field(self) -> None:

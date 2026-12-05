@@ -5,7 +5,13 @@ from typing import Any, Dict, List, Optional, Self
 
 import argcomplete
 
-from scaler.config.loading import _env_defaults, _find_config_arg, _load_toml, _toml_section_defaults
+from scaler.config.loading import (
+    _env_defaults,
+    _find_config_arg,
+    _load_toml,
+    _toml_section_defaults,
+    _warn_about_unknown_keys,
+)
 from scaler.config.reconstruction import _from_args, _from_args_with_subcommands
 
 # Re-export parse_bool so existing imports from this module continue to work.
@@ -300,7 +306,9 @@ class ConfigClass:
         injected_dests: Dict[str, Any] = {}
         if config_path:
             toml_data = _load_toml(config_path)
-            toml_defs = _toml_section_defaults(toml_data.get(section, {}), cls)
+            section_data = toml_data.get(section, {})
+            _warn_about_unknown_keys(section, section_data, cls)
+            toml_defs = _toml_section_defaults(section_data, cls)
             if toml_defs:
                 parser.set_defaults(**toml_defs)
                 injected_dests.update(toml_defs)

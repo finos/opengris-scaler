@@ -6,7 +6,7 @@ from typing import Any, Dict, Type, Union, cast
 import argcomplete
 
 from scaler.config.config_class import ConfigClass
-from scaler.config.loading import _load_toml
+from scaler.config.loading import _load_toml, _warn_about_unknown_keys
 from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -36,6 +36,9 @@ _TYPE_MAP: Dict[str, Type[ConfigClass]] = {
     OCIRawWorkerManagerConfig._tag: OCIRawWorkerManagerConfig,
     OCIHPCWorkerManagerConfig._tag: OCIHPCWorkerManagerConfig,
 }
+
+# This key of a [[worker_manager]] chooses its config class, so it is no field of that class.
+TYPE_KEY = "type"
 
 
 def main() -> None:
@@ -67,7 +70,7 @@ def main() -> None:
         entries = toml_data.get("worker_manager", [])
         if isinstance(entries, dict):
             entries = [entries]
-        matching = [e for e in entries if e.get("type") == wm_type]
+        matching = [e for e in entries if e.get(TYPE_KEY) == wm_type]
         if not matching:
             print(f"scaler_worker_manager: no worker manager of type '{wm_type}' found in config", file=sys.stderr)
             sys.exit(1)
@@ -78,7 +81,8 @@ def main() -> None:
                 file=sys.stderr,
             )
             sys.exit(1)
-        section_data = matching[0]
+        section_data = {key: value for key, value in matching[0].items() if key != TYPE_KEY}
+        _warn_about_unknown_keys("worker_manager", section_data, config_cls)
 
     wm_config = cast(
         _AnyWorkerManagerConfig, config_cls.parse_with_section("scaler_worker_manager", section_data, argv=argv)

@@ -1,5 +1,7 @@
+import contextlib
 import dataclasses
 import importlib.util
+import io
 import unittest
 from typing import Optional
 from unittest.mock import mock_open, patch
@@ -1181,6 +1183,36 @@ worker_manager_id = "wm-2"
             with self.assertRaises(SystemExit) as ctx:
                 main()
             self.assertEqual(ctx.exception.code, 1)
+
+    def test_unknown_keys_are_named(self) -> None:
+        toml_content = b"""
+[[worker_manager]]
+type = "baremetal_native"
+scheduler_address = "tcp://127.0.0.1:6378"
+worker_manager_id = "wm"
+max_task_concurency = 1
+
+[[worker_manager]]
+type = "symphony"
+unknown_to_the_native_worker_manager = 1
+"""
+        with (
+            patch("builtins.open", mock_open(read_data=toml_content)),
+            patch("sys.argv", ["scaler_worker_manager", "baremetal_native", "--config", "cfg.toml"]),
+            patch("scaler.entry_points.worker_manager.bootstrap_process"),
+            patch("scaler.entry_points.worker_manager.register_event_loop"),
+            patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager"),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            from scaler.entry_points.worker_manager import main
+
+            main()
+
+        self.assertEqual(
+            stderr.getvalue(),
+            "warning: ignoring unknown config key max_task_concurency in [worker_manager],"
+            " did you mean max_task_concurrency?\n",
+        )
 
     def test_children_address_is_not_read_as_a_config_file(self) -> None:
         """argparse reads a -ca that it does not know as -c with the value "a"."""
