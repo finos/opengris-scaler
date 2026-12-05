@@ -93,7 +93,6 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \
 --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \
---task-timeout-seconds {worker_config.task_timeout_seconds} \
 --garbage-collect-interval-seconds {worker_config.garbage_collect_interval_seconds} \
 --death-timeout-seconds {worker_config.death_timeout_seconds} \
 --trim-memory-threshold-bytes {worker_config.trim_memory_threshold_bytes} \

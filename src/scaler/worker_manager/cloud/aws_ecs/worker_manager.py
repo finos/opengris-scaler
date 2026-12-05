@@ -32,7 +32,6 @@ class ECSWorkerProvisioner(UnitProvisioner):
             math.ceil(self._max_task_concurrency / config.ecs_task_cpu) if self._max_task_concurrency != -1 else -1
         )
         self._heartbeat_interval_seconds = config.worker_config.heartbeat_interval_seconds
-        self._task_timeout_seconds = config.worker_config.task_timeout_seconds
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
@@ -114,7 +113,6 @@ class ECSWorkerProvisioner(UnitProvisioner):
             f"--worker-type ECS "
             f"--per-worker-task-queue-size {self._per_worker_task_queue_size} "
             f"--heartbeat-interval-seconds {self._heartbeat_interval_seconds} "
-            f"--task-timeout-seconds {self._task_timeout_seconds} "
             f"--garbage-collect-interval-seconds {self._garbage_collect_interval_seconds} "
             f"--death-timeout-seconds {self._death_timeout_seconds} "
             f"--trim-memory-threshold-bytes {self._trim_memory_threshold_bytes} "

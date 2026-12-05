@@ -246,9 +246,9 @@ class TestScalerAllConfigShape(unittest.TestCase):
         caps = config.worker_managers[0].worker_config.per_worker_capabilities
         self.assertIn("linux", caps.capabilities)
 
-    def test_worker_config_task_timeout_seconds(self) -> None:
-        config = self._parse(self._native_base(task_timeout_seconds=300))
-        self.assertEqual(config.worker_managers[0].worker_config.task_timeout_seconds, 300)
+    def test_worker_config_death_timeout_seconds(self) -> None:
+        config = self._parse(self._native_base(death_timeout_seconds=400))
+        self.assertEqual(config.worker_managers[0].worker_config.death_timeout_seconds, 400)
 
     def test_orb_aws_ec2_worker_manager_parsed_from_toml(self) -> None:
         toml = {

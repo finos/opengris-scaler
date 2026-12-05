@@ -31,7 +31,7 @@ class TestSchedulerConfigValidation(unittest.TestCase):
         self.assertEqual(_config(load_balance_seconds=5).load_balance_seconds, 5)
 
     def test_non_positive_timeouts_rejected(self) -> None:
-        for field in ("client_timeout_seconds", "worker_timeout_seconds", "object_retention_seconds"):
+        for field in ("client_timeout_seconds", "worker_timeout_seconds"):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 _config(**{field: 0})
 

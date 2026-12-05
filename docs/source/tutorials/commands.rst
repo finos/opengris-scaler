@@ -268,10 +268,6 @@ Scheduler arguments
      - No
      - ``True``
      - Protect scheduler/workers from client shutdown requests.
-   * - ``-mt``, ``--max-number-of-tasks-waiting``
-     - No
-     - ``-1``
-     - Max queued tasks while workers are saturated (``-1`` means unlimited).
    * - ``-ct``, ``--client-timeout-seconds``
      - No
      - ``60``
@@ -280,10 +276,6 @@ Scheduler arguments
      - No
      - ``60``
      - Worker heartbeat timeout.
-   * - ``-ot``, ``--object-retention-seconds``
-     - No
-     - ``60``
-     - Object retention timeout.
    * - ``-ls``, ``--load-balance-seconds``
      - No
      - ``1``
@@ -498,10 +490,6 @@ Arguments (shared by all subcommands)
      - No
      - ``2``
      - Worker heartbeat interval.
-   * - ``-tts``, ``--task-timeout-seconds``
-     - No
-     - ``0``
-     - Task timeout (``0`` means no timeout).
    * - ``-dts``, ``--death-timeout-seconds``
      - No
      - ``300``
