@@ -190,3 +190,31 @@ TEST_F(OpenSSLTest, EchoServer)
         loop.run(UV_RUN_ONCE);
     }
 }
+
+TEST_F(OpenSSLTest, DestroyedSocketCallsNoReadCallback)
+{
+    // As libuv does for a closing stream: the owner that destroys a reading socket gets no read callback from it.
+    scaler::wrapper::uv::Loop loop = UV_EXIT_ON_ERROR(scaler::wrapper::uv::Loop::init());
+
+    TLSEchoServer server(loop, createServerContext());
+
+    std::optional<scaler::wrapper::openssl::SecureSocket> client {
+        UV_EXIT_ON_ERROR(scaler::wrapper::openssl::SecureSocket::init(loop, createClientContext()))};
+
+    bool connected  = false;
+    bool readCalled = false;
+
+    UV_EXIT_ON_ERROR(client->connect(server.address(), [&](std::expected<void, scaler::wrapper::uv::Error> result) {
+        UV_EXIT_ON_ERROR(result);
+        UV_EXIT_ON_ERROR(client->readStart(
+            [&](std::expected<std::span<const uint8_t>, scaler::wrapper::uv::Error>) { readCalled = true; }));
+        connected = true;
+    }));
+
+    while (!connected) {
+        loop.run(UV_RUN_ONCE);
+    }
+
+    client.reset();
+    ASSERT_FALSE(readCalled);
+}
