@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import multiprocessing
 import os
 import signal
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import psutil
 from typing_extensions import override
@@ -29,6 +30,7 @@ from scaler.protocol.capnp import (
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
+from scaler.worker_manager import runner as runner_module
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
 from tests.worker_manager import parent_subject
@@ -52,6 +54,14 @@ RESET_PARENT_REACHED_WITHIN_SECONDS = 20
 STOPPED_PARENT_SECONDS = 2
 # A child stuck reconnecting to a stranger grew by 1 GiB a second: stop it long before that hurts the machine.
 MAX_CHILD_MEMORY_BYTES = 1024 * 1024 * 1024
+# A child that waits this long for its parent warns and dials again: a few times within a drain of TASK_SECONDS.
+SHORT_RELINK_SECONDS = 2
+# A child's dial fails this fast while the parent is away, with the exit notification queued on it.
+SHORT_DIAL_TIMEOUT_SECONDS = 1
+# Longer than a failing dial, so that the notification sent on it is lost.
+PARENT_AWAY_AFTER_SIGTERM_SECONDS = 3
+# Outlasts the parent's absence and the child's redial, so that the child still drains when the parent returns.
+AWAY_TASK_SECONDS = 12
 
 
 def _add(a: int, b: int) -> int:
@@ -119,23 +129,39 @@ class _FakeParent:
 
 
 def _child_manager_process(
-    combo: SchedulerClusterCombo, parent_address: AddressConfig, ready_file: Optional[str] = None
+    combo: SchedulerClusterCombo,
+    parent_address: AddressConfig,
+    ready_file: Optional[str] = None,
+    runner_constants: Optional[Dict[str, int]] = None,
+    log_path: Optional[str] = None,
 ) -> multiprocessing.process.BaseProcess:
-    return multiprocessing.get_context("spawn").Process(
-        target=NativeWorkerManager(
-            NativeWorkerManagerConfig(
-                worker_manager_config=WorkerManagerConfig(
-                    scheduler_address=AddressConfig.from_string(combo.get_address()),
-                    worker_manager_id=WorkerManagerID.from_string("nesting-test"),
-                    max_task_concurrency=1,
-                ),
-                worker_config=WorkerConfig(heartbeat_interval_seconds=1),
-                parent_address=parent_address,
-                unit_id=UNIT_ID,
-                ready_file=ready_file,
-            )
-        ).run
+    manager = NativeWorkerManager(
+        NativeWorkerManagerConfig(
+            worker_manager_config=WorkerManagerConfig(
+                scheduler_address=AddressConfig.from_string(combo.get_address()),
+                worker_manager_id=WorkerManagerID.from_string("nesting-test"),
+                max_task_concurrency=1,
+            ),
+            worker_config=WorkerConfig(heartbeat_interval_seconds=1),
+            parent_address=parent_address,
+            unit_id=UNIT_ID,
+            ready_file=ready_file,
+        )
     )
+    if runner_constants is None:
+        return multiprocessing.get_context("spawn").Process(target=manager.run)
+    return multiprocessing.get_context("spawn").Process(
+        target=_run_child_manager, args=(manager, runner_constants, log_path)
+    )
+
+
+def _run_child_manager(manager: NativeWorkerManager, runner_constants: Dict[str, int], log_path: Optional[str]) -> None:
+    """Run the child with other waits in its runner, logging to `log_path`."""
+    if log_path is not None:
+        logging.basicConfig(filename=log_path, level=logging.INFO)
+    for name, value in runner_constants.items():
+        setattr(runner_module, name, value)
+    manager.run()
 
 
 def _live_workers(child_process: multiprocessing.process.BaseProcess) -> List[psutil.Process]:
@@ -250,6 +276,145 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             combo.shutdown()
             os.unlink(start_log_path)
             ready_directory.cleanup()
+
+    @unittest.skipIf(sys.platform == "win32", "SIGTERM drains only on POSIX")
+    async def test_a_child_manager_leaves_its_parent_and_drains_on_sigterm(self) -> None:
+        """SIGTERM tells the parent at once that the unit is gone and ends its heartbeats, then the task finishes."""
+        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await parent.bind()  # the child dials the address the parent bound
+        parent.task_concurrency = 1
+        combo = SchedulerClusterCombo(n_workers=0)
+        parent_task = asyncio.ensure_future(parent.run())
+        child_process = _child_manager_process(combo, parent.address)
+        start_log_fd, start_log_path = tempfile.mkstemp(prefix="scaler_sigterm_", suffix=".log")
+        os.close(start_log_fd)
+        loop = asyncio.get_running_loop()
+        try:
+            child_process.start()
+
+            with Client(address=combo.get_address()) as client:
+                future = client.submit(_record_start_then_sleep, start_log_path, TASK_SECONDS)
+                while os.path.getsize(start_log_path) == 0:
+                    await asyncio.sleep(0.1)
+
+                assert child_process.pid is not None
+                os.kill(child_process.pid, signal.SIGTERM)
+                await asyncio.wait_for(parent.child_gone.wait(), TASK_SECONDS)
+                self.assertFalse(future.done(), "the parent hears of the exit before the task ends")
+                heartbeats_at_notification = parent.received.count("WorkerManagerHeartbeat")
+
+                result = await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
+
+            self.assertEqual(result, TASK_SECONDS)
+            with open(start_log_path) as start_log:
+                self.assertEqual(len(start_log.readlines()), 1, "the drained task must run once, not restart")
+
+            await loop.run_in_executor(None, child_process.join, TIMEOUT_SECONDS)
+            self.assertEqual(child_process.exitcode, 0)
+            self.assertEqual(parent.received.count("WorkerManagerHeartbeat"), heartbeats_at_notification)
+        finally:
+            if child_process.is_alive():
+                child_process.kill()
+                child_process.join()
+            parent_task.cancel()
+            parent.destroy()
+            combo.shutdown()
+            os.unlink(start_log_path)
+
+    @unittest.skipIf(sys.platform == "win32", "SIGTERM drains only on POSIX")
+    async def test_a_child_manager_that_left_its_parent_dials_it_no_more(self) -> None:
+        """While the child drains after SIGTERM, its parent says nothing more: the child neither warns nor dials it."""
+        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await parent.bind()  # the child dials the address the parent bound
+        parent.task_concurrency = 1
+        combo = SchedulerClusterCombo(n_workers=0)
+        parent_task = asyncio.ensure_future(parent.run())
+        log_fd, log_path = tempfile.mkstemp(prefix="scaler_drain_", suffix=".log")
+        os.close(log_fd)
+        start_log_fd, start_log_path = tempfile.mkstemp(prefix="scaler_drain_start_", suffix=".log")
+        os.close(start_log_fd)
+        relink = {"WORKER_MANAGER_PARENT_RELINK_SECONDS": SHORT_RELINK_SECONDS}
+        child_process = _child_manager_process(combo, parent.address, runner_constants=relink, log_path=log_path)
+        loop = asyncio.get_running_loop()
+        try:
+            child_process.start()
+
+            with Client(address=combo.get_address()) as client:
+                future = client.submit(_record_start_then_sleep, start_log_path, TASK_SECONDS)
+                while os.path.getsize(start_log_path) == 0:
+                    await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+                assert child_process.pid is not None
+                os.kill(child_process.pid, signal.SIGTERM)
+                await asyncio.wait_for(parent.child_gone.wait(), TASK_SECONDS)
+                await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
+
+            await loop.run_in_executor(None, child_process.join, TIMEOUT_SECONDS)
+            self.assertEqual(child_process.exitcode, 0)
+            with open(log_path) as log:
+                after_sigterm = log.read().split("received SIGTERM", 1)[1]
+            self.assertNotIn("dialing it again", after_sigterm)
+        finally:
+            if child_process.is_alive():
+                child_process.kill()
+                child_process.join()
+            parent_task.cancel()
+            parent.destroy()
+            combo.shutdown()
+            os.unlink(log_path)
+            os.unlink(start_log_path)
+
+    @unittest.skipIf(sys.platform == "win32", "SIGTERM drains only on POSIX")
+    async def test_a_child_manager_tells_the_parent_that_comes_back_that_it_left(self) -> None:
+        """The exit notification of a SIGTERM while the parent is away goes down with the failing dial.
+
+        The child sends it again to the parent that answers, and sends no heartbeat.
+        """
+        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await parent.bind()  # the child dials the address the parent bound
+        parent.task_concurrency = 1
+        combo = SchedulerClusterCombo(n_workers=0)
+        parent_task = asyncio.ensure_future(parent.run())
+        dial_timeout = {"WORKER_MANAGER_PARENT_DIAL_TIMEOUT_SECONDS": SHORT_DIAL_TIMEOUT_SECONDS}
+        child_process = _child_manager_process(combo, parent.address, runner_constants=dial_timeout)
+        restarted_parent = _FakeParent(parent.address, identity=b"restarted-parent")
+        restarted_parent_task: Optional[asyncio.Future[None]] = None
+        start_log_fd, start_log_path = tempfile.mkstemp(prefix="scaler_away_", suffix=".log")
+        os.close(start_log_fd)
+        loop = asyncio.get_running_loop()
+        try:
+            child_process.start()
+
+            with Client(address=combo.get_address()) as client:
+                future = client.submit(_record_start_then_sleep, start_log_path, AWAY_TASK_SECONDS)
+                while os.path.getsize(start_log_path) == 0:
+                    await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+                parent_task.cancel()
+                parent.destroy()
+                await asyncio.sleep(SHORT_DIAL_TIMEOUT_SECONDS)  # the child dials the parent that is gone
+                assert child_process.pid is not None
+                os.kill(child_process.pid, signal.SIGTERM)
+                await asyncio.sleep(PARENT_AWAY_AFTER_SIGTERM_SECONDS)
+
+                await restarted_parent.bind()
+                restarted_parent_task = asyncio.ensure_future(restarted_parent.run())
+                await asyncio.wait_for(restarted_parent.child_gone.wait(), PARENT_REACHED_WITHIN_SECONDS)
+                self.assertEqual(restarted_parent.received, ["WorkerManagerDisconnectNotification"])
+                await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
+
+            await loop.run_in_executor(None, child_process.join, TIMEOUT_SECONDS)
+            self.assertEqual(child_process.exitcode, 0)
+        finally:
+            if child_process.is_alive():
+                child_process.kill()
+                child_process.join()
+            parent_task.cancel()
+            if restarted_parent_task is not None:
+                restarted_parent_task.cancel()
+            restarted_parent.destroy()
+            combo.shutdown()
+            os.unlink(start_log_path)
 
     async def test_a_child_manager_told_to_shut_down_first_never_marks_itself_ready(self) -> None:
         """A manager restarted in a retired resource removes a stale ready file and never writes a new one."""
