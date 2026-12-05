@@ -20,8 +20,7 @@ from scaler.config.defaults import DEFAULT_CLIENT_TIMEOUT_SECONDS, DEFAULT_HEART
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
-from scaler.io.ymq import YMQException
-from scaler.protocol.capnp import BaseMessage, ClientDisconnect, ClientShutdownResponse, GraphTask, Task
+from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
 from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.utility.exceptions import ClientQuitException, MissingObjects
 from scaler.utility.graph.optimization import cull_graph
@@ -497,31 +496,18 @@ class Client:
 
         self._future_manager.cancel_all_futures()
 
-        try:
-            self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
-        except YMQException:
-            # Race: between the _stop_event.is_set() check above and this send, the agent
-            # thread can observe the scheduler going away, exit __get_loops, and destroy its
-            # internal binder. The send then fails with ConnectorSocketClosedByRemoteEnd. The
-            # agent has already torn itself down, so just fall through to __destroy().
-            pass
+        self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
 
         self.__destroy()
 
     def __receive_shutdown_response(self) -> None:
         assert self._connector_agent is not None
-        message: Optional[BaseMessage] = None
-        try:
-            while not isinstance(message, ClientShutdownResponse):
-                message = self._connector_agent.receive()
-        except YMQException:
-            # The scheduler may close its end of the socket immediately after raising
-            # ClientShutdownException, before YMQ has flushed the ClientShutdownResponse on the wire.
-            # The client agent then sees the remote-end close and tears down its connectors, which
-            # surfaces here as a YMQException. Treat this as a successful shutdown -- the scheduler
-            # acknowledged the request before quitting.
+        message = self._connector_agent.receive()
+        if message is None:
+            # The agent lost the scheduler first: it may quit before YMQ has flushed the response on the wire.
             return
 
+        assert isinstance(message, ClientShutdownResponse)
         if not message.accepted:
             raise ValueError("Scheduler is in protected mode. Can't shutdown")
 
@@ -563,6 +549,9 @@ class Client:
 
         function_args: List[Task.Argument] = []
         for keyword, arg in [*(("", arg) for arg in args), *kwargs.items()]:
+            if not isinstance(keyword, str):
+                raise TypeError("keywords must be strings")  # as a call with **kwargs raises
+
             if isinstance(arg, ObjectReference):
                 if not self._object_buffer.is_valid_object_id(arg.object_id):
                     raise MissingObjects(f"unknown object: {arg.object_id!r}.")

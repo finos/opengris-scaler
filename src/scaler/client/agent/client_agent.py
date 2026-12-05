@@ -48,7 +48,6 @@ class ClientAgent(threading.Thread):
     def __init__(
         self,
         identity: ClientID,
-        client_agent_address: AddressConfig,
         scheduler_address: AddressConfig,
         network_backend: NetworkBackend,
         future_manager: ClientFutureManager,
@@ -56,8 +55,8 @@ class ClientAgent(threading.Thread):
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer,
+        internal_connector_factory: Callable[..., AsyncConnector],
         object_storage_address: Optional[str] = None,
-        internal_connector_factory: Optional["Callable[..., AsyncConnector]"] = None,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
         threading.Thread.__init__(self, daemon=True)
@@ -69,7 +68,6 @@ class ClientAgent(threading.Thread):
         self._security_config = security_config
 
         self._identity = identity
-        self._client_agent_address = client_agent_address
         self._scheduler_address = scheduler_address
         self._network_backend = network_backend
 
@@ -78,24 +76,13 @@ class ClientAgent(threading.Thread):
         if object_storage_address is not None:
             self._object_storage_address.set_result(AddressConfig.from_string(object_storage_address))
 
-        # The loop is started by the agent, but the client's thread needs it to schedule coroutines on the agent. A
-        # future safely publishes it across both threads, and lets the client wait if it gets there first. The client
-        # does get there first when the object storage address is known upfront, as it then does not wait on the
-        # scheduler before submitting objects.
+        # The agent's thread sets the loop, and the client's thread, which may get there first, waits on the future.
         self._loop: concurrent.futures.Future[asyncio.AbstractEventLoop] = concurrent.futures.Future()
         self._connector_storage: AsyncObjectStorageConnector
 
         self._future_manager = future_manager
 
-        # In the native path both connectors go through the network backend.
-        # The in-process bridge for browser clients supplies a factory for the
-        # *internal* connector so it can wire client<->agent message flow
-        # through an in-memory queue instead of a real IPC socket; the factory
-        # has the same signature as ``network_backend.create_async_connector``.
-        self._internal_connector_is_in_process = internal_connector_factory is not None
-        create_internal = internal_connector_factory or self._network_backend.create_async_connector
-
-        self._connector_internal: AsyncConnector = create_internal(
+        self._connector_internal: AsyncConnector = internal_connector_factory(
             identity=self._identity, callback=self.__on_receive_from_client
         )
 
@@ -141,13 +128,16 @@ class ClientAgent(threading.Thread):
         self.__initialize()
         await self.__get_loops()
 
+    def get_event_loop(self) -> asyncio.AbstractEventLoop:
+        """Can be called from any thread, but blocks until the agent starts its event loop."""
+        return self._loop.result()
+
     def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
         """Schedules a coroutine on the agent's event loop, returns a future that completes with its result.
 
-        Can be called from any thread, but blocks until the agent starts its event loop. Raises a `RuntimeError` if
-        the agent's loop is closed.
+        Raises a `RuntimeError` if the agent's loop is closed.
         """
-        return asyncio.run_coroutine_threadsafe(coroutine, self._loop.result())
+        return asyncio.run_coroutine_threadsafe(coroutine, self.get_event_loop())
 
     async def get_object_storage_connector(self) -> AsyncObjectStorageConnector:
         """Returns the agent's object storage connector, or blocks until it is connected."""
@@ -213,8 +203,6 @@ class ClientAgent(threading.Thread):
     async def __get_loops(self) -> None:
         exception = None
         try:
-            await self._connector_internal.bind(self._client_agent_address)
-
             logger.info(f"{self.__class__.__name__}: connect to scheduler at {self._scheduler_address}")
             await self._connector_external.connect(
                 self._scheduler_address, ConnectorRemoteType.Binder, security_config=self._security_config

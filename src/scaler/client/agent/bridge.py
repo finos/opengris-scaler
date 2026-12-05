@@ -2,28 +2,29 @@
 ``ClientAgent`` so that different execution environments can share the same
 ``Client`` code.
 
-On native CPython, the ``Client`` runs in the user's thread and the
-``ClientAgent`` runs its asyncio loop in a background thread. The two
-communicate over an "internal" IPC socket pair (``ipc://`` or ``tcp://`` on
-Windows) so the ``Client`` can submit tasks synchronously while the agent
-handles network I/O and manager state on its own loop.
+Both always live in the same process, and exchange their messages in memory.
 
-Browser / Pyodide environments cannot start threads and cannot create IPC
-sockets, but they can run the same ``ClientAgent`` logic directly on the single
-available asyncio loop (via JSPI's ``pyodide.ffi.run_sync`` to keep the
-``Client``'s sync API). This module defines the interface both paths must
-satisfy, and implements both the native (``IPCAgentBridge``) and browser
-(``InProcessAgentBridge``) paths.
+On native CPython, the ``Client`` runs in the user's thread and the
+``ClientAgent`` runs its asyncio loop in a background thread, so the ``Client``
+can submit tasks synchronously while the agent handles network I/O and manager
+state on its own loop.
+
+Browser / Pyodide environments cannot start threads, but they can run the same
+``ClientAgent`` logic directly on the single available asyncio loop (via JSPI's
+``pyodide.ffi.run_sync`` to keep the ``Client``'s sync API). This module defines
+the interface both paths must satisfy, and implements both the native
+(``ThreadAgentBridge``) and browser (``InProcessAgentBridge``) paths.
 """
 
 import asyncio
 import concurrent.futures
+import functools
+import queue
 import struct
 import sys
 import threading
 import time
-import uuid
-from typing import Any, Awaitable, Callable, Coroutine, Iterable, Iterator, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Coroutine, Iterable, Iterator, Optional, TypeVar, Union
 
 from typing_extensions import override
 
@@ -48,18 +49,8 @@ from scaler.utility.identifiers import ClientID
 T = TypeVar("T")
 
 
-class IPCAgentBridge(ClientAgentBridge):
-    """Native-CPython bridge that runs the ``ClientAgent`` on a background thread.
-
-    Creates a dedicated "internal" connector address, instantiates the agent
-    with that address on the bind side, and exposes a ``SyncConnector`` on the
-    connect side so the ``Client`` can ``send()``/``receive()`` synchronously
-    from the user's thread while the agent's loop runs concurrently.
-
-    This is the historical behavior of ``Client.__initialize__``; the class
-    only wraps it behind a common interface so the browser path can supply a
-    drop-in replacement.
-    """
+class ThreadAgentBridge(ClientAgentBridge):
+    """Native-CPython bridge that runs the ``ClientAgent`` on a background thread."""
 
     def __init__(
         self,
@@ -75,17 +66,11 @@ class IPCAgentBridge(ClientAgentBridge):
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
-        self._identity = identity
-        self._backend = network_backend
-        self._security_config = security_config
-
-        self._client_agent_address = self._backend.create_internal_address(
-            f"scaler_client_{uuid.uuid4().hex}", same_process=True
-        )
+        client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
+        agent_to_client: queue.SimpleQueue[Optional[BaseMessage]] = queue.SimpleQueue()
 
         self._agent = ClientAgent(
             identity=identity,
-            client_agent_address=self._client_agent_address,
             scheduler_address=scheduler_address,
             network_backend=network_backend,
             future_manager=future_manager,
@@ -93,11 +78,16 @@ class IPCAgentBridge(ClientAgentBridge):
             timeout_seconds=timeout_seconds,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             serializer=serializer,
+            internal_connector_factory=functools.partial(
+                _InProcessAsyncConnector, incoming=client_to_agent, outgoing=agent_to_client
+            ),
             object_storage_address=object_storage_address,
             security_config=security_config,
         )
 
-        self._connector: Optional[SyncConnector] = None
+        self._connector = _ThreadSyncConnector(
+            identity=identity, agent=self._agent, incoming=client_to_agent, outgoing=agent_to_client
+        )
 
         # One thread, which starts with the first callback: a client's callbacks run one after the other.
         self._callback_thread_id: Optional[int] = None
@@ -110,13 +100,6 @@ class IPCAgentBridge(ClientAgentBridge):
 
     @property
     def connector(self) -> SyncConnector:
-        if self._connector is None:
-            # Lazily created so we don't pay the cost until the client actually asks for it.
-            self._connector = self._backend.create_sync_connector(
-                identity=self._identity,
-                connector_remote_type=ConnectorRemoteType.Connector,
-                address=self._client_agent_address,
-            )
         return self._connector
 
     def is_alive(self) -> bool:
@@ -152,16 +135,14 @@ class IPCAgentBridge(ClientAgentBridge):
 # ---------------------------------------------------------------------------
 # In-process / browser bridge.
 #
-# Implements the same ``ClientAgentBridge`` interface without using threads or
-# real IPC sockets. The ``ClientAgent`` coroutine runs on the user's asyncio
-# loop (the only loop available under Pyodide) and the two connectors linking
-# the agent to the client are in-memory queues.
+# Implements the same ``ClientAgentBridge`` interface without using threads. The
+# ``ClientAgent`` coroutine runs on the user's asyncio loop, the only loop
+# available under Pyodide.
 #
 # The sync half of the connector pair blocks via ``pyodide.ffi.run_sync``
 # (JSPI), which suspends the current WebAssembly stack while the asyncio loop
 # continues to drive the coroutine. JSPI is required; see ``Client`` for the
-# preflight check. The queues exchange ``BaseMessage`` objects directly -- no
-# serialization round-trip is performed between client and agent.
+# preflight check.
 
 
 def _run_sync(coro: Awaitable[Any]) -> Any:
@@ -621,6 +602,9 @@ _IN_PROCESS_ADDRESS: AddressConfig = AddressConfig(SocketType.inproc, host="scal
 class _InProcessAsyncConnector(AsyncConnector):
     """The agent-side half of the in-process connector pair.
 
+    The queues carry ``BaseMessage`` objects directly.
+    The wire protocol between client and agent is internal, so its messages need not be serialized.
+
     ``bind`` and ``connect`` are no-ops (there is no real socket to bind).
     ``routine`` pulls one message from the client->agent queue and dispatches
     it to the agent's callback, mirroring the contract of the ymq-backed
@@ -632,7 +616,7 @@ class _InProcessAsyncConnector(AsyncConnector):
         identity: bytes,
         callback: Callable[[BaseMessage], Awaitable[None]],
         incoming: asyncio.Queue[Optional[BaseMessage]],
-        outgoing: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: Union[asyncio.Queue[Optional[BaseMessage]], queue.SimpleQueue[Optional[BaseMessage]]],
     ) -> None:
         self._identity = identity
         self._callback = callback
@@ -674,7 +658,7 @@ class _InProcessAsyncConnector(AsyncConnector):
     async def send(self, message: BaseMessage, *, detached: bool) -> None:
         if self._destroyed:
             return
-        await self._outgoing.put(message)
+        self._outgoing.put_nowait(message)
 
     async def receive(self) -> Optional[BaseMessage]:
         if self._destroyed:
@@ -688,8 +672,44 @@ class _InProcessAsyncConnector(AsyncConnector):
         await self._callback(message)
 
 
+class _ThreadSyncConnector(SyncConnector):
+    """The client-side half of the in-process connector pair, for an agent that runs on its own thread."""
+
+    def __init__(
+        self,
+        identity: bytes,
+        agent: ClientAgent,
+        incoming: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: queue.SimpleQueue[Optional[BaseMessage]],
+    ) -> None:
+        self._identity = identity
+        self._agent = agent
+        self._incoming = incoming  # client -> agent (we write here)
+        self._outgoing = outgoing  # agent -> client (we read from here)
+
+    @property
+    def identity(self) -> bytes:
+        return self._identity
+
+    @property
+    def address(self) -> AddressConfig:
+        return _IN_PROCESS_ADDRESS
+
+    def send(self, message: BaseMessage) -> None:
+        try:
+            self._agent.get_event_loop().call_soon_threadsafe(self._incoming.put_nowait, message)
+        except RuntimeError:
+            pass  # the agent has ended and closed its loop, which completed every future
+
+    def receive(self) -> Optional[BaseMessage]:
+        return self._outgoing.get()
+
+    def destroy(self) -> None:
+        pass
+
+
 class _InProcessSyncConnector(SyncConnector):
-    """The client-side half of the in-process connector pair.
+    """The client-side half of the in-process connector pair, for an agent that runs on the client's event loop.
 
     Uses JSPI's ``run_sync`` to present a synchronous API backed by the same
     ``asyncio.Queue`` objects the agent reads from / writes to.
@@ -808,26 +828,15 @@ class InProcessAgentBridge(ClientAgentBridge):
         self._stop_event = stop_event
         self._security_config = security_config
 
-        # Queues carry BaseMessage objects directly; the wire protocol between
-        # Client and Agent is internal and need not be serialized.
-        self._client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
-        self._agent_to_client: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
+        client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
+        agent_to_client: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
 
         self._sync_connector = _InProcessSyncConnector(
-            identity=identity,
-            address=_IN_PROCESS_ADDRESS,
-            incoming=self._client_to_agent,
-            outgoing=self._agent_to_client,
+            identity=identity, address=_IN_PROCESS_ADDRESS, incoming=client_to_agent, outgoing=agent_to_client
         )
-
-        def _internal_factory(identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]) -> AsyncConnector:
-            return _InProcessAsyncConnector(
-                identity=identity, callback=callback, incoming=self._client_to_agent, outgoing=self._agent_to_client
-            )
 
         self._agent = ClientAgent(
             identity=identity,
-            client_agent_address=_IN_PROCESS_ADDRESS,
             scheduler_address=scheduler_address,
             network_backend=network_backend,
             future_manager=future_manager,
@@ -835,8 +844,10 @@ class InProcessAgentBridge(ClientAgentBridge):
             timeout_seconds=timeout_seconds,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             serializer=serializer,
+            internal_connector_factory=functools.partial(
+                _InProcessAsyncConnector, incoming=client_to_agent, outgoing=agent_to_client
+            ),
             object_storage_address=object_storage_address,
-            internal_connector_factory=_internal_factory,
             security_config=security_config,
         )
 
@@ -903,7 +914,7 @@ class InProcessAgentBridge(ClientAgentBridge):
             except asyncio.CancelledError:
                 return
             except BaseException:
-                # Match IPCAgentBridge: join() swallows terminal errors so
+                # Match ThreadAgentBridge: join() swallows terminal errors so
                 # ``Client.__destroy`` can finish its cleanup even when the
                 # agent failed. Errors already surfaced through futures.
                 return
@@ -926,14 +937,14 @@ def create_default_bridge(
 ) -> ClientAgentBridge:
     """Pick the bridge implementation appropriate for the current platform.
 
-    Native CPython -> ``IPCAgentBridge`` (threaded, IPC).
+    Native CPython -> ``ThreadAgentBridge`` (threaded).
     Pyodide / Emscripten -> ``InProcessAgentBridge`` (single-loop, JSPI).
     """
     bridge_cls: type[ClientAgentBridge]
     if sys.platform == "emscripten":
         bridge_cls = InProcessAgentBridge
     else:
-        bridge_cls = IPCAgentBridge
+        bridge_cls = ThreadAgentBridge
 
     return bridge_cls(
         identity=identity,

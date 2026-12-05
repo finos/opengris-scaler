@@ -9,6 +9,10 @@ from scaler.utility.identifiers import ObjectID as ScalerObjectID
 
 OBJECT_ID_FORMAT = "!QQQQ"
 
+# TaskCapability.value is an Int64
+CAPABILITY_VALUE_MIN = -(2**63)
+CAPABILITY_VALUE_MAX = 2**63 - 1
+
 
 def to_capnp_object_id(object_id: ScalerObjectID) -> CapnpObjectID:
     field0, field1, field2, field3 = struct.unpack(OBJECT_ID_FORMAT, object_id)
@@ -44,8 +48,20 @@ def dict_to_capabilities(capabilities: dict[str, int] | list[capnp.TaskCapabilit
     helper rebuilds every entry as a new struct so both ``name`` and ``value`` reach the wire.
     """
     if isinstance(capabilities, dict):
+        for name, value in capabilities.items():
+            _check_capability(name, value)
         return [capnp.TaskCapability(name=name, value=value) for name, value in capabilities.items()]
     return [capnp.TaskCapability(name=c.name, value=c.value) for c in capabilities]
+
+
+def _check_capability(name: Any, value: Any) -> None:
+    """Raise in the caller what serializing the capability raises later, on the client agent's thread."""
+    if not isinstance(name, str):
+        raise TypeError(f"a capability name must be a str, not {type(name).__name__}: {name!r}")
+    if not isinstance(value, int):
+        raise TypeError(f"capability {name!r} must have an int value, not {type(value).__name__}: {value!r}")
+    if not CAPABILITY_VALUE_MIN <= value <= CAPABILITY_VALUE_MAX:
+        raise OverflowError(f"capability {name!r} has a value beyond 64 bits: {value}")
 
 
 def split_arguments(task: capnp.Task, values: List[Any]) -> Tuple[List[Any], Dict[str, Any]]:

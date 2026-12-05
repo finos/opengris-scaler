@@ -136,6 +136,24 @@ class TestClient(unittest.TestCase):
                     self.assertIsInstance(error, error_type)
                     self.assertEqual(str(error), "boom")
 
+    def test_a_value_that_cannot_be_sent_raises_at_the_call(self) -> None:
+        """A capability or keyword name that the protocol cannot carry raises in the call, and the client goes on."""
+        unsendable = (
+            ({"memory": 4e9}, TypeError),
+            ({"gpu": "1"}, TypeError),
+            ({1: 1}, TypeError),
+            ({"gpu": 2**64}, OverflowError),
+        )
+        with Client(self.address) as client:
+            for capabilities, error in unsendable:
+                with self.subTest(capabilities=capabilities), self.assertRaises(error):
+                    client.submit_verbose(round, (1.5,), {}, capabilities=capabilities)  # type: ignore[arg-type]
+
+            with self.assertRaises(TypeError):
+                client.submit_verbose(round, (1.5,), {1: 0})  # type: ignore[dict-item]
+
+            self.assertEqual(client.submit(round, 1.5).result(), 2)
+
     def test_several_threads_submit(self) -> None:
         """Threads that submit through one client at the same time all get their results, as with an Executor."""
         n_threads, n_tasks = 8, 200
