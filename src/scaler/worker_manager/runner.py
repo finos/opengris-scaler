@@ -5,16 +5,14 @@ import pathlib
 import signal
 import sys
 import time
-from typing import Callable, Dict, Optional
+from typing import Callable, Optional
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
-    NO_LIMIT,
     WORKER_MANAGER_PARENT_DIAL_TIMEOUT_SECONDS,
     WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS,
     WORKER_MANAGER_PARENT_RELINK_SECONDS,
-    WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
@@ -38,15 +36,13 @@ from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
-from scaler.worker_manager.desired_concurrency import extract_desired_count
-from scaler.worker_manager.mixins import UnitProvisioner
-from scaler.worker_manager.unit_controller import UnitController
+from scaler.worker_manager.mixins import FleetController
 
 logger = logging.getLogger(__name__)
 
 
 class WorkerManagerRunner:
-    """Connects a unit controller to its parent (the scheduler, or a parent worker manager) and to its units.
+    """Connects a fleet controller to its parent (the scheduler, or a parent worker manager) and to its units.
 
     Every link is a heartbeat and an echo. The runner answers each child manager heartbeat with the task concurrency
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
@@ -55,7 +51,7 @@ class WorkerManagerRunner:
     It drains the fleet only once the parent stays silent for `unit_timeout_seconds`.
     So a parent that restarts finds the fleet again.
     A unit (a manager with a unit id) that gets SIGTERM leaves its parent at once, then drains its fleet.
-    The provisioner is created once the children address is bound, so its units dial the port the binder got.
+    The fleet controller is created once the children address is bound, so its units dial the port the binder got.
     """
 
     def __init__(
@@ -63,8 +59,7 @@ class WorkerManagerRunner:
         name: str,
         worker_manager_config: WorkerManagerConfig,
         heartbeat_interval_seconds: int,
-        capabilities: Dict[str, int],
-        create_provisioner: Callable[[AddressConfig], UnitProvisioner],
+        create_fleet_controller: Callable[[AddressConfig], FleetController],
         children_address: AddressConfig,
         io_threads: int = 1,
         security_config: Optional[SecurityConfig] = None,
@@ -76,17 +71,13 @@ class WorkerManagerRunner:
         self._parent_address = parent_address or worker_manager_config.scheduler_address
         self._unit_id = unit_id
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
-        self._capabilities = capabilities
         self._worker_manager_id = worker_manager_config.worker_manager_id
-        self._create_provisioner = create_provisioner
-        self._provisioner: UnitProvisioner
-        self._unit_controller: UnitController
+        self._create_fleet_controller = create_fleet_controller
+        self._fleet_controller: FleetController
         self._children_address = children_address
         self._io_threads = io_threads
         self._security_config = security_config
-        self._scale_down_cooldown_seconds = worker_manager_config.scale_down_cooldown_seconds
         self._unit_timeout_seconds = worker_manager_config.unit_timeout_seconds
-        self._drain_timeout_seconds = worker_manager_config.drain_timeout_seconds
         self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
         liveness_file = worker_manager_config.liveness_file
         self._liveness_file = pathlib.Path(liveness_file) if liveness_file is not None else None
@@ -155,15 +146,11 @@ class WorkerManagerRunner:
         if self._connector_parent is None or self._left_parent:
             return  # no dial has started yet, or the parent was told this unit is gone
 
-        status = self._unit_controller.get_status()
-        max_units = self._provisioner.max_units()
-        max_task_concurrency = (
-            NO_LIMIT if max_units == NO_LIMIT else max_units * self._provisioner.task_concurrency_per_unit()
-        )
+        status = self._fleet_controller.get_status()
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
-                maxTaskConcurrency=max_task_concurrency,
-                capabilities=dict_to_capabilities(self._capabilities),
+                maxTaskConcurrency=status.max_task_concurrency,
+                capabilities=dict_to_capabilities(status.capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,
@@ -182,7 +169,7 @@ class WorkerManagerRunner:
         assert self._binder_children is not None
         await self._binder_children.bind(self._children_address, security_config=self._security_config)
         assert self._binder_children.address is not None
-        self._create_unit_controller(self._binder_children.address)
+        self._fleet_controller = self._create_fleet_controller(self._binder_children.address)
         self._register_signal()
 
         # swallow_routine_errors=True: a manager serves many units, and a defect in one routine must not take the
@@ -194,7 +181,7 @@ class WorkerManagerRunner:
             create_async_loop_routine(self._touch_liveness_file, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._parent_timeout_manager.routine, 1),
             create_async_loop_routine(
-                self._unit_controller.routine,
+                self._fleet_controller.routine,
                 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
                 swallow_routine_errors=True,
             ),
@@ -211,18 +198,7 @@ class WorkerManagerRunner:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
 
         self._remove_ready_file()  # before terminate(), which a second signal cuts short
-        # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
-        await self._unit_controller.terminate()
-
-    def _create_unit_controller(self, children_address: AddressConfig) -> None:
-        self._provisioner = self._create_provisioner(children_address)
-        self._unit_controller = UnitController(
-            self._provisioner,
-            scale_down_cooldown_seconds=self._scale_down_cooldown_seconds,
-            unit_timeout_seconds=self._unit_timeout_seconds,
-            drain_timeout_seconds=self._drain_timeout_seconds,
-            restart_backoff_seconds=WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
-        )
+        await self._fleet_controller.terminate()
 
     async def _link_parent(self) -> None:
         """Dial the parent, receive from it, and dial it again whenever the link is lost, until this unit left it."""
@@ -296,22 +272,22 @@ class WorkerManagerRunner:
         logger.warning(
             f"{self._ident!r}: nothing from the parent for {self._unit_timeout_seconds}s, draining the fleet"
         )
-        self._unit_controller.begin_shutdown()
+        self._fleet_controller.begin_shutdown()
 
     async def _begin_shutdown(self) -> None:
         """Drain the fleet, telling each reachable unit at once rather than on its next heartbeat."""
         assert self._binder_children is not None
-        self._unit_controller.begin_shutdown()
-        await self._unit_controller.routine()
+        self._fleet_controller.begin_shutdown()
+        await self._fleet_controller.routine()
 
-        for unit_id in self._unit_controller.get_connected_unit_ids():
-            if self._unit_controller.is_unit_serving(unit_id):
+        for unit_id in self._fleet_controller.get_connected_unit_ids():
+            if self._fleet_controller.is_unit_serving(unit_id):
                 continue
 
             await self._binder_children.send(unit_id.encode(), UnitShutdown(), detached=True)
 
     async def _quit_when_shut_down(self) -> None:
-        await self._unit_controller.wait_until_shut_down()
+        await self._fleet_controller.wait_until_shut_down()
 
         logger.info(f"{self._ident!r}: the fleet is gone, quitting")
         # Before the notification: the parent may tear the resource down as soon as it arrives.
@@ -349,7 +325,7 @@ class WorkerManagerRunner:
         if requests is None:
             logger.warning("Unknown action: received WorkerManagerCommand with no recognized payload")
             return
-        self._unit_controller.set_desired_task_concurrency(extract_desired_count(list(requests), self._capabilities))
+        self._fleet_controller.on_command(list(requests))
         self._write_ready_file()
 
     async def _touch_liveness_file(self) -> None:
@@ -359,7 +335,7 @@ class WorkerManagerRunner:
 
     def _write_ready_file(self) -> None:
         """Mark this manager in service once its parent commands it. A manager that is shutting down never is."""
-        if self._ready_file is None or self._ready_file.exists() or self._unit_controller.is_shutting_down():
+        if self._ready_file is None or self._ready_file.exists() or self._fleet_controller.is_shutting_down():
             return
 
         # Write then rename, so a probe never reads a partial pid.
@@ -381,36 +357,38 @@ class WorkerManagerRunner:
         if isinstance(message, WorkerHeartbeat):
             assert self._binder_children is not None
             busy_processors = sum(processor.hasTask for processor in message.processors)
-            self._unit_controller.on_unit_heartbeat(
-                unit_id, self._provisioner.task_concurrency_per_unit(), message.queuedTasks + busy_processors
+            self._fleet_controller.on_unit_heartbeat(
+                unit_id,
+                self._fleet_controller.get_unit_task_concurrency(unit_id),
+                message.queuedTasks + busy_processors,
             )
             await self._binder_children.send(source, WorkerHeartbeatEcho(), detached=True)
-            if not self._unit_controller.is_unit_serving(unit_id):
+            if not self._fleet_controller.is_unit_serving(unit_id):
                 await self._binder_children.send(source, UnitShutdown(), detached=True)
             return
 
         if isinstance(message, WorkerManagerHeartbeat):
             assert self._binder_children is not None
-            self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
+            self._fleet_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
             await self._binder_children.send(source, WorkerManagerHeartbeatEcho(), detached=True)
             await self._binder_children.send(source, self._instruction_for(unit_id), detached=True)
             return
 
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):
-            self._unit_controller.on_unit_disconnect(unit_id)
-            await self._unit_controller.routine()  # reap the unit now, not on the next routine
+            self._fleet_controller.on_unit_disconnect(unit_id)
+            await self._fleet_controller.routine()  # reap the unit now, not on the next routine
             return
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
 
     def _instruction_for(self, unit_id: str) -> BaseMessage:
-        if not self._unit_controller.is_unit_serving(unit_id):
+        if not self._fleet_controller.is_unit_serving(unit_id):
             return UnitShutdown()
 
         return WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[
                 WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                    taskConcurrency=self._provisioner.task_concurrency_per_unit(), capabilities=[]
+                    taskConcurrency=self._fleet_controller.get_unit_task_concurrency(unit_id), capabilities=[]
                 )
             ]
         )

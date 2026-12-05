@@ -5,7 +5,10 @@ from unittest.mock import patch
 
 from typing_extensions import override
 
+from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
+from scaler.config.types.address import AddressConfig
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
@@ -91,15 +94,16 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
     def __make_controller(
         provisioner: UnitProvisioner,
         scale_down_cooldown_seconds: float = 0,
-        drain_timeout_seconds: float = DRAIN_TIMEOUT_SECONDS,
+        drain_timeout_seconds: int = DRAIN_TIMEOUT_SECONDS,
     ) -> UnitController:
-        return UnitController(
-            provisioner,
+        worker_manager_config = WorkerManagerConfig(
+            scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+            worker_manager_id=WorkerManagerID(b"manager"),
             scale_down_cooldown_seconds=scale_down_cooldown_seconds,
             unit_timeout_seconds=UNIT_TIMEOUT_SECONDS,
             drain_timeout_seconds=drain_timeout_seconds,
-            restart_backoff_seconds=RESTART_BACKOFF_SECONDS,
         )
+        return UnitController(provisioner, {}, worker_manager_config, restart_backoff_seconds=RESTART_BACKOFF_SECONDS)
 
     async def __tick(self, controller: UnitController) -> None:
         """Run one routine, then let the provisioner calls it started finish."""

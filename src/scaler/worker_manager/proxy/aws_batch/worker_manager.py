@@ -13,6 +13,7 @@ from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.proxy.aws_batch.worker import create_aws_batch_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +91,11 @@ class AWSBatchWorkerManager:
             name="worker_manager_aws_hpc",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: AWSBatchWorkerProvisioner(config, max_units, children_address),
+            create_fleet_controller=lambda children_address: UnitController(
+                AWSBatchWorkerProvisioner(config, max_units, children_address),
+                config.worker_config.per_worker_capabilities.capabilities,
+                config.worker_manager_config,
+            ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
         )
