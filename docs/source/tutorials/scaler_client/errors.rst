@@ -1,8 +1,48 @@
-Task Errors
-===========
+Errors
+======
 
 When a task raises an exception, ``result()`` raises the same one, with its traceback from the worker.
 ``exception()`` returns it.
+
+Scaler has a few errors of its own, which ``scaler`` exports:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Error
+     - Meaning
+   * - ``ProcessorDiedError``
+     - The process that ran the task died, for example because it used too much memory. The text has its exit code.
+   * - ``DeserializeObjectError``
+     - The worker cannot load the function or an argument, for example because it does not have a package that they use.
+   * - ``TaskExceptionNotSerializableError``
+     - The task raised an exception that the worker cannot send or the client cannot load. The text has its type and text.
+   * - ``SchedulerError``
+     - The scheduler failed while it handled the task. Its log has the reason.
+   * - ``DisconnectedError``
+     - The client cannot reach the scheduler or the object storage, or has lost it.
+   * - ``ClientQuitException``
+     - The client is used after ``disconnect()``, ``shutdown()`` or the end of its ``with`` block.
+   * - ``MissingObjects``
+     - A task refers to an object that the client has cleared, or that another client sent.
+
+Losing the cluster
+------------------
+
+``DisconnectedError`` names what the client lost, and the reason if there is one:
+
+.. code:: text
+
+    DisconnectedError: scheduler tcp://10.0.0.7:2345 did not answer for 60 seconds
+
+* Every future whose result the client has not read yet raises it, and so does every later ``submit()``, ``map()``, ``starmap()``, ``get()`` and ``send_object()``.
+* ``clear()``, ``disconnect()`` and ``shutdown()`` return without an error, and ``shutdown()`` stops nothing.
+* That client stays disconnected: create a new one and submit the tasks again.
+* The scheduler cancels the tasks of a client that it has not heard from for its ``client_timeout_seconds``.
+* ``Client(timeout_seconds=...)`` sets how long the scheduler may be silent, also while the client connects to it.
+  The default is 60 seconds.
+  Connecting stops sooner, after 51 seconds, when YMQ has retried 8 times.
 
 Where a task failed
 -------------------

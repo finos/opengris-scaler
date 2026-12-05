@@ -7,8 +7,7 @@ import unittest
 
 from typing_extensions import override
 
-from scaler import Client, SchedulerClusterCombo
-from scaler.utility.exceptions import DisconnectedError
+from scaler import Client, DisconnectedError, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
 from tests.utility.utility import logging_test_name
