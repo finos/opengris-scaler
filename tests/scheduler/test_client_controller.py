@@ -66,6 +66,33 @@ def _shutdown_targets(binder: AsyncMock) -> List[bytes]:
 
 
 class TestClientControllerShutdown(unittest.IsolatedAsyncioTestCase):
+    async def test_refused_shutdown_disconnects_the_client(self) -> None:
+        """Client.shutdown() ends the client in any case: its tasks and objects must not stay until it times out."""
+        config_controller = MagicMock()
+        config_controller.get_config.return_value = True  # protected
+        binder, task_controller, object_controller = AsyncMock(), AsyncMock(), MagicMock()
+        worker_manager_controller = AsyncMock()
+
+        controller = VanillaClientController(config_controller=config_controller)
+        controller.register(
+            binder=binder,
+            binder_monitor=AsyncMock(),
+            object_controller=object_controller,
+            task_controller=task_controller,
+            worker_manager_controller=worker_manager_controller,
+        )
+        client_id = ClientID.generate_client_id()
+        controller.on_task_begin(client_id, TaskID(b"running-task"))
+
+        await controller.on_client_disconnect(
+            client_id, ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.shutdown)
+        )
+
+        worker_manager_controller.begin_shutdown.assert_not_awaited()
+        self.assertFalse(binder.send.await_args.args[1].accepted)
+        self.assertEqual(task_controller.on_task_cancel.await_args.args[1].taskId, TaskID(b"running-task"))
+        object_controller.clean_client.assert_called_once_with(client_id)
+
     async def test_shutdown_drains_every_worker_manager_before_quitting(self) -> None:
         """A cluster shutdown tells every manager to shut down, and quits when the last manager reports it is gone."""
         config_controller = MagicMock()

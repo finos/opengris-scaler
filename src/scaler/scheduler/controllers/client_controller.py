@@ -124,16 +124,12 @@ class VanillaClientController(ClientController, Looper, Reporter):
 
         if self._config_controller.get_config("protected"):
             logger.warning("cannot shutdown clusters as scheduler is running in protected mode")
-            accepted = False
-        else:
-            logger.info(f"shutdown scheduler and all clusters as received signal from {client_id!r}")
-            accepted = True
-
-        await self._binder.send(client_id, ClientShutdownResponse(accepted=accepted), detached=True)
-
-        if self._config_controller.get_config("protected"):
+            await self._binder.send(client_id, ClientShutdownResponse(accepted=False), detached=True)
+            await self.__on_client_disconnect(client_id)  # Client.shutdown() ends the client also when it is refused
             return
 
+        logger.info(f"shutdown scheduler and all clusters as received signal from {client_id!r}")
+        await self._binder.send(client_id, ClientShutdownResponse(accepted=True), detached=True)
         await self._worker_manager_controller.begin_shutdown()
 
     async def routine(self) -> None:
