@@ -1,11 +1,15 @@
 import asyncio
 import multiprocessing
 import os
+import signal
+import socket
+import sys
 import tempfile
 import time
 import unittest
-from typing import List, Optional
+from typing import Callable, List, Optional
 
+import psutil
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
@@ -27,6 +31,7 @@ from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
+from tests.worker_manager import parent_subject
 
 UNIT_ID = "unit-under-test"
 TASK_SECONDS = 5
@@ -34,6 +39,19 @@ TIMEOUT_SECONDS = 60
 
 # Long enough for the child to start a worker and run the task, had it been asked for one.
 NO_WORKER_WAIT_SECONDS = 5
+
+POLL_INTERVAL_SECONDS = 0.1
+
+# Long enough that YMQ's own reconnect retries, which back off to 25.6 s, are mid-backoff when the parent returns.
+PARENT_DOWN_SECONDS = 14
+# A child dials every second and heartbeats every second, so a returned parent hears from it within 2 s.
+PARENT_REACHED_WITHIN_SECONDS = 5
+# YMQ's own retry reaches the parent about 25 s after the reset, and the child relinks 30 s after the last message.
+RESET_PARENT_REACHED_WITHIN_SECONDS = 20
+# A stopped parent leaves this long of the child's heartbeats unread, so its death resets the link.
+STOPPED_PARENT_SECONDS = 2
+# A child stuck reconnecting to a stranger grew by 1 GiB a second: stop it long before that hurts the machine.
+MAX_CHILD_MEMORY_BYTES = 1024 * 1024 * 1024
 
 
 def _add(a: int, b: int) -> int:
@@ -51,7 +69,9 @@ class _FakeParent:
     """Plays a cloud worker manager: asks its one child for `task_concurrency` workers on every heartbeat, until
     `shutdown_requested` tells it to shut the child down instead."""
 
-    def __init__(self, address: AddressConfig, ready_file: Optional[str] = None) -> None:
+    def __init__(
+        self, address: AddressConfig, ready_file: Optional[str] = None, identity: bytes = b"fake-parent"
+    ) -> None:
         self.address = address
         self.task_concurrency = 0
         self.shutdown_requested = False
@@ -60,7 +80,7 @@ class _FakeParent:
         self._ready_file = ready_file
         self.ready_file_at_notification: Optional[bool] = None
         self._backend = get_network_backend_from_env(io_threads=1)
-        self._binder = self._backend.create_async_binder(identity=b"fake-parent", callback=self._on_receive)
+        self._binder = self._backend.create_async_binder(identity=identity, callback=self._on_receive)
 
     async def bind(self) -> None:
         await self._binder.bind(self.address)
@@ -99,7 +119,7 @@ class _FakeParent:
 
 
 def _child_manager_process(
-    combo: SchedulerClusterCombo, parent: _FakeParent, ready_file: Optional[str] = None
+    combo: SchedulerClusterCombo, parent_address: AddressConfig, ready_file: Optional[str] = None
 ) -> multiprocessing.process.BaseProcess:
     return multiprocessing.get_context("spawn").Process(
         target=NativeWorkerManager(
@@ -110,12 +130,45 @@ def _child_manager_process(
                     max_task_concurrency=1,
                 ),
                 worker_config=WorkerConfig(heartbeat_interval_seconds=1),
-                parent_address=parent.address,
+                parent_address=parent_address,
                 unit_id=UNIT_ID,
                 ready_file=ready_file,
             )
         ).run
     )
+
+
+def _live_workers(child_process: multiprocessing.process.BaseProcess) -> List[psutil.Process]:
+    """The child's worker processes, without zombies and without the multiprocessing resource tracker."""
+    return [
+        child
+        for child in psutil.Process(child_process.pid).children()
+        if child.status() != psutil.STATUS_ZOMBIE and "resource_tracker" not in " ".join(child.cmdline())
+    ]
+
+
+async def _wait_until(predicate: Callable[[], bool], timeout_seconds: float) -> bool:
+    deadline = time.monotonic() + timeout_seconds
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+    return True
+
+
+def _free_tcp_address() -> AddressConfig:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return AddressConfig(SocketType.tcp, "127.0.0.1", probe.getsockname()[1])
+
+
+async def _start_parent_process(identity: str, address: AddressConfig) -> asyncio.subprocess.Process:
+    parent = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", parent_subject.SUBJECT_MODULE, identity, repr(address), stdout=asyncio.subprocess.PIPE
+    )
+    assert parent.stdout is not None
+    assert (await parent.stdout.readline()).strip() == b"bound"
+    return parent
 
 
 class TestChildManager(unittest.IsolatedAsyncioTestCase):
@@ -130,7 +183,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
         await parent.bind()  # the child dials the address the parent bound
         combo = SchedulerClusterCombo(n_workers=0)
         parent_task = asyncio.ensure_future(parent.run())
-        child_process = _child_manager_process(combo, parent)
+        child_process = _child_manager_process(combo, parent.address)
         loop = asyncio.get_running_loop()
         try:
             child_process.start()
@@ -162,7 +215,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
         parent.task_concurrency = 1
         combo = SchedulerClusterCombo(n_workers=0)
         parent_task = asyncio.ensure_future(parent.run())
-        child_process = _child_manager_process(combo, parent, ready_file)
+        child_process = _child_manager_process(combo, parent.address, ready_file)
         start_log_fd, start_log_path = tempfile.mkstemp(prefix="scaler_drain_", suffix=".log")
         os.close(start_log_fd)
         loop = asyncio.get_running_loop()
@@ -209,7 +262,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
         parent.shutdown_requested = True
         combo = SchedulerClusterCombo(n_workers=0)
         parent_task = asyncio.ensure_future(parent.run())
-        child_process = _child_manager_process(combo, parent, ready_file)
+        child_process = _child_manager_process(combo, parent.address, ready_file)
         loop = asyncio.get_running_loop()
         try:
             child_process.start()
@@ -237,3 +290,93 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             parent.destroy()
             combo.shutdown()
             ready_directory.cleanup()
+
+    async def test_a_child_manager_keeps_its_workers_while_its_parent_restarts(self) -> None:
+        """A task submitted while the parent is gone runs.
+
+        The parent, restarted 14 s later, hears from the child within 5 s.
+        """
+        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await parent.bind()
+        parent.task_concurrency = 1
+        combo = SchedulerClusterCombo(n_workers=0)
+        parent_task = asyncio.ensure_future(parent.run())
+        child_process = _child_manager_process(combo, parent.address)
+        restarted_parent = _FakeParent(parent.address, identity=b"restarted-parent")
+        restarted_parent_task: Optional[asyncio.Future[None]] = None
+        loop = asyncio.get_running_loop()
+        try:
+            child_process.start()
+            with Client(address=combo.get_address()) as client:
+                first = client.submit(_add, 1, 1)
+                self.assertEqual(await loop.run_in_executor(None, first.result, TIMEOUT_SECONDS), 2)
+
+                parent_task.cancel()
+                parent.destroy()
+
+                second = client.submit(_add, 2, 3)
+                self.assertEqual(await loop.run_in_executor(None, second.result, TIMEOUT_SECONDS), 5)
+
+            await asyncio.sleep(PARENT_DOWN_SECONDS)
+            await restarted_parent.bind()
+            restarted_parent.task_concurrency = 1
+            restarted_parent_task = asyncio.ensure_future(restarted_parent.run())
+            self.assertTrue(await _wait_until(lambda: bool(restarted_parent.received), PARENT_REACHED_WITHIN_SECONDS))
+            self.assertTrue(child_process.is_alive())
+        finally:
+            if child_process.is_alive():
+                child_process.kill()
+                child_process.join()
+            parent_task.cancel()
+            if restarted_parent_task is not None:
+                restarted_parent_task.cancel()
+            restarted_parent.destroy()
+            combo.shutdown()
+
+    @unittest.skipIf(sys.platform == "win32", "needs SIGSTOP to keep the parent from reading the child's heartbeats")
+    async def test_a_child_manager_relinks_when_its_parent_dies_with_unread_heartbeats(self) -> None:
+        """A parent killed while the child's heartbeats sit unread resets the link, which YMQ retries on its own.
+
+        The child keeps its worker, and does not loop on the restarted parent's new identity.
+        The parent, restarted 14 s later, hears from it.
+        """
+        address = _free_tcp_address()
+        combo = SchedulerClusterCombo(n_workers=0)
+        parents: List[asyncio.subprocess.Process] = []
+        child_process = _child_manager_process(combo, address)
+        try:
+            parents.append(await _start_parent_process("first-parent", address))
+            child_process.start()
+            self.assertTrue(await _wait_until(lambda: len(_live_workers(child_process)) == 1, TIMEOUT_SECONDS))
+            worker = _live_workers(child_process)[0]
+
+            os.kill(parents[0].pid, signal.SIGSTOP)  # pyrefly: ignore[missing-attribute, unused-ignore]
+            await asyncio.sleep(STOPPED_PARENT_SECONDS)
+            os.kill(parents[0].pid, signal.SIGKILL)  # pyrefly: ignore[missing-attribute, unused-ignore]
+            await parents[0].wait()
+            await asyncio.sleep(PARENT_DOWN_SECONDS)
+
+            parents.append(await _start_parent_process("restarted-parent", address))
+            restarted_stdout = parents[1].stdout
+            assert restarted_stdout is not None
+            heartbeat = asyncio.ensure_future(restarted_stdout.readline())
+            child_memory = psutil.Process(child_process.pid)
+            deadline = time.monotonic() + RESET_PARENT_REACHED_WITHIN_SECONDS
+            while not heartbeat.done() and time.monotonic() < deadline:
+                self.assertLess(child_memory.memory_info().rss, MAX_CHILD_MEMORY_BYTES)
+                await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+            self.assertTrue(heartbeat.done(), "the restarted parent heard nothing from the child")
+            self.assertEqual(heartbeat.result().strip(), b"heartbeat")
+            self.assertTrue(
+                worker.is_running() and worker.status() != psutil.STATUS_ZOMBIE, "the child kept its worker"
+            )
+        finally:
+            if child_process.is_alive():
+                child_process.kill()
+                child_process.join()
+            for parent in parents:
+                if parent.returncode is None:
+                    parent.kill()
+                    await parent.wait()
+            combo.shutdown()
