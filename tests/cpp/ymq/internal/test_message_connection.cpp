@@ -399,7 +399,7 @@ TEST_F(YMQMessageConnectionTest, EmptyMessage)
 
 TEST_F(YMQMessageConnectionTest, InvalidMagicString)
 {
-    // Check the message connection abort a connection if it does not receive the expected magic string
+    // Check the message connection ends a connection whose remote does not send the expected magic string
 
     scaler::wrapper::uv::Loop loop = UV_EXIT_ON_ERROR(scaler::wrapper::uv::Loop::init());
 
@@ -427,7 +427,7 @@ TEST_F(YMQMessageConnectionTest, InvalidMagicString)
 
     // Make the message connection connect to this HTTP server
 
-    bool aborted = false;
+    bool mismatched = false;
 
     scaler::wrapper::uv::TCPSocket clientSocket = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPSocket::init(loop));
     scaler::ymq::internal::MessageConnection clientConnection(
@@ -436,8 +436,8 @@ TEST_F(YMQMessageConnectionTest, InvalidMagicString)
         std::nullopt,
         [](auto) { FAIL() << "Unexpected identity callback"; },
         [&](auto reason) {
-            ASSERT_EQ(reason, scaler::ymq::internal::MessageConnection::DisconnectReason::Aborted);
-            aborted = true;
+            ASSERT_EQ(reason, scaler::ymq::internal::MessageConnection::DisconnectReason::ProtocolMismatch);
+            mismatched = true;
         },
         [](auto) { FAIL() << "Unexpected message callback"; });
 
@@ -446,9 +446,9 @@ TEST_F(YMQMessageConnectionTest, InvalidMagicString)
             clientConnection.connect(scaler::ymq::internal::Client(std::move(clientSocket)));
         }));
 
-    // Wait until the message connection raise an abort event
+    // Wait until the message connection reports the protocol mismatch
 
-    while (!aborted) {
+    while (!mismatched) {
         loop.run(UV_RUN_ONCE);
     }
 

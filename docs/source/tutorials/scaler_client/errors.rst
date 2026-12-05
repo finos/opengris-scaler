@@ -39,6 +39,8 @@ Losing the cluster
 * Every future whose result the client has not read yet raises it, and so does every later ``submit()``, ``map()``, ``starmap()``, ``get()`` and ``send_object()``.
 * ``clear()``, ``disconnect()`` and ``shutdown()`` return without an error, and ``shutdown()`` stops nothing.
 * That client stays disconnected: create a new one and submit the tasks again.
+* ``Client()`` raises ``DisconnectedError`` at once for a scheduler of another major version of Scaler, such as 2.x.
+  The client's log then says ``Invalid YMQ magic string received``.
 * The scheduler cancels the tasks of a client that it has not heard from for its ``client_timeout_seconds``.
 * ``Client(timeout_seconds=...)`` sets how long the scheduler may be silent, also while the client connects to it.
   The default is 60 seconds.
