@@ -68,11 +68,16 @@ def _add(a: int, b: int) -> int:
     return a + b
 
 
-def _record_start_then_sleep(start_log_path: str, seconds: int) -> int:
+def _record_start_then_sleep(start_log_path: str, seconds: int) -> None:
     with open(start_log_path, "a") as start_log:
         start_log.write(f"{os.getpid()}\n")
     time.sleep(seconds)
-    return seconds
+
+
+def _sleep_then_check_ready_file(start_log_path: str, seconds: int, ready_file: str) -> bool:
+    """Returns whether the ready file is there when the task ends."""
+    _record_start_then_sleep(start_log_path, seconds)
+    return os.path.exists(ready_file)
 
 
 class _FakeParent:
@@ -88,6 +93,7 @@ class _FakeParent:
         self.child_gone = asyncio.Event()
         self.received: List[str] = []
         self._ready_file = ready_file
+        self.ready_file_at_first_heartbeat: Optional[bool] = None
         self.ready_file_at_notification: Optional[bool] = None
         self._backend = get_network_backend_from_env(io_threads=1)
         self._binder = self._backend.create_async_binder(identity=identity, callback=self._on_receive)
@@ -115,6 +121,8 @@ class _FakeParent:
             return
 
         assert isinstance(message, WorkerManagerHeartbeat)
+        if self._ready_file is not None and self.ready_file_at_first_heartbeat is None:
+            self.ready_file_at_first_heartbeat = os.path.exists(self._ready_file)
         await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
         if self.shutdown_requested:
             await self._binder.send(source, UnitShutdown(), detached=True)
@@ -249,7 +257,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             child_process.start()
 
             with Client(address=combo.get_address()) as client:
-                future = client.submit(_record_start_then_sleep, start_log_path, TASK_SECONDS)
+                future = client.submit(_sleep_then_check_ready_file, start_log_path, TASK_SECONDS, ready_file)
                 while os.path.getsize(start_log_path) == 0:
                     await asyncio.sleep(0.1)
 
@@ -257,9 +265,9 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(ready.read().strip(), str(child_process.pid), "the ready file holds the pid")
 
                 parent.shutdown_requested = True
-                result = await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
+                ready_file_during_drain = await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
 
-            self.assertEqual(result, TASK_SECONDS)
+            self.assertTrue(ready_file_during_drain, "the ready file stays while a worker drains")
             with open(start_log_path) as start_log:
                 self.assertEqual(len(start_log.readlines()), 1, "the drained task must run once, not restart")
 
@@ -280,12 +288,14 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
     @unittest.skipIf(sys.platform == "win32", "SIGTERM drains only on POSIX")
     async def test_a_child_manager_leaves_its_parent_and_drains_on_sigterm(self) -> None:
         """SIGTERM tells the parent at once that the unit is gone and ends its heartbeats, then the task finishes."""
-        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        ready_directory = tempfile.TemporaryDirectory()
+        ready_file = os.path.join(ready_directory.name, "ready")
+        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT), ready_file)
         await parent.bind()  # the child dials the address the parent bound
         parent.task_concurrency = 1
         combo = SchedulerClusterCombo(n_workers=0)
         parent_task = asyncio.ensure_future(parent.run())
-        child_process = _child_manager_process(combo, parent.address)
+        child_process = _child_manager_process(combo, parent.address, ready_file)
         start_log_fd, start_log_path = tempfile.mkstemp(prefix="scaler_sigterm_", suffix=".log")
         os.close(start_log_fd)
         loop = asyncio.get_running_loop()
@@ -293,7 +303,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             child_process.start()
 
             with Client(address=combo.get_address()) as client:
-                future = client.submit(_record_start_then_sleep, start_log_path, TASK_SECONDS)
+                future = client.submit(_sleep_then_check_ready_file, start_log_path, TASK_SECONDS, ready_file)
                 while os.path.getsize(start_log_path) == 0:
                     await asyncio.sleep(0.1)
 
@@ -303,15 +313,16 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(future.done(), "the parent hears of the exit before the task ends")
                 heartbeats_at_notification = parent.received.count("WorkerManagerHeartbeat")
 
-                result = await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
+                ready_file_during_drain = await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
 
-            self.assertEqual(result, TASK_SECONDS)
+            self.assertTrue(ready_file_during_drain, "the ready file stays while a worker drains")
             with open(start_log_path) as start_log:
                 self.assertEqual(len(start_log.readlines()), 1, "the drained task must run once, not restart")
 
             await loop.run_in_executor(None, child_process.join, TIMEOUT_SECONDS)
             self.assertEqual(child_process.exitcode, 0)
             self.assertEqual(parent.received.count("WorkerManagerHeartbeat"), heartbeats_at_notification)
+            self.assertFalse(os.path.exists(ready_file))
         finally:
             if child_process.is_alive():
                 child_process.kill()
@@ -320,6 +331,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             parent.destroy()
             combo.shutdown()
             os.unlink(start_log_path)
+            ready_directory.cleanup()
 
     @unittest.skipIf(sys.platform == "win32", "SIGTERM drains only on POSIX")
     async def test_a_child_manager_that_left_its_parent_dials_it_no_more(self) -> None:
@@ -432,18 +444,9 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
         try:
             child_process.start()
 
-            ready_file_seen_since_start = False
-            stale_removed = False
-            while not parent.child_gone.is_set() and child_process.is_alive():
-                exists = os.path.exists(ready_file)
-                stale_removed = stale_removed or not exists
-                ready_file_seen_since_start = ready_file_seen_since_start or (stale_removed and exists)
-                await asyncio.sleep(0.01)
-
-            # A child with no unit quits as soon as it is told to: it may remove the file and quit between two polls.
-            stale_removed = stale_removed or not os.path.exists(ready_file)
-            self.assertTrue(stale_removed)
-            self.assertFalse(ready_file_seen_since_start)
+            await asyncio.wait_for(parent.child_gone.wait(), TIMEOUT_SECONDS)
+            self.assertFalse(parent.ready_file_at_first_heartbeat, "the stale ready file goes on start")
+            self.assertFalse(parent.ready_file_at_notification)
             await loop.run_in_executor(None, child_process.join, TIMEOUT_SECONDS)
             self.assertEqual(child_process.exitcode, 0)
             self.assertFalse(os.path.exists(ready_file))

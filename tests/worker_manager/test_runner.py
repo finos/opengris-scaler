@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import pathlib
 import tempfile
 import time
 import unittest
@@ -379,6 +380,12 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
         self.runner._unit_controller.begin_shutdown()
         await self.__command(2)
         self.assertFalse(os.path.exists(self.ready_file))
+
+    async def test_a_ready_file_that_cannot_be_written_fails_the_start(self) -> None:
+        """Not the first command, whose handler only logs: the manager would run, and its probe would never pass."""
+        self.runner._ready_file = pathlib.Path(self.directory.name, "missing", "ready")
+        with self.assertRaises(FileNotFoundError):
+            await self.runner._get_loops()
 
 
 class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):

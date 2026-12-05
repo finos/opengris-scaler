@@ -171,7 +171,10 @@ class WorkerManagerRunner:
         )
 
     async def _get_loops(self) -> None:
-        self._remove_ready_file()  # a file left by a killed manager must not mark this one ready
+        if self._ready_file is not None:
+            # Fails now if the path cannot be written, and no file left by a killed manager marks this one ready.
+            self._ready_file.touch()
+            self._ready_file.unlink()
         await self._initialize_network()
         assert self._binder_children is not None
         await self._binder_children.bind(self._children_address, security_config=self._security_config)
@@ -203,9 +206,9 @@ class WorkerManagerRunner:
         except Exception:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
 
+        self._remove_ready_file()  # before terminate(), which a second signal cuts short
         # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
         await self._unit_controller.terminate()
-        self._remove_ready_file()
 
     def _create_unit_controller(self, children_address: AddressConfig) -> None:
         self._provisioner = self._create_provisioner(children_address)
