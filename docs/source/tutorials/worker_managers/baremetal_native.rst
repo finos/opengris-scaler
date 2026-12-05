@@ -177,7 +177,7 @@ Baremetal Native Parameters
 * ``--num-of-workers`` (``-n``): Alias for ``--max-task-concurrency``.
 * ``--preload``: Python module path to preload in each worker before it accepts tasks (e.g., ``my_package.preload``).
 * ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it tells the parent that it is gone and sends it no more heartbeats, lets its workers finish their running tasks, and exits. SIGINT stops it at once.
-  An ECS, EC2 or OCI parent destroys the unit's resource as soon as it is told, which ends the running tasks.
+  An ECS, EC2 or OCI parent destroys the unit's resource as soon as it is told, which ends the running tasks: only an EKS parent leaves the pod to Kubernetes.
 * ``--ready-file``: Path of a file that holds the pid of the manager while it is in service. It lets a platform that hosts the manager, such as a Kubernetes pod, tell a retired manager from one in service. See `Ready File`_.
 
 Common Parameters

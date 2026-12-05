@@ -13,7 +13,7 @@ After installing ``opengris-scaler``, the following CLI commands are available:
    * - :ref:`scaler_scheduler <cmd-scaler-scheduler>`
      - Start only the scheduler process (connects to an existing object storage server).
    * - :ref:`scaler_worker_manager <cmd-scaler-worker-manager>`
-     - Start one worker manager using a subcommand (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``, ``orb_aws_ec2``).
+     - Start one worker manager using a subcommand (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``, ``orb_aws_ec2``, ``aws_eks``).
    * - :ref:`scaler_object_storage_server <cmd-scaler-object-storage-server>`
      - Start only the object storage server.
    * - :ref:`scaler_top <cmd-scaler-top>`
@@ -56,6 +56,8 @@ All commands support either command line or ``--config <toml config>``/``-c <tom
      - ``[[worker_manager]]`` + ``type = "aws_hpc"``
    * - ``scaler_worker_manager orb_aws_ec2``
      - ``[[worker_manager]]`` + ``type = "orb_aws_ec2"``
+   * - ``scaler_worker_manager aws_eks``
+     - ``[[worker_manager]]`` + ``type = "aws_eks"``
 
 
 .. _cmd-scaler:
@@ -419,6 +421,7 @@ Available subcommands:
 - ``aws_raw_ecs``
 - ``aws_hpc``
 - ``orb_aws_ec2``
+- ``aws_eks``
 
 When ``--config``/``-c`` is supplied, ``scaler_worker_manager`` reads the ``[[worker_manager]]``
 array from the TOML file and picks the entry whose ``type`` field matches the subcommand.
@@ -477,7 +480,7 @@ Arguments (shared by all subcommands)
      - ``None``
      - File the worker manager touches every heartbeat interval, for a liveness probe: a file that stops changing means the worker manager hangs. See :doc:`worker_managers/common_parameters`.
    * - ``-ca``, ``--children-address``
-     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``
+     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``, ``aws_eks``
      - ``127.0.0.1`` on port 0
      - Address the worker manager binds for its units to dial. Must be reachable from provisioned resources.
        On port 0, the units dial the port the OS picked.
@@ -939,6 +942,119 @@ ORB (Open Resource Broker) worker manager — dynamically provisions workers on 
      - Comma-separated AWS security group IDs. A temporary group is created if omitted.
 
 For full details, see :doc:`worker_managers/orb_aws_ec2/index`.
+
+Subcommand: ``aws_eks``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. _cmd-aws-eks:
+
+EKS worker manager: runs each unit as a pod of a Deployment in an EKS cluster. See :doc:`worker_managers/aws_eks`.
+
+.. code-block:: bash
+
+    scaler_worker_manager aws_eks [options] <scheduler_address>
+
+.. tabs::
+
+    .. group-tab:: config.toml
+
+        .. code-block:: toml
+
+            [[worker_manager]]
+            type = "aws_eks"
+            scheduler_address = "tcp://127.0.0.1:6378"
+            worker_manager_id = "prod"
+            children_address = "tcp://0.0.0.0:6380"
+            eks_cluster = "my-cluster"
+            namespace = "scaler"
+            deployment_annotation = "scaler/worker-manager=prod"
+
+        Run command:
+
+        .. code-block:: bash
+
+            scaler config.toml
+
+    .. group-tab:: command line
+
+        .. code-block:: bash
+
+            scaler_worker_manager aws_eks tcp://127.0.0.1:6378 \
+                --worker-manager-id prod \
+                --children-address tcp://0.0.0.0:6380 \
+                --eks-cluster my-cluster \
+                --namespace scaler \
+                --deployment-annotation scaler/worker-manager=prod
+
+.. list-table::
+   :header-rows: 1
+
+   * - Argument
+     - Required
+     - Default
+     - Description
+   * - ``--eks-cluster``
+     - Yes
+     - -
+     - Name of the EKS cluster whose Deployments run the units.
+   * - ``--deployment-annotation``
+     - Yes
+     - -
+     - ``KEY=VALUE``: the Deployments of the namespace whose annotation ``KEY`` has this ``VALUE`` run the units.
+   * - ``--aws-region``
+     - No
+     - ``us-east-1``
+     - AWS region of the EKS cluster.
+   * - ``--namespace``
+     - No
+     - ``default``
+     - Kubernetes namespace of the Deployments.
+   * - ``--unit-kind``
+     - No
+     - ``replica``
+     - ``replica``: a unit is a replica of a Deployment, whose replica count the worker manager sets.
+       ``job``: a unit is a Job that the worker manager makes from the pod template of a Deployment.
+   * - ``--capabilities-annotation``
+     - No
+     - ``scaler/capabilities``
+     - Deployment annotation with the capabilities of the workers of each unit, in the format of ``--per-worker-capabilities``.
+   * - ``--workers-per-unit-annotation``
+     - No
+     - ``scaler/workers-per-unit``
+     - Deployment annotation with the number of workers that each unit runs.
+   * - ``--scale-down-hysteresis-annotation``
+     - No
+     - ``scaler/scale-down-hysteresis-units``
+     - Deployment annotation with the fraction of a unit that the units left after a scale-down must have to spare.
+   * - ``--aws-access-key-id``
+     - No
+     - ``None``
+     - AWS access key id. Without a key or a command, boto3 finds the credentials.
+   * - ``--aws-secret-access-key``
+     - No
+     - ``None``
+     - AWS secret access key, with ``--aws-access-key-id``.
+   * - ``--aws-session-token``
+     - No
+     - ``None``
+     - AWS session token of temporary credentials, with ``--aws-access-key-id``.
+   * - ``--aws-credentials-command``
+     - No
+     - ``None``
+     - Command that prints AWS credentials as JSON in the ``credential_process`` format of the AWS CLI.
+       It runs again before the credentials expire and when the cluster refuses them.
+   * - ``--https-proxy``
+     - No
+     - ``HTTPS_PROXY``
+     - Proxy for EKS and for the API server of the cluster, such as ``http://proxy:3128``.
+       boto3 fetches its own credentials through the proxy of the environment variables.
+   * - ``--no-proxy``
+     - No
+     - ``NO_PROXY``
+     - Comma-separated hosts that bypass ``--https-proxy``.
+
+The worker options, such as ``--worker-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds``, are refused: the start command of the pods takes them.
+Only ``--heartbeat-interval-seconds``, ``--io-threads`` and ``--event-loop`` are taken, as the EKS worker manager uses them itself.
 
 
 .. _cmd-scaler-object-storage-server:

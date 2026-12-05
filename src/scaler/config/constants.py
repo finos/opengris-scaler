@@ -1,6 +1,9 @@
 # sentinel for a quantity or count with no upper limit
 NO_LIMIT = -1
 
+# the value of a capability given by name only, such as "gpu"
+NAME_ONLY_CAPABILITY_VALUE = -1
+
 # how long a parent waits for a scheduler or object storage process it started to listen
 READINESS_TIMEOUT_SECONDS = 30
 
@@ -35,3 +38,20 @@ WORKER_MANAGER_UNIT_STABLE_SECONDS = 60
 
 # the crash-loop backoff doubles on each consecutive loss, up to this many times
 WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
+
+# an EKS worker manager reads its Deployments again on a command once the last read is this old, to see new ones
+WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS = 60
+
+# an EKS worker manager reads and writes its Deployments at most this often, and this long after a failed call
+WORKER_MANAGER_EKS_SYNC_INTERVAL_SECONDS = 2
+WORKER_MANAGER_EKS_RETRY_SECONDS = 10
+
+# how long one call to the Kubernetes API, and one run of the AWS credentials command, may take
+WORKER_MANAGER_EKS_HTTP_TIMEOUT_SECONDS = 30
+WORKER_MANAGER_EKS_CREDENTIALS_COMMAND_TIMEOUT_SECONDS = 60
+
+# the credentials command runs again once its credentials expire within this long
+WORKER_MANAGER_EKS_CREDENTIALS_REFRESH_MARGIN_SECONDS = 300
+
+# Kubernetes deletes a finished Job, and its pod, this long after it ends
+WORKER_MANAGER_EKS_JOB_TTL_SECONDS = 600

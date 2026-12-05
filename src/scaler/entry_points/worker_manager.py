@@ -8,6 +8,7 @@ import argcomplete
 from scaler.config.config_class import ConfigClass
 from scaler.config.loading import _load_toml, _warn_about_unknown_keys
 from scaler.config.section import SECTIONS, WORKER_MANAGER_SECTION
+from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
 from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -26,6 +27,7 @@ _AnyWorkerManagerConfig = Union[
     ORBAWSEC2WorkerManagerConfig,
     OCIRawWorkerManagerConfig,
     OCIHPCWorkerManagerConfig,
+    EKSWorkerManagerConfig,
 ]
 
 _TYPE_MAP: Dict[str, Type[ConfigClass]] = {
@@ -36,6 +38,7 @@ _TYPE_MAP: Dict[str, Type[ConfigClass]] = {
     ORBAWSEC2WorkerManagerConfig._tag: ORBAWSEC2WorkerManagerConfig,
     OCIRawWorkerManagerConfig._tag: OCIRawWorkerManagerConfig,
     OCIHPCWorkerManagerConfig._tag: OCIHPCWorkerManagerConfig,
+    EKSWorkerManagerConfig._tag: EKSWorkerManagerConfig,
 }
 
 # This key of a [[worker_manager]] chooses its config class, so it is no field of that class.
@@ -126,6 +129,10 @@ def main() -> None:
         from scaler.worker_manager.proxy.oci.worker_manager import OCIJobsWorkerManager
 
         OCIJobsWorkerManager(wm_config).run()
+    elif isinstance(wm_config, EKSWorkerManagerConfig):
+        from scaler.worker_manager.cloud.aws_eks.worker_manager import EKSWorkerManager
+
+        EKSWorkerManager(wm_config).run()
 
 
 if __name__ == "__main__":

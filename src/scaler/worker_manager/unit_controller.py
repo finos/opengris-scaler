@@ -132,6 +132,10 @@ class UnitController(FleetController):
         return unit is not None and unit.state in (UnitState.pending, UnitState.active)
 
     @override
+    def is_unit_waiting(self, unit_id: str) -> bool:
+        return False  # every unit is one this controller created, or one it must shut down
+
+    @override
     def get_unit_task_concurrency(self, unit_id: str) -> int:
         return self._provisioner.task_concurrency_per_unit()
 

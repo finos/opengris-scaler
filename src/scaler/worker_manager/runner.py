@@ -281,10 +281,8 @@ class WorkerManagerRunner:
         await self._fleet_controller.routine()
 
         for unit_id in self._fleet_controller.get_connected_unit_ids():
-            if self._fleet_controller.is_unit_serving(unit_id):
-                continue
-
-            await self._binder_children.send(unit_id.encode(), UnitShutdown(), detached=True)
+            if isinstance(self._instruction_for(unit_id), UnitShutdown):
+                await self._binder_children.send(unit_id.encode(), UnitShutdown(), detached=True)
 
     async def _quit_when_shut_down(self) -> None:
         await self._fleet_controller.wait_until_shut_down()
@@ -363,7 +361,7 @@ class WorkerManagerRunner:
                 message.queuedTasks + busy_processors,
             )
             await self._binder_children.send(source, WorkerHeartbeatEcho(), detached=True)
-            if not self._fleet_controller.is_unit_serving(unit_id):
+            if isinstance(self._instruction_for(unit_id), UnitShutdown):  # a worker takes no other order
                 await self._binder_children.send(source, UnitShutdown(), detached=True)
             return
 
@@ -371,7 +369,9 @@ class WorkerManagerRunner:
             assert self._binder_children is not None
             self._fleet_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
             await self._binder_children.send(source, WorkerManagerHeartbeatEcho(), detached=True)
-            await self._binder_children.send(source, self._instruction_for(unit_id), detached=True)
+            instruction = self._instruction_for(unit_id)
+            if instruction is not None:
+                await self._binder_children.send(source, instruction, detached=True)
             return
 
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):
@@ -381,7 +381,10 @@ class WorkerManagerRunner:
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
 
-    def _instruction_for(self, unit_id: str) -> BaseMessage:
+    def _instruction_for(self, unit_id: str) -> Optional[BaseMessage]:
+        """What a unit is told on each heartbeat: the task concurrency to run, to drain and exit, or nothing yet."""
+        if self._fleet_controller.is_unit_waiting(unit_id):
+            return None
         if not self._fleet_controller.is_unit_serving(unit_id):
             return UnitShutdown()
 

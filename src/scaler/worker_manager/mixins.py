@@ -41,7 +41,12 @@ class FleetController(Looper, Reporter):
 
     @abstractmethod
     def is_unit_serving(self, unit_id: str) -> bool:
-        """False for a unit that must drain: one told to, or one this controller does not know."""
+        """True for a unit that runs the task concurrency it is told: False for one that waits or must drain."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def is_unit_waiting(self, unit_id: str) -> bool:
+        """True for a unit that gets no order yet. A unit that neither serves nor waits must drain and exit."""
         raise NotImplementedError()
 
     @abstractmethod
