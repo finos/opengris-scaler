@@ -1,3 +1,4 @@
+import argparse
 import dataclasses
 from typing import Optional
 
@@ -70,9 +71,11 @@ class SchedulerConfig(ConfigClass):
         ),
     )
     protected: bool = dataclasses.field(
-        default=False,
+        default=True,
         metadata=dict(
-            short="-p", action="store_true", help="protect scheduler and worker from being shutdown by client"
+            short="-p",
+            action=argparse.BooleanOptionalAction,
+            help="protect the scheduler and the workers from being shut down by a client",
         ),
     )
     max_number_of_tasks_waiting: int = dataclasses.field(

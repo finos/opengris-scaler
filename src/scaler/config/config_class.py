@@ -255,8 +255,8 @@ class ConfigClass:
             if field.default_factory is not dataclasses.MISSING:
                 kwargs["default"] = field.default_factory()
 
-            # when store_true or store_false is set, setting the type raises a type error
-            if kwargs.get("action") not in ("store_true", "store_false"):
+            # an action that takes no value raises a type error when the type is set
+            if kwargs.get("action") not in ("store_true", "store_false", argparse.BooleanOptionalAction):
                 # sometimes the user will set the type manually
                 if "type" not in kwargs:
                     for key, value in get_type_args(field.type).items():

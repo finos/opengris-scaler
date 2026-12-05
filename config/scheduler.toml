@@ -17,7 +17,7 @@ object_storage_address = "tcp://127.0.0.1:6379"
 # monitor_address = "tcp://0.0.0.0:6380"
 
 # Protect the scheduler and workers from being shut down by clients.
-protected = false
+protected = true
 
 # Maximum number of tasks that can queue in the scheduler while all workers are busy.
 # -1 means unlimited.

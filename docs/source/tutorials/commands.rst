@@ -264,9 +264,9 @@ Scheduler arguments
      - No
      - Auto from bind address
      - Monitor endpoint, defaults to ``bind_address.port + 2``, or port 0 when the scheduler binds port 0.
-   * - ``-p``, ``--protected``
+   * - ``-p``, ``--protected``, ``--no-protected``
      - No
-     - ``False``
+     - ``True``
      - Protect scheduler/workers from client shutdown requests.
    * - ``-mt``, ``--max-number-of-tasks-waiting``
      - No
@@ -365,11 +365,13 @@ Scheduler behavior notes
 Protected mode
 ^^^^^^^^^^^^^^
 
-When ``--protected`` is enabled, client shutdown requests cannot stop the scheduler and workers.
+The scheduler is protected by default: :py:func:`~Client.shutdown()` raises ``ValueError``, and only disconnects the client that called it.
+
+With ``--no-protected``, or ``protected = false`` in ``[scheduler]``, every client can stop the scheduler and the workers.
 
 .. code-block:: bash
 
-    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --protected
+    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --no-protected
 
 .. _object-storage-addresses:
 
