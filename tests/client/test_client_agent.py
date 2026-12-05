@@ -1,8 +1,11 @@
 import asyncio
 import errno
+import time
 import unittest
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 from unittest.mock import Mock, patch
+
+from typing_extensions import override
 
 from scaler.client.agent.agent_future import AgentFuture
 from scaler.client.agent.client_agent import ClientAgent
@@ -11,6 +14,7 @@ from scaler.client.serializer.default import DefaultSerializer
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import NetworkBackend
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
+from scaler.protocol.capnp import BaseMessage, TaskLog
 from scaler.utility.exceptions import ClientQuitException, DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID
 
@@ -23,6 +27,8 @@ CONNECTION_CLOSED = ConnectorSocketClosedByRemoteEndError(ErrorCode.ConnectorSoc
 
 class _FakeConnector:
     """Connects and then waits for messages, unless it is given an error to raise instead."""
+
+    callback: Callable[[BaseMessage], Awaitable[None]]  # set by the agent
 
     def __init__(
         self, address: str, connect_error: Optional[Exception] = None, routine_error: Optional[Exception] = None
@@ -50,6 +56,23 @@ class _FakeConnector:
         self.is_destroyed = True
 
 
+class _BusySchedulerConnector(_FakeConnector):
+    """A scheduler that sends messages for a while, but never gets to answer a heartbeat."""
+
+    MESSAGE_INTERVAL_SECONDS = 0.1
+    BUSY_SECONDS = 2 * TIMEOUT_SECONDS
+
+    def __init__(self) -> None:
+        super().__init__(SCHEDULER)
+        self._idle_at = time.monotonic() + self.BUSY_SECONDS
+
+    @override
+    async def routine(self) -> None:
+        await asyncio.sleep(self.MESSAGE_INTERVAL_SECONDS)
+        if time.monotonic() < self._idle_at:
+            await self.callback(TaskLog(taskId=b"", logType=TaskLog.LogType.stdout, content=""))
+
+
 class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
     """Whatever ends the agent, every future and every later call of the client raises one error that says why."""
 
@@ -67,6 +90,16 @@ class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
         self._assert_end(
             DisconnectedError, f"cannot connect to object storage {OBJECT_STORAGE}: {CONNECTION_CLOSED.message}"
         )
+
+    async def test_the_scheduler_is_silent(self) -> None:
+        await self._run_agent()
+        self._assert_end(DisconnectedError, f"scheduler {SCHEDULER} did not answer for {TIMEOUT_SECONDS} seconds")
+
+    async def test_a_scheduler_that_sends_anything_is_not_silent(self) -> None:
+        start = time.monotonic()
+        await self._run_agent(scheduler=_BusySchedulerConnector())
+        self._assert_end(DisconnectedError, f"scheduler {SCHEDULER} did not answer for {TIMEOUT_SECONDS} seconds")
+        self.assertGreater(time.monotonic() - start, _BusySchedulerConnector.BUSY_SECONDS)
 
     async def test_the_scheduler_closes_the_connection(self) -> None:
         await self._run_agent(scheduler=_FakeConnector(SCHEDULER, routine_error=CONNECTION_CLOSED))
@@ -123,8 +156,12 @@ class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
     def _create_agent(
         self, client: _FakeConnector, scheduler: _FakeConnector, object_storage: _FakeConnector
     ) -> ClientAgent:
+        def create_scheduler_connector(identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]) -> Any:
+            scheduler.callback = callback
+            return scheduler
+
         backend = Mock(spec=NetworkBackend)
-        backend.create_async_connector.return_value = scheduler
+        backend.create_async_connector.side_effect = create_scheduler_connector
         backend.create_async_object_storage_connector.return_value = object_storage
 
         self.future_manager = ClientFutureManager(DefaultSerializer())

@@ -73,6 +73,11 @@ class ClientAgentBridge(abc.ABC):
 
 class HeartbeatManager(metaclass=abc.ABCMeta):
     @abc.abstractmethod
+    def notice_scheduler_activity(self) -> None:
+        """The scheduler sent a message, of any type: while it is busy, its heartbeat echoes come late."""
+        raise NotImplementedError()
+
+    @abc.abstractmethod
     async def send_heartbeat(self) -> None:
         raise NotImplementedError()
 

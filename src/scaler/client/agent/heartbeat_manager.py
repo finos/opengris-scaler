@@ -53,11 +53,13 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
             detached=True,
         )
 
+    def notice_scheduler_activity(self) -> None:
+        self._last_scheduler_contact = time.time()
+
     async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho) -> None:
         if not self._connected:
             self._connected = True
 
-        self._last_scheduler_contact = time.time()
         if self._start_timestamp_nanoseconds == 0:
             # not handling echo if we didn't send out heartbeat
             return

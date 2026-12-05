@@ -168,6 +168,8 @@ class ClientAgent(threading.Thread):
         raise TypeError(f"Unknown {message=}")
 
     async def __on_receive_from_scheduler(self, message: BaseMessage) -> None:
+        self._heartbeat_manager.notice_scheduler_activity()
+
         if isinstance(message, ClientShutdownResponse):
             await self._disconnect_manager.on_client_shutdown_response(message)
             return
