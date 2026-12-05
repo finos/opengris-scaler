@@ -138,7 +138,7 @@ How It Works
 
 The worker manager connects to the scheduler and waits for scaling commands. On every heartbeat the scheduler sends a ``setDesiredTaskConcurrency`` command that declares the desired worker count per capability set. The worker manager spawns worker subprocesses to converge toward that target, and replaces a worker that dies on its own.
 
-A worker that exits tells its manager, which replaces it at once. A worker that is killed or hangs sends nothing, and is replaced once it misses heartbeats for ``--unit-timeout-seconds``.
+A worker that exits, also one that is killed, is replaced at once. A worker that hangs is replaced once it misses heartbeats for ``--unit-timeout-seconds``.
 
 To shed a worker, the manager drains it: the worker takes no new task, the scheduler takes back its queued tasks, and the worker exits once its running task finishes. With ``--drain-timeout-seconds``, a worker that has not finished in time is terminated, and its task runs again elsewhere; ``0`` starts to terminate a shed worker within a second.
 

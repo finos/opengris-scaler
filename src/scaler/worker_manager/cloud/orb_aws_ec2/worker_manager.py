@@ -142,6 +142,9 @@ class ORBWorkerProvisioner(UnitProvisioner):
         await self._sdk.delete_template(template_id=template_id)
         logger.info(f"returned instance {instance_id}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        return False  # a lost instance says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 

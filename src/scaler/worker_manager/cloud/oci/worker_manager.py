@@ -58,6 +58,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
             raise RuntimeError(f"failed to delete OCI Container Instance {handle[-20:]}")
         logger.info(f"stopped OCI Container Instance {handle[-20:]}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        return False  # a lost container instance says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 

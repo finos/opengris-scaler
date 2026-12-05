@@ -29,6 +29,7 @@ class _FakeProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._drain_deadline_margin_seconds = drain_deadline_margin_seconds
         self.existing: Set[str] = set()
+        self.exited: Set[str] = set()  # units that ended without notice
         self.created: List[str] = []
         self.destroyed: List[str] = []
         self.fail_creates = False
@@ -61,6 +62,9 @@ class _FakeProvisioner(UnitProvisioner):
         assert isinstance(handle, str)
         self.destroyed.append(handle)
         self.existing.discard(handle)
+
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        return handle in self.exited
 
     def max_units(self) -> int:
         return self._max_units
@@ -383,6 +387,15 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [unit_id])
         self.assertNotIn(unit_id, self.controller._units)
+        self.assertEqual(self.controller._consecutive_unit_losses, 1)
+
+    async def test_a_unit_that_its_provisioner_saw_exit_is_destroyed_at_once_and_counts_as_lost(self) -> None:
+        """A killed local process sends nothing: the unit timeout would replace it only after a long wait."""
+        (unit_id,) = await self.__active_units(1)
+
+        self.provisioner.exited.add(unit_id)
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
         self.assertEqual(self.controller._consecutive_unit_losses, 1)
 
     async def test_an_unknown_unit_is_not_serving(self) -> None:

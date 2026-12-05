@@ -72,6 +72,10 @@ class NativeWorkerProvisioner(UnitProvisioner):
         await stop_local_process(handle)
         logger.info(f"stopped native worker {handle.identity!r}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        assert isinstance(handle, Worker)
+        return not handle.is_alive()
+
     def max_units(self) -> int:
         return self._max_task_concurrency
 

@@ -55,6 +55,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
         provisioner.max_units.return_value = -1
         provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         provisioner.startup_timeout_seconds.return_value = 60
+        provisioner.has_unit_exited.return_value = False
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=WorkerManagerConfig(
@@ -117,6 +118,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.provisioner = MagicMock(spec=UnitProvisioner)
         self.provisioner.max_units.return_value = 4
         self.provisioner.task_concurrency_per_unit.return_value = 1
+        self.provisioner.has_unit_exited.return_value = False
         self.send_mock = AsyncMock()
         self.runner = WorkerManagerRunner(
             name="test_runner",

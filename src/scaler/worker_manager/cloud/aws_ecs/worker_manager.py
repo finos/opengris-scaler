@@ -184,6 +184,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
             raise RuntimeError(f"ECS stop task {handle!r} failed: {failures}")
         logger.info(f"stopped ECS task {handle!r}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        return False  # a lost task says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 

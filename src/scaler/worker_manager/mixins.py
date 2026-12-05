@@ -22,6 +22,11 @@ class UnitProvisioner(ABC):
         raise NotImplementedError()
 
     @abstractmethod
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        """True once the unit ended without notice, such as a killed local process. False when that cannot be seen."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def max_units(self) -> int:
         """The most units this provisioner may run, -1 for no limit."""
         raise NotImplementedError()

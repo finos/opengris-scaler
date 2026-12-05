@@ -54,8 +54,9 @@ class UnitController(Looper, Reporter):
     Every provisioner call runs in the background, so a slow cloud API never stops the routine. The controller sends
     no message: the runner answers each unit heartbeat from the state the controller keeps.
 
-    A unit is supervised by its messages alone: its heartbeat says it works, and its disconnect notification says it is
-    gone. A unit that sends no heartbeat, such as a crashed or deadlocked worker, is lost.
+    A unit is supervised by its messages: its heartbeat says it works, and its disconnect notification says it is gone.
+    A unit that sends no heartbeat, such as a deadlocked worker, is lost.
+    A unit that its provisioner sees end, such as a killed local process, is lost at once.
     """
 
     def __init__(
@@ -168,6 +169,7 @@ class UnitController(Looper, Reporter):
         )
 
     async def routine(self) -> None:
+        self._sweep_exited_units()
         self._sweep_silent_units()
         self._sweep_drains()
         self._reconcile()
@@ -199,6 +201,12 @@ class UnitController(Looper, Reporter):
         backoff_seconds = self._restart_backoff_seconds * 2**doublings
         self._create_not_before = time.monotonic() + backoff_seconds
         logger.warning(f"{self._consecutive_unit_losses} consecutive unit loss(es): no create for {backoff_seconds}s")
+
+    def _sweep_exited_units(self) -> None:
+        """Destroy each unit that its provisioner saw end, such as a killed local process: it sends nothing again."""
+        for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
+            if unit.handle is not None and self._provisioner.has_unit_exited(unit.handle):
+                self.on_unit_disconnect(unit.unit_id)
 
     def _sweep_silent_units(self) -> None:
         """Destroy each unit that exists but sent no heartbeat in time. A silent unit that serves counts as lost."""
