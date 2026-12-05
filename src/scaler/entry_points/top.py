@@ -1,6 +1,7 @@
 # PYTHON_ARGCOMPLETE_OK
 import curses
 import functools
+from datetime import timedelta
 from typing import Any, Dict, List, Literal, Tuple, TypedDict
 
 from scaler.config.section.top import TopConfig
@@ -56,7 +57,7 @@ def poke(screen: curses.window, config: TopConfig) -> None:
             identity=identity,
             address=config.monitor_address,
             callback=functools.partial(show_status, screen=screen),
-            timeout=config.timeout,
+            timeout=timedelta(seconds=config.timeout),
             security_config=config.security,
         )
         subscriber.run()
