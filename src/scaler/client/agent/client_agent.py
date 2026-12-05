@@ -3,7 +3,7 @@ import concurrent.futures
 import logging
 import sys
 import threading
-from typing import Any, Callable, Coroutine, Optional, TypeVar
+from typing import Awaitable, Callable, Optional
 
 from typing_extensions import override
 
@@ -31,17 +31,10 @@ from scaler.protocol.capnp import (
     TaskResult,
 )
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
-from scaler.utility.exceptions import (
-    ClientCancelledException,
-    ClientQuitException,
-    ClientShutdownException,
-    DisconnectedError,
-)
+from scaler.utility.exceptions import ClientQuitException, DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 
 class ClientAgent(threading.Thread):
@@ -51,7 +44,6 @@ class ClientAgent(threading.Thread):
         scheduler_address: AddressConfig,
         network_backend: NetworkBackend,
         future_manager: ClientFutureManager,
-        stop_event: threading.Event,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer,
@@ -61,7 +53,6 @@ class ClientAgent(threading.Thread):
     ) -> None:
         threading.Thread.__init__(self, daemon=True)
 
-        self._stop_event = stop_event
         self._timeout_seconds = timeout_seconds
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
         self._serializer = serializer
@@ -78,7 +69,6 @@ class ClientAgent(threading.Thread):
 
         # The agent's thread sets the loop, and the client's thread, which may get there first, waits on the future.
         self._loop: concurrent.futures.Future[asyncio.AbstractEventLoop] = concurrent.futures.Future()
-        self._connector_storage: AsyncObjectStorageConnector
 
         self._future_manager = future_manager
 
@@ -90,13 +80,13 @@ class ClientAgent(threading.Thread):
             identity=self._identity, callback=self.__on_receive_from_scheduler
         )
 
+        self._connector_storage = self._network_backend.create_async_object_storage_connector(identity=self._identity)
+
         self._disconnect_manager: ClientDisconnectManager
         self._heartbeat_manager: ClientHeartbeatManager
         self._task_manager: ClientTaskManager
 
     def __initialize(self) -> None:
-        self._connector_storage = self._network_backend.create_async_object_storage_connector(identity=self._identity)
-
         self._disconnect_manager = ClientDisconnectManager()
         self._heartbeat_manager = ClientHeartbeatManager(
             death_timeout_seconds=self._timeout_seconds, storage_address_future=self._object_storage_address
@@ -120,24 +110,33 @@ class ClientAgent(threading.Thread):
 
     @override
     def run(self) -> None:
-        run_task_forever(asyncio.new_event_loop(), self._run())
+        try:
+            event_loop = asyncio.new_event_loop()
+        except OSError as e:  # too many open files
+            self._loop.set_exception(e)
+            return
+
+        run_task_forever(event_loop, self._run())
 
     async def _run(self) -> None:
         self._loop.set_result(asyncio.get_running_loop())
 
-        self.__initialize()
-        await self.__get_loops()
+        try:
+            self.__initialize()
+            await self.__get_loops()
+        except (ClientQuitException, DisconnectedError) as e:
+            self.__end(e)
+        except YMQException as e:
+            self.__end(DisconnectedError(f"lost the connection to scheduler {self._scheduler_address!r}: {e.message}"))
+        except ObjectStorageException:
+            self.__end(DisconnectedError(f"lost the connection to object storage {self._connector_storage.address!r}"))
+        except BaseException as e:
+            self.__end(DisconnectedError(f"the client stopped: {e!r}"))
+            raise
 
     def get_event_loop(self) -> asyncio.AbstractEventLoop:
         """Can be called from any thread, but blocks until the agent starts its event loop."""
         return self._loop.result()
-
-    def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
-        """Schedules a coroutine on the agent's event loop, returns a future that completes with its result.
-
-        Raises a `RuntimeError` if the agent's loop is closed.
-        """
-        return asyncio.run_coroutine_threadsafe(coroutine, self.get_event_loop())
 
     async def get_object_storage_connector(self) -> AsyncObjectStorageConnector:
         """Returns the agent's object storage connector, or blocks until it is connected."""
@@ -192,86 +191,59 @@ class ClientAgent(threading.Thread):
 
         raise TypeError(f"Unknown {message=}")
 
-    async def __connect_object_storage(self) -> None:
-        """Connects the object storage connector, or waits until the scheduler provides its address."""
-
-        object_storage_address = await asyncio.wrap_future(self._object_storage_address)
-
-        logger.info(f"{self.__class__.__name__}: connect to object storage at {object_storage_address}")
-        await self._connector_storage.connect(object_storage_address, security_config=self._security_config)
-
     async def __get_loops(self) -> None:
-        exception = None
-        try:
-            logger.info(f"{self.__class__.__name__}: connect to scheduler at {self._scheduler_address}")
-            await self._connector_external.connect(
+        await self.__connect(
+            f"scheduler {self._scheduler_address!r}",
+            self._connector_external.connect(
                 self._scheduler_address, ConnectorRemoteType.Binder, security_config=self._security_config
-            )
+            ),
+        )
+        await self._heartbeat_manager.send_heartbeat()
 
-            await self._heartbeat_manager.send_heartbeat()
+        loops = [
+            self.__connect_object_storage(),
+            create_async_loop_routine(self._connector_storage.routine, 0),
+            create_async_loop_routine(self._connector_external.routine, 0),
+            create_async_loop_routine(self._connector_internal.routine, 0),
+            create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
+        ]
 
-            loops = [
-                self.__connect_object_storage(),
-                create_async_loop_routine(self._connector_storage.routine, 0),
-                create_async_loop_routine(self._connector_external.routine, 0),
-                create_async_loop_routine(self._connector_internal.routine, 0),
-                create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
-            ]
-
-            await asyncio.gather(*loops)
-        except BaseException as e:
-            exception = e
+        loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
+        try:
+            await asyncio.gather(*loop_tasks)
         finally:
-            self._stop_event.set()  # always set the stop event before setting futures' exceptions
+            # gather re-raises the first error but leaves the other loops running: a browser's event loop outlives them
+            for loop_task in loop_tasks:
+                loop_task.cancel()
+            await asyncio.gather(*loop_tasks, return_exceptions=True)
 
-            if not isinstance(exception, YMQException):
-                try:
-                    await self._object_manager.clear_all_objects(clear_serializer=True)
-                except YMQException:  # Above call triggers YMQ, which may raise
-                    pass
+    async def __connect_object_storage(self) -> None:
+        """Connects the object storage connector, once the scheduler has provided its address."""
 
-            self._connector_external.destroy()
-            self._connector_internal.destroy()
-            self._connector_storage.destroy()
+        address = await asyncio.wrap_future(self._object_storage_address)
+        await self.__connect(
+            f"object storage {address!r}",
+            self._connector_storage.connect(address, security_config=self._security_config),
+        )
 
-        if exception is None:
-            return
+    async def __connect(self, peer: str, connection: Awaitable[None]) -> None:
+        logger.info(f"ClientAgent: connect to {peer}")
+        try:
+            async with asyncio.timeout(self._timeout_seconds):
+                await connection
+        except TimeoutError as e:
+            raise DisconnectedError(f"cannot connect to {peer} within {self._timeout_seconds} seconds") from e
+        except YMQException as e:
+            raise DisconnectedError(f"cannot connect to {peer}: {e.message}") from e
 
-        public_exception: BaseException
-        if isinstance(exception, asyncio.CancelledError):
-            # set_all_futures_with_exception takes an Exception, which asyncio.CancelledError is not
-            logger.error("ClientAgent: async. loop cancelled")
-            cancelled = ClientCancelledException("client cancelled")
-            self._future_manager.set_all_futures_with_exception(cancelled)
-            public_exception = cancelled
-        elif isinstance(exception, (ClientQuitException, ClientShutdownException)):
-            logger.info("ClientAgent: client quitting")
-            self._future_manager.set_all_futures_with_exception(exception)
-            public_exception = exception
-        elif isinstance(exception, TimeoutError):
-            # The scheduler went silent for death_timeout_seconds; keep its descriptive message rather
-            # than replacing it with a bare TimeoutError().
-            logger.error(f"ClientAgent: lost contact with scheduler {self._scheduler_address!r}: {exception}")
-            self._future_manager.set_all_futures_with_exception(exception)
-            public_exception = exception
-        elif isinstance(exception, YMQException):
-            # The scheduler closed the connection outright (it crashed, evicted this client, or shut
-            # down). Fail the in-flight tasks with a clear disconnection error naming the scheduler,
-            # not a bare TimeoutError() that reads as if the tasks themselves timed out.
-            logger.error(f"ClientAgent: connection to scheduler {self._scheduler_address!r} closed by remote end")
-            disconnected = DisconnectedError(
-                f"client lost its connection to scheduler {self._scheduler_address!r} before all tasks finished"
-            )
-            self._future_manager.set_all_futures_with_exception(disconnected)
-            public_exception = disconnected
-        else:
-            public_exception = exception
+    def __end(self, end: Exception) -> None:
+        """Completes every future with `end`, which is also what the next calls of the client raise."""
+        if isinstance(end, DisconnectedError):
+            logger.error(f"ClientAgent: {end}")
 
-        if not self._object_storage_address.done():
-            self._object_storage_address.set_exception(public_exception)
+        self._connector_external.destroy()
+        self._connector_internal.destroy()
+        self._connector_storage.destroy()
 
-        if not isinstance(
-            exception,
-            (asyncio.CancelledError, ClientQuitException, ClientShutdownException, TimeoutError, YMQException),
-        ):
-            raise exception
+        # Last, as a script may exit on the error: a thread that is in a YMQ call by then aborts the process.
+        self._future_manager.end_all_futures(end)

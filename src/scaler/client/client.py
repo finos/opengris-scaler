@@ -2,7 +2,6 @@ import dataclasses
 import functools
 import logging
 import sys
-import threading
 from collections import Counter
 from contextlib import suppress
 from types import TracebackType
@@ -22,7 +21,7 @@ from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
 from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
-from scaler.utility.exceptions import ClientQuitException, MissingObjects
+from scaler.utility.exceptions import MissingObjects
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
@@ -78,7 +77,8 @@ class Client:
         :type address: Optional[str]
         :param profiling: No effect: every task is profiled, see `ScalerFuture.profiling_info()`.
         :type profiling: bool
-        :param timeout_seconds: Seconds until heartbeat times out
+        :param timeout_seconds: Seconds without an answer from the scheduler, also while connecting to it.
+                                After them, the client's futures and calls raise `DisconnectedError`.
         :type timeout_seconds: int
         :param heartbeat_interval_seconds: Frequency of heartbeat to scheduler in seconds
         :type heartbeat_interval_seconds: int
@@ -138,15 +138,12 @@ class Client:
         self._timeout_seconds = timeout_seconds
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
 
-        self._stop_event = threading.Event()
-
         self._future_manager = ClientFutureManager(self._serializer)
         self._bridge = create_default_bridge(
             identity=self._identity,
             scheduler_address=self._scheduler_address,
             network_backend=self._backend,
             future_manager=self._future_manager,
-            stop_event=self._stop_event,
             timeout_seconds=self._timeout_seconds,
             heartbeat_interval_seconds=self._heartbeat_interval_seconds,
             serializer=self._serializer,
@@ -155,17 +152,17 @@ class Client:
         )
         self._bridge.start()
 
-        self._connector_agent = self._bridge.connector
-
         # The object storage server is accessed by the client agent, on its event loop.
-        self._object_buffer = ObjectBuffer(self._identity, self._serializer, self._connector_agent, self._bridge)
+        self._object_buffer = ObjectBuffer(self._identity, self._serializer, self._bridge.connector, self._bridge)
         self._future_factory = functools.partial(
             ScalerFuture,
             serializer=self._serializer,
-            connector_agent=self._connector_agent,
+            connector_agent=self._bridge.connector,
             object_buffer=self._object_buffer,
             bridge=self._bridge,
         )
+
+        self._connector_agent = self._bridge.connector  # last, as it makes `disconnect()` wait for the agent
 
     @property
     def identity(self) -> ClientID:
@@ -479,16 +476,14 @@ class Client:
 
         # Handle case where the object exists but __initialize__ never ran (e.g. built by __new__
         # during a failed unpickling), so none of the attributes below exist yet.
-        if not hasattr(self, "_stop_event"):
+        if not hasattr(self, "_connector_agent"):
             return
 
-        # Initialization was interrupted before the connector was created (e.g. Ctrl-C while waiting
-        # for an unreachable scheduler); there is nothing to disconnect. The agent, if it was
-        # started, is a daemon thread that stops on its own.
+        # Initialization did not finish, such as on Ctrl-C: nothing to disconnect, and the agent thread is a daemon.
         if self._connector_agent is None:
             return
 
-        if self._stop_event.is_set():
+        if self._future_manager.get_end() is not None:
             self.__destroy()
             return
 
@@ -726,8 +721,9 @@ class Client:
         return TaskFlags(profiling=self._profiling, priority=task_priority, stream_output=self._stream_output)
 
     def __assert_client_not_stopped(self) -> None:
-        if self._stop_event.is_set():
-            raise ClientQuitException("client is already stopped.")
+        end = self._future_manager.get_end()
+        if end is not None:
+            raise end
 
     def __destroy(self) -> None:
         if self._bridge is not None and not sys.is_finalizing():

@@ -26,17 +26,15 @@ class ClientObjectManager(ObjectManager):
         elif object_instruction.instructionType == ObjectInstruction.ObjectInstructionType.delete:
             await self.__delete_objects(object_instruction)
         elif object_instruction.instructionType == ObjectInstruction.ObjectInstructionType.clear:
-            await self.clear_all_objects(clear_serializer=False)
+            await self.clear_all_objects()
 
     def on_task_result(self, result: TaskResult) -> None:
         self._sent_object_ids.update((ObjectID(object_id_bytes) for object_id_bytes in result.results))
 
-    async def clear_all_objects(self, clear_serializer: bool) -> None:
+    async def clear_all_objects(self) -> None:
         cleared_object_ids = self._sent_object_ids.copy()
 
-        if clear_serializer:
-            self._sent_serializer_id = None
-        elif self._sent_serializer_id is not None:
+        if self._sent_serializer_id is not None:
             cleared_object_ids.remove(self._sent_serializer_id)
 
         self._sent_object_ids.difference_update(cleared_object_ids)

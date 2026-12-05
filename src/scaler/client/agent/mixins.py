@@ -1,7 +1,9 @@
 import abc
+import asyncio
 from concurrent.futures import Future
-from typing import Any, Callable, Coroutine, TypeVar
+from typing import Any, Callable, Coroutine, Optional, TypeVar
 
+from scaler.client.agent.agent_future import AgentFuture
 from scaler.io.mixins import AsyncObjectStorageConnector, SyncConnector
 from scaler.protocol.capnp import (
     ClientDisconnect,
@@ -49,9 +51,9 @@ class ClientAgentBridge(abc.ABC):
     def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> Future[T]:
         """Run a coroutine on the agent's event loop, and return a future that completes with its result.
 
-        Can be called from any thread, including from the agent's event loop itself.
+        If the agent ends first, the future completes with what ended it.
 
-        Takes ownership of the coroutine, closing it if the agent is not running anymore.
+        Can be called from any thread, including from the agent's event loop itself.
         """
 
     @abc.abstractmethod
@@ -95,7 +97,7 @@ class ObjectManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def clear_all_objects(self, clear_serializer: bool) -> None:
+    async def clear_all_objects(self) -> None:
         raise NotImplementedError()
 
 
@@ -123,7 +125,21 @@ class FutureManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def set_all_futures_with_exception(self, exception: Exception) -> None:
+    def add_agent_future(self, future: AgentFuture[Any], loop: asyncio.AbstractEventLoop) -> None:
+        """Starts `future` on the agent's event loop, or completes it with what ended the agent."""
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def end_all_futures(self, end: Exception) -> None:
+        """Completes every future with what ended the agent, also the ones that are added later."""
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def get_end(self) -> Optional[Exception]:
+        """Returns what ended the agent, None while it runs.
+
+        A new exception each time, as the one that a call raises keeps the frames of its caller alive.
+        """
         raise NotImplementedError()
 
     @abc.abstractmethod

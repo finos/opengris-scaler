@@ -44,10 +44,6 @@ class MissingObjects(Exception):
     pass
 
 
-class ClientCancelledException(Exception):
-    pass
-
-
 class ClientShutdownException(Exception):
     pass
 

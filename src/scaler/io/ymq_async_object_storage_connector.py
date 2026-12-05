@@ -14,6 +14,8 @@ from scaler.utility.identifiers import ObjectID
 
 logger = logging.getLogger(__name__)
 
+_CONNECTION_FAILURE = "connection failure to object storage server."
+
 
 class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
     """An asyncio connector that uses YMQ to connect to a Scaler's object storage instance."""
@@ -33,6 +35,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
 
         self._lock = asyncio.Lock()
         self._socket: Optional[ConnectorSocket] = None
+        self._lost_by_request = False  # a request lost the connection, and `routine()` has not raised that yet
 
     def __del__(self) -> None:
         self.destroy()
@@ -143,10 +146,6 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
 
         pending.set_result(ObjectStorageTotals.from_payload(payload))
 
-    def __ensure_is_connected(self) -> None:
-        if self._socket is None:
-            raise ObjectStorageException("connector is not connected.")
-
     async def __send_request(
         self,
         object_id: ObjectID,
@@ -154,8 +153,6 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         request_type: ObjectRequestHeader.ObjectRequestType,
         payload: Optional[bytes],
     ) -> None:
-        self.__ensure_is_connected()
-
         request_id = self._next_request_id
         self._next_request_id += 1
         self._next_request_id %= 2**64 - 1  # UINT64_MAX
@@ -167,56 +164,52 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
             requestType=request_type,
         )
 
-        try:
-            async with self._lock:
-                await self.__write_request_header(header)
+        async with self._lock:
+            try:
+                await self.__send(header.to_bytes())
 
                 if payload is not None:
-                    await self.__write_request_payload(payload)
-
-        except YMQException as e:
-            self._socket = None
-            raise ObjectStorageException("connection failure to object storage server.") from e
-
-    async def __write_request_header(self, header: ObjectRequestHeader) -> None:
-        assert self._socket is not None
-        await self._socket.send_message(Bytes(header.to_bytes()))
-
-    async def __write_request_payload(self, payload: bytes) -> None:
-        assert self._socket is not None
-        await self._socket.send_message(Bytes(payload))
+                    await self.__send(payload)
+            except YMQException as e:
+                if self._socket is not None:  # `routine()` has not noticed the loss
+                    self._socket.shutdown()  # ends its wait for a response
+                    self._socket = None
+                    self._lost_by_request = True
+                raise ObjectStorageException(_CONNECTION_FAILURE) from e
 
     async def __receive_response(self) -> Optional[Tuple[ObjectResponseHeader, bytes]]:
+        if self._lost_by_request:
+            self._lost_by_request = False
+            raise ObjectStorageException(_CONNECTION_FAILURE)
+
         if self._socket is None:
             return None
 
         try:
-            header = await self.__read_response_header()
-            payload = await self.__read_response_payload(header)
+            header_data = await self.__receive()
+            assert len(header_data) == self.RESPONSE_HEADER_LENGTH
+            header = ObjectResponseHeader.from_bytes(header_data)
+
+            payload = await self.__receive() if header.payloadLength > 0 else b""
+            assert len(payload) == header.payloadLength
         except YMQException as e:
             self._socket = None
-            raise ObjectStorageException("connection failure to object storage server.") from e
+            self._lost_by_request = False
+            raise ObjectStorageException(_CONNECTION_FAILURE) from e
 
         return header, payload
 
-    async def __read_response_header(self) -> ObjectResponseHeader:
-        assert self._socket is not None
+    async def __send(self, data: bytes) -> None:
+        await self.__get_socket().send_message(Bytes(data))
 
-        msg = await self._socket.recv_message()
-        header_data = msg.payload.data
-        assert header_data is not None
-        assert len(header_data) == self.RESPONSE_HEADER_LENGTH
+    async def __receive(self) -> bytes:
+        data = (await self.__get_socket().recv_message()).payload.data
+        assert data is not None
+        return data
 
-        return ObjectResponseHeader.from_bytes(header_data)
+    def __get_socket(self) -> ConnectorSocket:
+        """Must be called for every message, as the connection may be lost or closed between two of them."""
+        if self._socket is None:
+            raise ObjectStorageException("connector is not connected.")
 
-    async def __read_response_payload(self, header: ObjectResponseHeader) -> bytes:
-        assert self._socket is not None
-
-        if header.payloadLength > 0:
-            res = await self._socket.recv_message()
-            payload_data = res.payload.data
-            assert payload_data is not None
-            assert len(payload_data) == header.payloadLength
-            return payload_data
-        else:
-            return b""
+        return self._socket

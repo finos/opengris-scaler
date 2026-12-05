@@ -7,11 +7,12 @@ connector pair can be driven from plain CPython (no JSPI required).
 
 import asyncio
 import concurrent.futures
+import gc
 import queue
 import threading
 import unittest
 from types import ModuleType
-from typing import Any, ContextManager, Coroutine, List, Optional, Tuple
+from typing import Any, ContextManager, Coroutine, Dict, List, Optional, Tuple
 from unittest.mock import Mock, patch
 
 from typing_extensions import override
@@ -22,11 +23,14 @@ from scaler.client.agent.bridge import (
     InProcessAgentBridge,
     ThreadAgentBridge,
     _InProcessAsyncConnector,
+    _InProcessFuture,
     _InProcessSyncConnector,
     _ThreadSyncConnector,
     create_default_bridge,
 )
 from scaler.client.agent.client_agent import ClientAgent
+from scaler.client.agent.future_manager import ClientFutureManager
+from scaler.client.serializer.default import DefaultSerializer
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.protocol.capnp import BaseMessage, ClientDisconnect, ClientShutdownResponse
 from scaler.utility.identifiers import ClientID
@@ -207,6 +211,42 @@ class ThreadConnectorPairTest(unittest.TestCase):
         self._client_half.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
 
 
+class InProcessFutureTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self._driver = _ImmediateRunSync()
+        self.addCleanup(self._driver.close)
+
+        self._logged_by_asyncio: List[Dict[str, Any]] = []
+        self._driver.loop.set_exception_handler(lambda _, context: self._logged_by_asyncio.append(context))
+
+    def _start(self, coroutine: Coroutine[Any, Any, int]) -> _InProcessFuture[int]:
+        future = _InProcessFuture(coroutine)
+        ClientFutureManager(DefaultSerializer()).add_agent_future(future, self._driver.loop)
+        return future
+
+    def test_waiting_lets_the_event_loop_run_the_coroutine(self) -> None:
+        with _patched_run_sync(self._driver):
+            self.assertEqual(self._start(asyncio.sleep(0.01, 42)).result(TIMEOUT_SECONDS), 42)
+            self.assertIsNone(self._start(asyncio.sleep(0.01, 42)).exception(TIMEOUT_SECONDS))
+
+            with self.assertRaises(TimeoutError):
+                self._start(asyncio.sleep(0.1, 42)).result(0.01)
+
+    def test_only_the_caller_gets_an_exception(self) -> None:
+        """asyncio would log a second traceback for a future of its own whose exception nobody retrieves."""
+
+        async def fail() -> int:
+            await asyncio.sleep(0.01)
+            raise ValueError("a defect")
+
+        with _patched_run_sync(self._driver), self.assertRaisesRegex(ValueError, "a defect"):
+            self._start(fail()).result(TIMEOUT_SECONDS)
+
+        gc.collect()
+        self.assertEqual(self._logged_by_asyncio, [])
+
+
 class CreateDefaultBridgeTest(unittest.TestCase):
     def test_native_platform_selects_thread_bridge(self) -> None:
         # On any non-emscripten platform the default must be ThreadAgentBridge.
@@ -219,7 +259,6 @@ class CreateDefaultBridgeTest(unittest.TestCase):
                     scheduler_address=AddressConfig(SocketType.tcp, "127.0.0.1", 1),
                     network_backend=object(),  # type: ignore[arg-type]
                     future_manager=object(),  # type: ignore[arg-type]
-                    stop_event=threading.Event(),
                     timeout_seconds=10,
                     heartbeat_interval_seconds=1,
                     serializer=object(),  # type: ignore[arg-type]
@@ -234,7 +273,6 @@ class CreateDefaultBridgeTest(unittest.TestCase):
                     scheduler_address=AddressConfig(SocketType.ws, "host", 1),
                     network_backend=object(),  # type: ignore[arg-type]
                     future_manager=object(),  # type: ignore[arg-type]
-                    stop_event=threading.Event(),
                     timeout_seconds=10,
                     heartbeat_interval_seconds=1,
                     serializer=object(),  # type: ignore[arg-type]
@@ -268,7 +306,6 @@ class InProcessAgentBridgeStartTest(unittest.TestCase):
                 scheduler_address=AddressConfig(SocketType.ws, "host", 1),
                 network_backend=object(),  # type: ignore[arg-type]
                 future_manager=object(),  # type: ignore[arg-type]
-                stop_event=threading.Event(),
                 timeout_seconds=10,
                 heartbeat_interval_seconds=1,
                 serializer=object(),  # type: ignore[arg-type]

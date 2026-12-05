@@ -483,8 +483,11 @@ class TestClient(unittest.TestCase):
 
             time.sleep(5)
 
-            with self.assertRaises((TimeoutError, DisconnectedError)):
+            with self.assertRaises(DisconnectedError):
                 future.result()
+
+            with self.assertRaises(DisconnectedError):
+                client.submit(noop, 10)
 
     def test_responsiveness(self) -> None:
         MAX_DELAY_SECONDS = 0.3

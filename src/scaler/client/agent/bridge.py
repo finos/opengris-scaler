@@ -28,6 +28,7 @@ from typing import Any, Awaitable, Callable, Coroutine, Iterable, Iterator, Opti
 
 from typing_extensions import override
 
+from scaler.client.agent.agent_future import AgentFuture
 from scaler.client.agent.client_agent import ClientAgent
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.agent.mixins import ClientAgentBridge
@@ -43,7 +44,6 @@ from scaler.io.mixins import (
 )
 from scaler.io.utility import serialize as _capnp_serialize
 from scaler.protocol.capnp import BaseMessage, ClientHeartbeat, Resource
-from scaler.utility.exceptions import ClientQuitException
 from scaler.utility.identifiers import ClientID
 
 T = TypeVar("T")
@@ -59,13 +59,14 @@ class ThreadAgentBridge(ClientAgentBridge):
         scheduler_address: AddressConfig,
         network_backend: NetworkBackend,
         future_manager: ClientFutureManager,
-        stop_event: threading.Event,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
+        self._future_manager = future_manager
+
         client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
         agent_to_client: queue.SimpleQueue[Optional[BaseMessage]] = queue.SimpleQueue()
 
@@ -74,7 +75,6 @@ class ThreadAgentBridge(ClientAgentBridge):
             scheduler_address=scheduler_address,
             network_backend=network_backend,
             future_manager=future_manager,
-            stop_event=stop_event,
             timeout_seconds=timeout_seconds,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             serializer=serializer,
@@ -120,13 +120,9 @@ class ThreadAgentBridge(ClientAgentBridge):
         self._callback_thread_id = threading.get_ident()
 
     def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
-        try:
-            return self._agent.run_in_agent(coroutine)
-        except RuntimeError as exc:
-            # The agent terminated (e.g. lost contact with the scheduler) and closed its event loop. Closing the
-            # coroutine avoids a "coroutine was never awaited" warning.
-            coroutine.close()
-            raise ClientQuitException("client agent is not running anymore.") from exc
+        future = AgentFuture(coroutine)
+        self._future_manager.add_agent_future(future, self._agent.get_event_loop())
+        return future
 
     async def object_storage_connector(self) -> AsyncObjectStorageConnector:
         return await self._agent.get_object_storage_connector()
@@ -491,6 +487,12 @@ _original_wait: Optional[Callable[..., concurrent.futures._base.DoneAndNotDoneFu
 _original_as_completed: Optional[Callable[..., Iterator[concurrent.futures.Future[Any]]]] = None
 
 
+def _retrieve_exception(wrapper: asyncio.Future[Any]) -> None:
+    """The caller gets the exception from its own future: asyncio must not log that nobody retrieved it."""
+    if not wrapper.cancelled():
+        wrapper.exception()
+
+
 def jspi_wait(
     fs: Iterable[concurrent.futures.Future[T]],
     timeout: Optional[float] = None,
@@ -508,6 +510,9 @@ def jspi_wait(
 
     async def _await() -> None:
         wrapped = [asyncio.wrap_future(f) for f in fs]
+        for wrapper in wrapped:
+            wrapper.add_done_callback(_retrieve_exception)
+
         # ``asyncio.wait`` registers callbacks on each wrapped future and
         # returns once ``return_when`` is satisfied (or ``timeout`` elapses).
         # We deliberately do NOT cancel the wrappers afterwards: cancelling
@@ -756,19 +761,13 @@ class _InProcessSyncConnector(SyncConnector):
             pass
 
 
-class _InProcessFuture(concurrent.futures.Future[T]):
+class _InProcessFuture(AgentFuture[T]):
     """A future for a coroutine that runs on the browser's single event loop.
 
     The client and the agent share that event loop, so blocking on a regular future would prevent the agent from ever
     completing it. ``result()`` instead suspends the WebAssembly stack with ``run_sync()``, which lets the event loop
     keep driving the agent.
     """
-
-    def __init__(self, coroutine: Coroutine[Any, Any, T]) -> None:
-        super().__init__()
-
-        self._task = asyncio.ensure_future(coroutine)
-        self._task.add_done_callback(self.__on_task_done)
 
     @override
     def result(self, timeout: Optional[float] = None) -> T:
@@ -781,23 +780,8 @@ class _InProcessFuture(concurrent.futures.Future[T]):
         return super().exception(timeout=0)
 
     def __wait(self, timeout: Optional[float]) -> None:
-        if self.done():
-            return
-
-        # `asyncio.wait()` never propagates the task's exception nor cancels it on timeout, so the outcome is always
-        # reported by the base class' methods below.
-        _run_sync(asyncio.wait([self._task], timeout=timeout))
-
-    def __on_task_done(self, task: asyncio.Future[T]) -> None:
-        if task.cancelled():
-            super().cancel()
-            return
-
-        exception = task.exception()
-        if exception is not None:
-            super().set_exception(exception)
-        else:
-            super().set_result(task.result())
+        if not self.done():
+            jspi_wait([self], timeout=timeout)
 
 
 class InProcessAgentBridge(ClientAgentBridge):
@@ -817,7 +801,6 @@ class InProcessAgentBridge(ClientAgentBridge):
         scheduler_address: AddressConfig,
         network_backend: NetworkBackend,
         future_manager: ClientFutureManager,
-        stop_event: threading.Event,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer,
@@ -825,7 +808,7 @@ class InProcessAgentBridge(ClientAgentBridge):
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
         self._identity = identity
-        self._stop_event = stop_event
+        self._future_manager = future_manager
         self._security_config = security_config
 
         client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
@@ -840,7 +823,6 @@ class InProcessAgentBridge(ClientAgentBridge):
             scheduler_address=scheduler_address,
             network_backend=network_backend,
             future_manager=future_manager,
-            stop_event=stop_event,
             timeout_seconds=timeout_seconds,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             serializer=serializer,
@@ -883,14 +865,9 @@ class InProcessAgentBridge(ClientAgentBridge):
         return self._running and not self._task.done()
 
     def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
-        if not self.is_alive():
-            # Closing the coroutine avoids a "coroutine was never awaited" warning.
-            coroutine.close()
-            raise ClientQuitException("client agent is not running anymore.")
-
-        # The agent runs on this very event loop, so the coroutine is scheduled directly instead of going through
-        # `asyncio.run_coroutine_threadsafe()`, which would deadlock.
-        return _InProcessFuture(coroutine)
+        future = _InProcessFuture(coroutine)
+        self._future_manager.add_agent_future(future, asyncio.get_event_loop())
+        return future
 
     def run_callbacks(self, callbacks: Callable[[], None]) -> None:
         callbacks()
@@ -928,7 +905,6 @@ def create_default_bridge(
     scheduler_address: AddressConfig,
     network_backend: NetworkBackend,
     future_manager: ClientFutureManager,
-    stop_event: threading.Event,
     timeout_seconds: int,
     heartbeat_interval_seconds: int,
     serializer: Serializer,
@@ -951,7 +927,6 @@ def create_default_bridge(
         scheduler_address=scheduler_address,
         network_backend=network_backend,
         future_manager=future_manager,
-        stop_event=stop_event,
         timeout_seconds=timeout_seconds,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
         serializer=serializer,
