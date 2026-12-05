@@ -89,12 +89,6 @@ class InProcessConnectorPairTest(unittest.TestCase):
         )
         return async_conn, sync_conn, received
 
-    def test_bind_and_connect_are_noops(self) -> None:
-        async_conn, _, _ = self._make_pair()
-        addr = AddressConfig(SocketType.inproc, host="x")
-        self._loop.run_until_complete(async_conn.bind(addr))
-        self.assertEqual(async_conn.address, addr)
-
     def test_sync_send_reaches_async_receive(self) -> None:
         async_conn, sync_conn, _ = self._make_pair()
         msg = ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect)

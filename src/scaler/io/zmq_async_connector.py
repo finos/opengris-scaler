@@ -40,22 +40,10 @@ class ZMQAsyncConnector(AsyncConnector):
         ZMQNetworkBackend.raise_if_unsupported(address, security_config)
 
         self._address = address
-        self.__create_socket(remote_type)
+        self.__create_socket()
         assert self._socket is not None
 
         self._socket.connect(repr(self._address))
-
-    async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
-        ZMQNetworkBackend.raise_if_unsupported(address, security_config)
-
-        self.__create_socket(ConnectorRemoteType.Connector)
-        assert self._socket is not None
-
-        self._socket.bind(repr(address))
-
-        endpoint = self._socket.getsockopt(zmq.LAST_ENDPOINT)
-        assert isinstance(endpoint, bytes)
-        self._address = AddressConfig.from_string(endpoint.decode())
 
     @property
     def identity(self) -> bytes:
@@ -101,17 +89,10 @@ class ZMQAsyncConnector(AsyncConnector):
 
         await self._socket.send(serialize(message), copy=False)
 
-    def __create_socket(self, remote_type: ConnectorRemoteType) -> None:
+    def __create_socket(self) -> None:
         assert self._socket is None
 
-        if remote_type == ConnectorRemoteType.Connector:
-            socket_type = zmq.PAIR
-        elif remote_type == ConnectorRemoteType.Binder:
-            socket_type = zmq.DEALER
-        else:
-            raise ValueError(f"unsupported remote_type={remote_type}")
-
-        self._socket = self._zmq_context.socket(socket_type)
+        self._socket = self._zmq_context.socket(zmq.DEALER)
         assert self._socket is not None
 
         self._socket.setsockopt(zmq.IDENTITY, self._identity)

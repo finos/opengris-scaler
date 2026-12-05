@@ -22,7 +22,7 @@ class ZMQSyncConnector(SyncConnector):
         self._identity = identity
         self._address = address
 
-        self._socket = self._zmq_context.socket(self.__to_zmq_socket_type(connector_remote_type))
+        self._socket = self._zmq_context.socket(zmq.DEALER)
 
         # set socket option
         self._socket.setsockopt(zmq.IDENTITY, self._identity)
@@ -69,13 +69,3 @@ class ZMQSyncConnector(SyncConnector):
 
     def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}[{self._identity!r}]:"
-
-    @staticmethod
-    def __to_zmq_socket_type(connector_remote_type: ConnectorRemoteType) -> int:
-        if connector_remote_type == ConnectorRemoteType.Connector:
-            return zmq.PAIR
-
-        if connector_remote_type == ConnectorRemoteType.Binder:
-            return zmq.DEALER
-
-        raise ValueError(f"unsupported connector_remote_type={connector_remote_type}")

@@ -610,7 +610,7 @@ class _InProcessAsyncConnector(AsyncConnector):
     The queues carry ``BaseMessage`` objects directly.
     The wire protocol between client and agent is internal, so its messages need not be serialized.
 
-    ``bind`` and ``connect`` are no-ops (there is no real socket to bind).
+    ``connect`` is a no-op: there is no socket.
     ``routine`` pulls one message from the client->agent queue and dispatches
     it to the agent's callback, mirroring the contract of the ymq-backed
     async connector.
@@ -629,9 +629,6 @@ class _InProcessAsyncConnector(AsyncConnector):
         self._outgoing = outgoing  # agent -> client
         self._address: Optional[AddressConfig] = None
         self._destroyed = False
-
-    async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
-        self._address = address
 
     async def connect(
         self, address: AddressConfig, remote_type: ConnectorRemoteType, security_config: Optional[SecurityConfig] = None

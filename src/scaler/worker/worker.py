@@ -199,9 +199,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self._backend = get_network_backend_from_env(io_threads=self._io_threads)
 
-        self._address_internal = self._backend.create_internal_address(
-            f"scaler_worker_{uuid.uuid4().hex}", same_process=False
-        )
+        self._address_internal = self._backend.create_internal_address(f"scaler_worker_{uuid.uuid4().hex}")
 
         self._connector_external = self._backend.create_async_connector(
             identity=self._ident, callback=self.__on_receive_external

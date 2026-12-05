@@ -58,12 +58,9 @@ class ZMQNetworkBackend(NetworkBackend):
         self._object_storage_context = None
 
     @staticmethod
-    def create_internal_address(name: str, same_process: bool) -> AddressConfig:
-        if same_process:
-            return AddressConfig(SocketType.inproc, host=name)
-        else:
-            ipc_path = os.path.join(tempfile.gettempdir(), name)
-            return AddressConfig(SocketType.ipc, host=ipc_path)
+    def create_internal_address(name: str) -> AddressConfig:
+        ipc_path = os.path.join(tempfile.gettempdir(), name)
+        return AddressConfig(SocketType.ipc, host=ipc_path)
 
     def create_async_binder(
         self, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]
@@ -153,7 +150,7 @@ class YMQNetworkBackend(NetworkBackend):
         self._context = None
 
     @staticmethod
-    def create_internal_address(name: str, same_process: bool) -> AddressConfig:
+    def create_internal_address(name: str) -> AddressConfig:
         if sys.platform == "win32":
             # libuv's uv_pipe_bind on Windows expects a Windows named-pipe path. Filesystem-style
             # paths under TEMP are rejected with EACCES because named pipes do not live on disk.
