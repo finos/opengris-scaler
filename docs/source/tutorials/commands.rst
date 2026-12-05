@@ -28,6 +28,7 @@ Command Arguments/Config Conventions
 All commands support either command line or ``--config <toml config>``/``-c <toml config>``. In practice, most deployments use TOML files.
 
 - Precedence: ``Command-line flags > TOML settings > built-in defaults``.
+- A config file can hold every argument of a command, also the required ones.
 - Key naming: long CLI flags converted to snake case (for example, ``--max-task-concurrency`` -> ``max_task_concurrency``).
 - Unified launcher: ``scaler`` reads ``[scheduler]``, ``[[worker_manager]]``, ``[object_storage_server]``, ``[top]``, and ``[gui]`` sections.
 
@@ -222,7 +223,7 @@ Scheduler examples
 
         .. code-block:: bash
 
-            scaler_scheduler --config scheduler.toml tcp://127.0.0.1:6378
+            scaler_scheduler --config scheduler.toml
 
     .. group-tab:: command line
 
@@ -961,7 +962,7 @@ Object storage examples
 
         .. code-block:: bash
 
-            scaler_object_storage_server --config object_storage.toml tcp://127.0.0.1:6379
+            scaler_object_storage_server --config object_storage.toml
 
     .. group-tab:: command line
 
@@ -1015,7 +1016,7 @@ Top examples
 
         .. code-block:: bash
 
-            scaler_top --config top.toml tcp://127.0.0.1:6380
+            scaler_top --config top.toml
 
     .. group-tab:: command line
 
@@ -1076,7 +1077,7 @@ UI examples
 
         .. code-block:: bash
 
-            scaler_gui --config gui.toml tcp://127.0.0.1:6380
+            scaler_gui --config gui.toml
 
     .. group-tab:: command line
 

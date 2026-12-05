@@ -153,6 +153,25 @@ class TestConfigClass(unittest.TestCase):
 
         self.assertEqual(config, MyConfigClass(default=0, config_file=99, env_var=99, command_line=99))
 
+    def test_the_config_file_can_hold_the_required_arguments(self) -> None:
+        @dataclasses.dataclass
+        class MyConfig(ConfigClass):
+            address: str = dataclasses.field(metadata=dict(positional=True, required=True))
+            name: str = dataclasses.field(metadata=dict(required=True))
+
+        cases: List[Tuple[bytes, List[str]]] = [
+            (b"[my_config]\naddress = 'here'\nname = 'this'", []),
+            (b"[my_config]\nname = 'this'", ["here"]),
+            (b"[my_config]\naddress = 'there'", ["here", "--name", "this"]),
+        ]
+        for config_file, argv in cases:
+            with self.subTest(argv=argv), patch("builtins.open", mock_open(read_data=config_file)):
+                with patch("sys.argv", ["script", "--config", "file", *argv]):
+                    self.assertEqual(MyConfig.parse("script", "my_config"), MyConfig(address="here", name="this"))
+
+                with patch("sys.argv", ["script", *argv[:1]]), self.assertRaises(SystemExit):
+                    MyConfig.parse("script", "my_config")
+
     @patch("sys.argv", ["script", "--outer", "0", "--inner", "1"])
     def test_config_class_field(self) -> None:
         @dataclasses.dataclass

@@ -41,7 +41,7 @@ _TYPE_MAP: Dict[str, Type[ConfigClass]] = {
 def main() -> None:
     # Build a full parser tree upfront so argcomplete can traverse subcommand-specific
     # options.  This parser is only used for tab completion; actual parsing is done by
-    # the two-pass logic below.  argcomplete.autocomplete() exits immediately in
+    # the config class of the subcommand below.  argcomplete.autocomplete() exits immediately in
     # completion mode and is a no-op otherwise.
     _completion_parser = argparse.ArgumentParser(prog="scaler_worker_manager", add_help=False)
     _completion_parser.add_argument("--config", "-c")
@@ -51,22 +51,19 @@ def main() -> None:
         _config_cls.configure_parser(_sub)
     argcomplete.autocomplete(_completion_parser)
 
-    # Pass 1: extract subcommand and --config before building the type-specific parser.
-    pre_parser = argparse.ArgumentParser(add_help=False)
-    pre_parser.add_argument("--config", "-c")
-    pre_parser.add_argument("subcommand", metavar="{" + ",".join(_TYPE_MAP.keys()) + "}")
-    pre_args, remaining_argv = pre_parser.parse_known_args()
-
-    wm_type = pre_args.subcommand
-    if wm_type not in _TYPE_MAP:
-        valid = ", ".join(_TYPE_MAP)
-        print(f"scaler_worker_manager: unknown subcommand '{wm_type}', must be one of: {valid}", file=sys.stderr)
+    argv = sys.argv[1:]
+    wm_type = next((arg for arg in argv if arg in _TYPE_MAP), None)
+    if wm_type is None:
+        print(f"scaler_worker_manager: the subcommand must be one of: {', '.join(_TYPE_MAP)}", file=sys.stderr)
         sys.exit(1)
+    argv.remove(wm_type)
+    config_cls = _TYPE_MAP[wm_type]
 
     # Load TOML and find the matching [[worker_manager]] entry.
     section_data: Dict[str, Any] = {}
-    if pre_args.config:
-        toml_data = _load_toml(pre_args.config)
+    config_path = config_cls.find_config_path(argv)
+    if config_path:
+        toml_data = _load_toml(config_path)
         entries = toml_data.get("worker_manager", [])
         if isinstance(entries, dict):
             entries = [entries]
@@ -83,11 +80,8 @@ def main() -> None:
             sys.exit(1)
         section_data = matching[0]
 
-    # Pass 2: parse the type-specific config using TOML defaults + remaining CLI args.
-    config_cls = _TYPE_MAP[wm_type]
     wm_config = cast(
-        _AnyWorkerManagerConfig,
-        config_cls.parse_with_section("scaler_worker_manager", section_data, argv=remaining_argv),
+        _AnyWorkerManagerConfig, config_cls.parse_with_section("scaler_worker_manager", section_data, argv=argv)
     )
 
     bootstrap_process(

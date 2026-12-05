@@ -1182,6 +1182,22 @@ worker_manager_id = "wm-2"
                 main()
             self.assertEqual(ctx.exception.code, 1)
 
+    def test_children_address_is_not_read_as_a_config_file(self) -> None:
+        """argparse reads a -ca that it does not know as -c with the value "a"."""
+        children_address = "tcp://127.0.0.1:6390"
+        with (
+            patch("sys.argv", [*_NATIVE_BASE_ARGS, "-ca", children_address]),
+            patch("scaler.entry_points.worker_manager.bootstrap_process"),
+            patch("scaler.entry_points.worker_manager.register_event_loop"),
+            patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager") as mock_manager,
+        ):
+            from scaler.entry_points.worker_manager import main
+
+            main()
+
+        (config,) = mock_manager.call_args.args
+        self.assertEqual(str(config.worker_manager_config.children_address), children_address)
+
     @unittest.skipUnless(importlib.util.find_spec("oci") is not None, "oci SDK not installed")
     def test_oci_hpc_subcommand_dispatches_worker_manager(self) -> None:
         with (
