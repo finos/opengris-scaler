@@ -455,6 +455,10 @@ Arguments (shared by all subcommands)
      - No
      - ``os.cpu_count() or 1``
      - Max workers/jobs (``-1`` means no limit where supported).
+   * - ``-sdc``, ``--scale-down-cooldown-seconds``
+     - No
+     - ``30``
+     - Seconds a scale-down must be requested for before the worker manager honors it, to avoid flapping under intermittent load. ``0`` disables the cooldown.
    * - ``-drt``, ``--drain-timeout-seconds``
      - No
      - ``-1``
