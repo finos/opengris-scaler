@@ -1,14 +1,17 @@
 import asyncio
 import unittest
+from typing import Any, List, Optional
+from unittest.mock import AsyncMock, MagicMock
 
 from typing_extensions import override
 
-from scaler.protocol.capnp import Task
+from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.worker.agent.task_manager import _TaskState, _TaskTable
+from scaler.worker.agent.task_manager import VanillaTaskManager, _TaskState, _TaskTable
 
 NEXT_TIMEOUT_SECONDS = 1
+SETTLE_SECONDS = 0.01  # long enough for a routine that is not blocked to run
 LOW_PRIORITY = 0
 HIGH_PRIORITY = 3
 
@@ -73,3 +76,71 @@ class TestTaskTable(unittest.IsolatedAsyncioTestCase):
 
         added = self.table.add(_task("added", LOW_PRIORITY), LOW_PRIORITY)
         self.assertIs(await asyncio.wait_for(next_entry, NEXT_TIMEOUT_SECONDS), added)
+
+
+class TestTaskSentAgain(unittest.IsolatedAsyncioTestCase):
+    """A scheduler that declared the worker dead takes it back as a new worker, and may send it a task it holds."""
+
+    @override
+    def setUp(self) -> None:
+        self.started: List[TaskID] = []
+        self.current_task: Optional[Task] = None
+
+        # The processor slot is a real lock, as in the worker's processor manager: a routine holding it blocks the next.
+        self.task_slot = asyncio.Lock()
+        processor_manager = MagicMock()
+        processor_manager.wait_until_can_accept_task = self.task_slot.acquire
+        processor_manager.current_task.side_effect = lambda: self.current_task
+        processor_manager.on_task = AsyncMock(side_effect=self.__start)
+
+        self.connector = AsyncMock()
+        self.task_manager = VanillaTaskManager(on_drained=MagicMock())
+        self.task_manager.register(connector=self.connector, processor_manager=processor_manager)
+
+    def __start(self, task: Task) -> None:
+        self.started.append(task.taskId)
+        self.current_task = task
+
+    async def __start_next(self) -> None:
+        await asyncio.wait_for(self.task_manager.routine(), NEXT_TIMEOUT_SECONDS)
+
+    async def __finish(self, task: Task) -> None:
+        """The processor sends the task's result and frees its slot."""
+        self.current_task = None
+        await self.task_manager.on_task_result(MagicMock(taskId=task.taskId))
+        self.task_slot.release()
+
+    def __sent(self) -> List[Any]:
+        return [call.args[0] for call in self.connector.send.call_args_list]
+
+    async def test_a_running_task_sent_again_keeps_running_and_answers_once(self) -> None:
+        task = _task("task", LOW_PRIORITY)
+        await self.task_manager.on_task_new(task)
+        await self.__start_next()
+
+        await self.task_manager.on_task_new(task)
+        await self.task_manager.on_cancel_task(
+            TaskCancel(taskId=task.taskId, flags=TaskCancel.TaskCancelFlags(force=False))
+        )
+        await self.__finish(task)
+
+        confirm, result = self.__sent()
+        assert isinstance(confirm, TaskCancelConfirm)
+        self.assertEqual(TaskCancelConfirmType(confirm.cancelConfirmType.value), TaskCancelConfirmType.cancelFailed)
+        self.assertEqual(result.taskId, task.taskId)
+        self.assertEqual(self.started, [task.taskId])
+
+    async def test_a_waiting_task_sent_again_runs_once(self) -> None:
+        running, waiting = _task("running", LOW_PRIORITY), _task("waiting", LOW_PRIORITY)
+        await self.task_manager.on_task_new(running)
+        await self.__start_next()
+        await self.task_manager.on_task_new(waiting)
+        await self.task_manager.on_task_new(waiting)
+
+        await self.__finish(running)
+        await self.__start_next()
+        await self.__finish(waiting)
+
+        with self.assertRaises(TimeoutError):  # nothing is left to start
+            await asyncio.wait_for(self.task_manager.routine(), SETTLE_SECONDS)
+        self.assertEqual(self.started, [running.taskId, waiting.taskId])
