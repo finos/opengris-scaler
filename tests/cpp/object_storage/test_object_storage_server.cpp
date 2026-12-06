@@ -840,6 +840,8 @@ TEST_F(ObjectStorageServerTest, TestInfoGetTotalRequest)
     };
 
     sendWaitingGet({8, 8, 8, 8});
+    // The server starts this wait when it handles the GET, which its answer to the next request proves.
+    testInfoGetTotalRequest(*waitingClient, 1, 1, payloadContent.size(), 1, 1);
     std::this_thread::sleep_for(std::chrono::seconds {olderWaitSeconds});
     sendWaitingGet({9, 9, 9, 9});
 
