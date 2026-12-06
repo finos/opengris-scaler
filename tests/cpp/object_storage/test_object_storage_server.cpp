@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -122,6 +123,7 @@ protected:
 
     std::string serverPort;
     std::thread serverThread;
+    std::atomic<bool> stopRequested {false};  // the server polls it: destroying its socket would race its loop
 
     inline static std::shared_ptr<IOContext> ioContext;
     static void SetUpTestSuite()
@@ -146,7 +148,7 @@ protected:
                 "INFO",
                 "%(levelname)s: %(message)s",
                 {"/dev/stdout"},
-                [] { return true; },
+                [this] { return !stopRequested; },
                 std::nullopt,
                 [&boundPort](const scaler::ymq::Address& address) { boundPort.set_value(address.asTCP().port()); });
         });
@@ -156,7 +158,7 @@ protected:
 
     void TearDown() override
     {
-        server->shutdown();
+        stopRequested = true;
         if (serverThread.joinable()) {
             serverThread.join();
         }
@@ -872,6 +874,7 @@ protected:
     std::unique_ptr<scaler::object_storage::ObjectStorageServer> server;
     std::string serverPort;
     std::thread serverThread;
+    std::atomic<bool> stopRequested {false};  // the server polls it: destroying its socket would race its loop
     std::shared_ptr<IOContext> ioContext;
 
     void SetUp() override
@@ -895,7 +898,7 @@ protected:
                 "INFO",
                 "%(levelname)s: %(message)s",
                 {log_filepath.string()},
-                [] { return true; },
+                [this] { return !stopRequested; },
                 std::nullopt,
                 [&boundPort](const scaler::ymq::Address& address) { boundPort.set_value(address.asTCP().port()); });
         });
@@ -904,7 +907,7 @@ protected:
 
     void TearDown() override
     {
-        server->shutdown();
+        stopRequested = true;
         if (serverThread.joinable()) {
             serverThread.join();
         }
