@@ -1,19 +1,27 @@
 import logging
+import multiprocessing
+import os
+import sys
+import threading
 import unittest
-from typing import Any, Optional
+from multiprocessing.connection import Connection
+from typing import Any, Optional, Tuple
 from unittest import mock
 from unittest.mock import Mock
 
+import psutil
 from typing_extensions import override
 
 import scaler.worker.agent.processor.processor as processor_module
+from scaler import Client, SchedulerClusterCombo
+from scaler.config.constants import WORKER_PROCESSOR_NICE_INCREMENT, WORKER_PROCESSOR_NICE_VALUE_MAX
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
 from scaler.io.ymq import ConnectionLostError, SocketStopRequestedError
 from scaler.protocol.capnp import Task, TaskResultType
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
-from scaler.worker.agent.processor.processor import Processor
+from scaler.worker.agent.processor.processor import Processor, lower_processor_priority
 
 _LOGGER_NAME = "scaler.worker.agent.processor.processor"
 
@@ -304,6 +312,84 @@ class ProcessorRunForeverTest(unittest.TestCase):
             self.processor._Processor__run_forever()
 
         self.assertEqual(captured.records[0].levelno, logging.ERROR)
+
+
+# a process that starts this much nicer than 0, as under an agent that runs nicer than 0
+_STARTING_NICE_INCREMENT = 3
+_CHILD_TIMEOUT_SECONDS = 30
+
+
+def _task_and_agent_nice() -> Tuple[int, int]:
+    process = psutil.Process()
+    agent = process.parent()
+    assert agent is not None
+    return process.nice(), agent.nice()
+
+
+def _send_nice_values_after_lowering(connection: Connection) -> None:
+    """Start nicer than 0 with a thread already running, lower the priority, and send the nice values."""
+    psutil.Process().nice(psutil.Process().nice() + _STARTING_NICE_INCREMENT)
+    thread_stop = threading.Event()
+    thread = threading.Thread(target=thread_stop.wait)
+    thread.start()
+    assert thread.native_id is not None
+
+    starting_nice = psutil.Process().nice()
+    lower_processor_priority()
+    thread_nice = os.getpriority(os.PRIO_PROCESS, thread.native_id) if sys.platform == "linux" else None
+    connection.send((starting_nice, psutil.Process().nice(), thread_nice))
+
+    thread_stop.set()
+    thread.join()
+
+
+def _lowered(nice_value: int) -> int:
+    return min(nice_value + WORKER_PROCESSOR_NICE_INCREMENT, WORKER_PROCESSOR_NICE_VALUE_MAX)
+
+
+@unittest.skipIf(sys.platform == "win32", "Windows keeps the priority class of the worker agent")
+class ProcessorPriorityTest(unittest.TestCase):
+    def test_a_task_runs_nicer_than_its_worker_agent(self) -> None:
+        """User code runs at a lower scheduling priority than the worker agent that sends the heartbeat."""
+        cluster = SchedulerClusterCombo(n_workers=1)
+        self.addCleanup(cluster.shutdown)
+        with Client(address=cluster.get_address()) as client:
+            task_nice, agent_nice = client.submit(_task_and_agent_nice).result()
+
+        self.assertEqual(task_nice, _lowered(agent_nice))
+
+    def test_the_increment_adds_to_an_agent_that_is_already_nicer(self) -> None:
+        """A processor never runs above its agent: it adds to the nice value that it starts with."""
+        starting_nice, process_nice, _ = self._nice_values_after_lowering()
+        self.assertEqual(process_nice, _lowered(starting_nice))
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux keeps a nice value per thread")
+    def test_a_thread_started_before_the_call_runs_nicer_too(self) -> None:
+        """A thread that runs before the processor does, such as a BLAS pool, gets the same nice value."""
+        starting_nice, _, thread_nice = self._nice_values_after_lowering()
+        self.assertEqual(thread_nice, _lowered(starting_nice))
+
+    def _nice_values_after_lowering(self) -> Tuple[int, int, Optional[int]]:
+        context = multiprocessing.get_context("spawn")
+        receiver, sender = context.Pipe(duplex=False)
+        child = context.Process(target=_send_nice_values_after_lowering, args=(sender,))
+        child.start()
+        self.addCleanup(child.join)
+        self.addCleanup(child.kill)
+        sender.close()
+
+        self.assertTrue(receiver.poll(_CHILD_TIMEOUT_SECONDS), "the child process sent no nice values")
+        return receiver.recv()
+
+    def test_a_refused_priority_change_only_warns(self) -> None:
+        """A machine that refuses the lower priority gets a warning, and the processor goes on."""
+        with mock.patch.object(processor_module.psutil, "Process") as process_class:
+            process_class.return_value.nice.side_effect = psutil.AccessDenied(pid=1)
+
+            with self.assertLogs(_LOGGER_NAME, level=logging.WARNING) as captured:
+                lower_processor_priority()
+
+        self.assertIn("could not lower its scheduling priority", captured.records[0].getMessage())
 
 
 if __name__ == "__main__":

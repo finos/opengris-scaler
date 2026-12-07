@@ -28,3 +28,9 @@ WORKER_MANAGER_UNIT_STABLE_SECONDS = 60
 
 # the crash-loop backoff doubles on each consecutive loss, up to this many times
 WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
+
+# a task's processor runs this much nicer than its worker agent: more would starve tasks beside other busy processes
+WORKER_PROCESSOR_NICE_INCREMENT = 5
+
+# the nicest value, the lowest priority, that Linux and macOS both accept
+WORKER_PROCESSOR_NICE_VALUE_MAX = 19
