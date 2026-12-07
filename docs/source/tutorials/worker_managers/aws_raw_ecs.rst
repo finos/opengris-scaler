@@ -142,6 +142,10 @@ services:
          max_task_concurrency = 4
          ecs_task_cpu = 4
          ecs_task_memory = 30
+         python_version = "3.12"
+         requirements_txt = """
+         opengris-scaler
+         """
 
       Run command:
 
@@ -165,7 +169,9 @@ services:
              --aws-region us-east-1 \
              --max-task-concurrency 4 \
              --ecs-task-cpu 4 \
-             --ecs-task-memory 30
+             --ecs-task-memory 30 \
+             --python-version 3.12 \
+             --requirements-txt "opengris-scaler"
 
 After services are up, use a client to submit tasks to ECS-provisioned workers.
 
@@ -236,6 +242,10 @@ Step 3: Start the AWS Raw ECS Worker Manager
          max_task_concurrency = 4
          ecs_task_cpu = 4
          ecs_task_memory = 30
+         python_version = "3.12"
+         requirements_txt = """
+         opengris-scaler
+         """
          ecs_cluster = "scaler-cluster"
          ecs_task_definition = "scaler-task-definition"
          ecs_task_image = "public.ecr.aws/v4u8j8r6/scaler:latest"
@@ -260,7 +270,9 @@ Step 3: Start the AWS Raw ECS Worker Manager
              --aws-region us-east-1 \
              --max-task-concurrency 4 \
              --ecs-task-cpu 4 \
-             --ecs-task-memory 30
+             --ecs-task-memory 30 \
+             --python-version 3.12 \
+             --requirements-txt "opengris-scaler"
 
 Step 4: Submit Tasks
 ~~~~~~~~~~~~~~~~~~~~
@@ -300,8 +312,8 @@ AWS Raw ECS Parameters
 * ``--ecs-task-image``: Container image (default: ``public.ecr.aws/v4u8j8r6/scaler:latest``).
 * ``--ecs-task-cpu``: Number of vCPUs per Fargate task (default: ``4``). Also determines the number of worker processes per task.
 * ``--ecs-task-memory``: Memory per Fargate task in GB (default: ``30``).
-* ``--ecs-python-requirements``: Python packages to install in the container at startup (default: ``tomli;pargraph;parfun;pandas``).
-* ``--ecs-python-version``: Python version for the container (default: ``3.12.11``).
+* ``--python-version`` (``python_version``, required): Python version for the container (e.g. ``3.12``).
+* ``--requirements-txt`` (``requirements_txt``, required): Packages to install in the container at startup. Must include ``opengris-scaler``. Can be an inline newline-separated string or a path to a file.
 * ``--max-task-concurrency`` (``-mtc``): Maximum total number of workers across all Fargate tasks (default: local CPU count). The number of tasks launched is ``ceil(max_task_concurrency / ecs_task_cpu)``, so the actual worker count may exceed ``max_task_concurrency`` by up to ``ecs_task_cpu - 1`` due to rounding.
 
 Common Parameters
