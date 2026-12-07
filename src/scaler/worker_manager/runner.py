@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import os
+import pathlib
 from typing import Callable, Dict, Optional
 
 from opentelemetry.context import attach, detach
@@ -72,6 +74,7 @@ class WorkerManagerRunner:
         security_config: Optional[SecurityConfig] = None,
         parent_address: Optional[AddressConfig] = None,
         unit_id: Optional[str] = None,
+        ready_file: Optional[str] = None,
     ) -> None:
         self._name = name
         self._parent_address = parent_address or worker_manager_config.scheduler_address
@@ -88,6 +91,7 @@ class WorkerManagerRunner:
         self._scale_down_cooldown_seconds = worker_manager_config.scale_down_cooldown_seconds
         self._unit_timeout_seconds = worker_manager_config.unit_timeout_seconds
         self._drain_timeout_seconds = worker_manager_config.drain_timeout_seconds
+        self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
         self._parent_timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
         )
@@ -155,6 +159,7 @@ class WorkerManagerRunner:
         )
 
     async def _get_loops(self) -> None:
+        self._remove_ready_file()  # a file left by a killed manager must not mark this one ready
         await self._initialize_network()
         assert self._connector_parent is not None and self._binder_children is not None
         await self._connector_parent.connect(
@@ -205,6 +210,7 @@ class WorkerManagerRunner:
             await self._unit_controller.terminate()
         finally:
             receiving.cancel()
+        self._remove_ready_file()
         await send_remaining_telemetry(self._connector_parent)
         self._telemetry_forwarder.stop()
 
@@ -258,6 +264,8 @@ class WorkerManagerRunner:
         await self._unit_controller.wait_until_shut_down()
 
         logger.info(f"{self._ident!r}: the fleet is gone, quitting")
+        # Before the notification: the parent may tear the resource down as soon as it arrives.
+        self._remove_ready_file()
         await self._notify_parent_of_exit()
         self._task.cancel()
 
@@ -312,6 +320,25 @@ class WorkerManagerRunner:
             )
         finally:
             detach(token)
+        self._write_ready_file()
+
+    def _write_ready_file(self) -> None:
+        """Mark this manager in service once its parent commands it. A manager that is shutting down never is."""
+        if self._ready_file is None or self._ready_file.exists() or self._unit_controller.is_shutting_down():
+            return
+
+        # Write then rename, so a probe never reads a partial pid.
+        partial_file = self._ready_file.with_name(self._ready_file.name + ".partial")
+        partial_file.write_text(f"{os.getpid()}\n")
+        os.replace(partial_file, self._ready_file)
+        logger.info(f"{self._ident!r}: wrote ready file {str(self._ready_file)!r}")
+
+    def _remove_ready_file(self) -> None:
+        if self._ready_file is None or not self._ready_file.exists():
+            return
+
+        self._ready_file.unlink(missing_ok=True)
+        logger.info(f"{self._ident!r}: removed ready file {str(self._ready_file)!r}")
 
     async def _on_receive_child(self, source: bytes, message: BaseMessage) -> None:
         unit_id = source.decode()  # each unit dials with the unit id it was created with as its identity

@@ -114,5 +114,6 @@ class NativeWorkerManager:
             security_config=self._config.security,
             parent_address=self._config.parent_address,
             unit_id=self._config.unit_id,
+            ready_file=self._config.ready_file,
         )
         runner.run()
