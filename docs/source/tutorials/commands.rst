@@ -624,6 +624,10 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
      - With ``--parent-address``
      - ``None``
      - Identity of this worker manager on the parent link.
+   * - ``--ready-file``
+     - No
+     - ``None``
+     - Path of a file that holds the manager's pid while it is in service. See :doc:`worker_managers/baremetal_native`.
 
 Subcommand: ``symphony``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -696,6 +700,10 @@ AWS ECS (Fargate) worker manager.
             ecs_cluster = "scaler-cluster"
             ecs_task_definition = "scaler-task-definition"
             aws_region = "us-east-1"
+            python_version = "3.12"
+            requirements_txt = """
+            opengris-scaler
+            """
 
         Run command:
 
@@ -713,7 +721,9 @@ AWS ECS (Fargate) worker manager.
                 --ecs-subnets subnet-0abc123,subnet-0def456 \
                 --ecs-cluster scaler-cluster \
                 --ecs-task-definition scaler-task-definition \
-                --aws-region us-east-1
+                --aws-region us-east-1 \
+                --python-version 3.12 \
+                --requirements-txt "opengris-scaler"
 
 .. list-table::
    :header-rows: 1
@@ -746,14 +756,14 @@ AWS ECS (Fargate) worker manager.
      - No
      - ``public.ecr.aws/v4u8j8r6/scaler:latest``
      - Container image used for workers.
-   * - ``--ecs-python-requirements``
-     - No
-     - ``tomli;pargraph;parfun;pandas``
-     - Python dependency string passed to task runtime.
-   * - ``--ecs-python-version``
-     - No
-     - ``3.12.11``
+   * - ``--python-version``
+     - Yes
+     - -
      - Python runtime version for ECS task.
+   * - ``--requirements-txt``
+     - Yes
+     - -
+     - Packages to install in the task at startup, newline-separated or a path to a file. Must include ``opengris-scaler``.
    * - ``--ecs-task-definition``
      - No
      - ``scaler-task-definition``

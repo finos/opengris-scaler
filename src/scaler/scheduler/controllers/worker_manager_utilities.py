@@ -24,7 +24,7 @@ def build_scaling_manager_status(
                 lastSeenSeconds=d["last_seen_seconds"],
                 maxTaskConcurrency=d["max_task_concurrency"],
                 capabilities=d.get("capabilities", ""),
-                pendingWorkers=d.get("pending_workers", 0),
+                units=d.get("units", capnp.UnitCounts()),
             )
             for d in details
         ],

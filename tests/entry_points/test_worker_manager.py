@@ -809,6 +809,46 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
         mock_mgr.return_value.run.assert_called_once()
 
 
+_ECS_BASE_ARGV = [
+    "tcp://127.0.0.1:6378",
+    "--worker-manager-id",
+    "wm-test",
+    "--children-address",
+    "tcp://203.0.113.10:6390",
+    "--ecs-subnets",
+    "subnet-0abc123",
+    "--python-version",
+    "3.12",
+    "--requirements-txt",
+    "tomli\nopengris-scaler[otel]\n",
+]
+
+
+class TestECSWorkerManagerConfig(unittest.TestCase):
+    """Tests that ECSWorkerManagerConfig takes its requirements the way the other cloud worker managers do."""
+
+    def test_python_worker_environment_parsed(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
+        self.assertEqual(config.python_worker_environment.python_version, "3.12")
+        self.assertEqual(config.python_worker_environment.requirements_txt, "tomli\nopengris-scaler[otel]\n")
+
+    def test_missing_requirements_txt_raises(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+
+        argv = _ECS_BASE_ARGV[: _ECS_BASE_ARGV.index("--requirements-txt")]
+        with self.assertRaisesRegex(ValueError, "--requirements-txt"):
+            ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+    def test_missing_python_version_raises(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+
+        argv = [arg for arg in _ECS_BASE_ARGV if arg not in ("--python-version", "3.12")]
+        with self.assertRaisesRegex(ValueError, "--python-version"):
+            ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+
 class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
     """Tests that ORBAWSEC2WorkerManagerConfig is correctly parsed via parse_with_section."""
 
