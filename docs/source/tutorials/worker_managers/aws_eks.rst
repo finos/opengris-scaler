@@ -191,7 +191,7 @@ The worker manager signs its tokens for the Kubernetes API with AWS credentials,
 
 #. ``aws_access_key_id`` and ``aws_secret_access_key``, with ``aws_session_token`` for temporary credentials.
 #. ``aws_credentials_command``: a command that prints the credentials as JSON in the `credential_process format <https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sourcing-external.html>`_.
-   It runs again 5 minutes before the credentials expire, and when the cluster refuses them.
+   It runs again 5 minutes before the credentials expire, and when the cluster answers 401 or 403.
 #. boto3, which finds them in the environment, a profile, or the role of the machine.
 
 Proxy

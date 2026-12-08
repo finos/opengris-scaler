@@ -30,7 +30,7 @@ class AWSCredentials:
     """The AWS credentials of the worker manager: the key of its config, the output of its command, or boto3's own.
 
     boto3 finds its own credentials in the environment, a profile, or the role of the pod or instance, and renews them.
-    The command runs again before its credentials expire, and when the cluster refuses them.
+    The command runs again before its credentials expire, and when the cluster answers 401 or 403.
     """
 
     def __init__(self, config: EKSWorkerManagerConfig) -> None:
@@ -44,7 +44,7 @@ class AWSCredentials:
         return self._session
 
     def renew(self) -> None:
-        """The cluster refused the credentials: the next session gets new ones from the command."""
+        """The cluster answered 401 or 403: the next session gets new credentials from the command."""
         if self._config.aws_credentials_command is not None:
             self._session = None
 

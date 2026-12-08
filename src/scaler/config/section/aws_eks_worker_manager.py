@@ -84,7 +84,7 @@ class EKSWorkerManagerConfig(ConfigClass):
         metadata=dict(
             help=(
                 "command that prints AWS credentials as JSON in the credential_process format of the AWS CLI. "
-                "It runs again before the credentials expire and when the cluster refuses them"
+                "It runs again before the credentials expire and when the cluster answers 401 or 403"
             )
         ),
     )

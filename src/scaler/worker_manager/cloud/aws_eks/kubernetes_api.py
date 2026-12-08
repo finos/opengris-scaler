@@ -13,6 +13,7 @@ from scaler.worker_manager.cloud.aws_eks.aws import AWSCredentials, create_token
 logger = logging.getLogger(__name__)
 
 HTTP_UNAUTHORIZED = 401
+HTTP_FORBIDDEN = 403
 HTTP_ERRORS_FROM = 400
 
 
@@ -71,14 +72,16 @@ class KubernetesAPI:
     def request(
         self, method: str, path: str, body: Optional[Dict[str, Any]] = None, content_type: str = "application/json"
     ) -> Dict[str, Any]:
-        """One call, and once more with new credentials if the cluster refused the first ones."""
+        """One call, and once more with new credentials if the cluster answered 401 or 403 to the first ones."""
         try:
             return self._request_once(method, path, body, content_type)
         except KubernetesAPIError as error:
-            if error.status != HTTP_UNAUTHORIZED or self._config.aws_credentials_command is None:
+            if error.status not in (HTTP_UNAUTHORIZED, HTTP_FORBIDDEN) or self._config.aws_credentials_command is None:
                 raise
+            logger.warning(
+                f"the cluster answered {error.status} to {method} {path}: running aws_credentials_command again"
+            )
 
-        logger.warning("the cluster refused the AWS credentials: running aws_credentials_command again")
         self._credentials.renew()
         return self._request_once(method, path, body, content_type)
 

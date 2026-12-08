@@ -1042,7 +1042,7 @@ EKS worker manager: runs each unit as a pod of a Deployment in an EKS cluster. S
      - No
      - ``None``
      - Command that prints AWS credentials as JSON in the ``credential_process`` format of the AWS CLI.
-       It runs again before the credentials expire and when the cluster refuses them.
+       It runs again before the credentials expire and when the cluster answers 401 or 403.
    * - ``--https-proxy``
      - No
      - ``HTTPS_PROXY``

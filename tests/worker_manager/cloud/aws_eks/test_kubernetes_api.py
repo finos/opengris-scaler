@@ -121,10 +121,14 @@ class TestKubernetesAPI(unittest.TestCase):
         self.assertEqual(api.request("GET", "/deployments"), {"items": []})
         self.assertEqual(self._command_runs(), 2)
 
+        self.server.replies = [(HTTP_FORBIDDEN, {"message": "Forbidden"}), (HTTP_OK, {"items": []})]
+        self.assertEqual(api.request("GET", "/deployments"), {"items": []})
+        self.assertEqual(self._command_runs(), 3)
+
         self.server.replies = [(HTTP_UNAUTHORIZED, {"message": "Unauthorized"})] * 2
         with self.assertRaisesRegex(KubernetesAPIError, "401 Unauthorized"):
             api.request("GET", "/deployments")
-        self.assertEqual(self._command_runs(), 3)
+        self.assertEqual(self._command_runs(), 4)
 
     def test_an_error_carries_the_message_of_the_api_server(self) -> None:
         api = self._api(self._config())
