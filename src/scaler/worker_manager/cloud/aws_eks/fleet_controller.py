@@ -12,6 +12,7 @@ from typing_extensions import override
 from scaler.config.constants import (
     NAME_ONLY_CAPABILITY_VALUE,
     NO_LIMIT,
+    WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
     WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS,
     WORKER_MANAGER_EKS_RETRY_SECONDS,
     WORKER_MANAGER_EKS_SYNC_INTERVAL_SECONDS,
@@ -77,7 +78,7 @@ class EKSFleetController(FleetController):
     A read is also due when a command arrives and the last read is WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS old.
     A read is also due when a count waits for pods to stop being ready.
 
-    A unit that sends no heartbeat for unit_timeout_seconds is lost: its pod is deleted.
+    A unit that sends no heartbeat for unit_timeout_seconds is lost: its pod is deleted, with a short grace period.
     """
 
     def __init__(
@@ -517,10 +518,14 @@ class EKSFleetController(FleetController):
             )
 
     async def _delete(self, unit_id: str) -> None:
-        """Delete the pod of a lost unit, so that Kubernetes starts another: its Deployment, or its Job."""
+        """Delete the pod of a lost unit, so that Kubernetes starts another: its Deployment, or its Job.
+
+        The pod gets a short grace period: a unit that hangs cannot drain, and its replacement starts at once.
+        """
         path = f"/api/v1/namespaces/{self._namespace}/pods/{urllib.parse.quote(unit_id, safe='')}"
+        options = {"propagationPolicy": "Background", "gracePeriodSeconds": WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS}
         try:
-            await asyncio.to_thread(self._api.request, "DELETE", path, {"propagationPolicy": "Background"})
+            await asyncio.to_thread(self._api.request, "DELETE", path, options)
             logger.info(f"deleted {path}")
         except KubernetesAPIError as error:
             if error.status == HTTP_FORBIDDEN:

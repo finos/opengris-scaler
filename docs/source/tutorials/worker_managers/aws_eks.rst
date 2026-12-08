@@ -29,6 +29,7 @@ How It Works
   A failed read keeps the last one, and is tried again 10 seconds later.
 * A restarted worker manager keeps the running pods: they dial it again, and run their tasks meanwhile.
 * A pod that sends no heartbeat for ``unit_timeout_seconds`` is deleted, and its Deployment, or its Job, starts another.
+  It gets 30 seconds to stop, not its ``terminationGracePeriodSeconds``: a pod that hangs cannot drain.
 * When the scheduler shuts down, every pod drains and exits, every Deployment that the worker manager scales goes to 0 replicas, and the worker manager exits.
 * A Deployment that loses the annotation, or that the worker manager refuses, keeps its replicas: the worker manager no longer scales it.
 

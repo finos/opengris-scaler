@@ -8,6 +8,7 @@ from typing_extensions import override
 from scaler.config.constants import (
     NAME_ONLY_CAPABILITY_VALUE,
     NO_LIMIT,
+    WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
     WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS,
     WORKER_MANAGER_PARENT_RELINK_SECONDS,
 )
@@ -246,6 +247,11 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(self.api.writes(), [("DELETE", f"{pods}/{deadlocked}"), ("DELETE", f"{pods}/{gone}")])
         self.assertEqual(self.controller._units, {})
         self.assertEqual(self.controller._lost_unit_ids, set(), "a pod that is gone already needs no delete")
+        self.assertEqual(
+            self.api.delete_options[f"{pods}/{deadlocked}"]["gracePeriodSeconds"],
+            WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
+            "a deadlocked pod is killed soon, whatever its terminationGracePeriodSeconds",
+        )
 
     async def test_a_silent_unit_is_deleted_only_from_a_deployment_of_this_worker_manager(self) -> None:
         """A pod of another Deployment is not this worker manager's to delete, and a pod's name is escaped."""

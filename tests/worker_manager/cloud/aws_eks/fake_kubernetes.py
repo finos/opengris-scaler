@@ -77,6 +77,7 @@ class FakeKubernetes(KubernetesAPI):
         self.jobs: Dict[str, Dict[str, Any]] = {}
         self.pods: Set[str] = set()  # the pods a DELETE finds
         self.requests: List[Tuple[str, str]] = []
+        self.delete_options: Dict[str, Dict[str, Any]] = {}  # the body of each DELETE, by path
         self.fail_reads = False
         self.failing_paths: Set[str] = set()  # paths whose requests fail as if the API server refused them
 
@@ -122,6 +123,7 @@ class FakeKubernetes(KubernetesAPI):
             self.jobs[job["metadata"]["name"]] = job
             return job
 
+        self.delete_options[path] = body
         name = path.rsplit("/", 1)[-1]
         if name not in self.pods and name not in self.jobs:
             raise KubernetesAPIError(HTTP_NOT_FOUND, f"{name!r} not found")

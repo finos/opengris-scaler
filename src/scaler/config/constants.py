@@ -55,3 +55,6 @@ WORKER_MANAGER_EKS_CREDENTIALS_REFRESH_MARGIN_SECONDS = 300
 
 # Kubernetes deletes a finished Job, and its pod, this long after it ends
 WORKER_MANAGER_EKS_JOB_TTL_SECONDS = 600
+
+# a lost unit's pod gets this grace period, not its terminationGracePeriodSeconds: a hung unit drains nothing
+WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS = 30
