@@ -13,6 +13,7 @@ from scaler.config.loading import (
     _warn_about_unknown_keys,
 )
 from scaler.config.reconstruction import _from_args, _from_args_with_subcommands
+from scaler.config.section import SECTIONS
 
 # Re-export parse_bool so existing imports from this module continue to work.
 from scaler.config.type_utils import get_optional_type, get_type_args, is_config_class, is_optional
@@ -283,7 +284,7 @@ class ConfigClass:
             # Pre-scan for --config before building the subparser tree so TOML
             # defaults can be injected into each subparser during construction.
             config_path = _find_config_arg(sys.argv)
-            toml_data = _load_toml(config_path) if config_path else {}
+            toml_data = _load_toml(config_path, SECTIONS) if config_path else {}
 
             _build_subparser_tree(cls, parser, parent_cls=cls, sections=[section], dest="_sub", toml_data=toml_data)
             argcomplete.autocomplete(parser)
@@ -305,7 +306,7 @@ class ConfigClass:
         toml_data: Dict[str, Any] = {}  # type: ignore[no-redef]
         injected_dests: Dict[str, Any] = {}
         if config_path:
-            toml_data = _load_toml(config_path)
+            toml_data = _load_toml(config_path, SECTIONS)
             section_data = toml_data.get(section, {})
             _warn_about_unknown_keys(section, section_data, cls)
             toml_defs = _toml_section_defaults(section_data, cls)

@@ -4,6 +4,7 @@ import functools
 from datetime import timedelta
 from typing import Any, Dict, List, Literal, Tuple, TypedDict
 
+from scaler.config.section import TOP_SECTION
 from scaler.config.section.top import TopConfig
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
@@ -43,7 +44,7 @@ SORT_BY_STATE: SortState = {"sort_by": "cpu", "sort_by_previous": "cpu", "sort_r
 
 
 def main() -> None:
-    curses.wrapper(poke, TopConfig.parse("A Top-like Application for Scaler Monitoring", "top"))
+    curses.wrapper(poke, TopConfig.parse("A Top-like Application for Scaler Monitoring", TOP_SECTION))
 
 
 def poke(screen: curses.window, config: TopConfig) -> None:

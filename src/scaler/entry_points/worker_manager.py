@@ -7,6 +7,7 @@ import argcomplete
 
 from scaler.config.config_class import ConfigClass
 from scaler.config.loading import _load_toml, _warn_about_unknown_keys
+from scaler.config.section import SECTIONS, WORKER_MANAGER_SECTION
 from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -66,8 +67,8 @@ def main() -> None:
     section_data: Dict[str, Any] = {}
     config_path = config_cls.find_config_path(argv)
     if config_path:
-        toml_data = _load_toml(config_path)
-        entries = toml_data.get("worker_manager", [])
+        toml_data = _load_toml(config_path, SECTIONS)
+        entries = toml_data.get(WORKER_MANAGER_SECTION, [])
         if isinstance(entries, dict):
             entries = [entries]
         matching = [e for e in entries if e.get(TYPE_KEY) == wm_type]
@@ -82,7 +83,7 @@ def main() -> None:
             )
             sys.exit(1)
         section_data = {key: value for key, value in matching[0].items() if key != TYPE_KEY}
-        _warn_about_unknown_keys("worker_manager", section_data, config_cls)
+        _warn_about_unknown_keys(WORKER_MANAGER_SECTION, section_data, config_cls)
 
     wm_config = cast(
         _AnyWorkerManagerConfig, config_cls.parse_with_section("scaler_worker_manager", section_data, argv=argv)

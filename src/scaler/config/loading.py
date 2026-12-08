@@ -7,9 +7,6 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from scaler.config.type_utils import get_type_args, is_config_class
 
-# One file can configure every command: a command skips the sections of the others.
-SECTIONS = ("object_storage_server", "scheduler", "worker_manager", "gui", "top")
-
 
 def _find_config_arg(argv: List[str]) -> Optional[str]:
     """Pre-scan argv for --config/-c without invoking the full parser."""
@@ -21,14 +18,14 @@ def _find_config_arg(argv: List[str]) -> Optional[str]:
     return None
 
 
-def _load_toml(config_path: str) -> Dict[str, Any]:
-    """Parse a TOML file and return its full contents as a dict."""
+def _load_toml(config_path: str, sections: Tuple[str, ...]) -> Dict[str, Any]:
+    """Parse a TOML file, warn about each section that is not one of sections, and return its full contents."""
     with open(config_path, "rb") as f:
         toml_data = tomllib.load(f)
 
     for section in toml_data:
-        if section not in SECTIONS:
-            _print_warning(f"ignoring unknown config section [{section}]{_suggest(section, SECTIONS)}")
+        if section not in sections:
+            _print_warning(f"ignoring unknown config section [{section}]{_suggest(section, sections)}")
 
     return toml_data
 
