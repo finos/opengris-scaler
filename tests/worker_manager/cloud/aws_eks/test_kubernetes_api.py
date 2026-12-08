@@ -96,7 +96,7 @@ class TestKubernetesAPI(unittest.TestCase):
         self.directory.cleanup()
 
     def _api(self, config: EKSWorkerManagerConfig, endpoint: Optional[str] = None) -> KubernetesAPI:
-        cluster = (endpoint or self.server.url, "")
+        cluster = ("test-cluster", endpoint or self.server.url, "")
         with patch("scaler.worker_manager.cloud.aws_eks.kubernetes_api.describe_cluster", return_value=cluster):
             return KubernetesAPI(config)
 

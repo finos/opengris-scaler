@@ -994,9 +994,9 @@ EKS worker manager: runs each unit as a pod of a Deployment in an EKS cluster. S
      - Default
      - Description
    * - ``--eks-cluster``
-     - Yes
-     - -
-     - Name of the EKS cluster whose Deployments run the units.
+     - No
+     - The only cluster of ``--aws-region``
+     - Name of the EKS cluster whose Deployments run the units. Without it, the region must have exactly one cluster.
    * - ``--deployment-annotation``
      - Yes
      - -

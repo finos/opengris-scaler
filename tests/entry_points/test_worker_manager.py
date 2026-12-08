@@ -1455,6 +1455,14 @@ class TestEKSWorkerManagerConfig(unittest.TestCase):
             with self.subTest(case), self.assertRaises(ValueError):
                 EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=[*_EKS_BASE_ARGV, *options])
 
+    def test_the_cluster_name_is_optional(self) -> None:
+        from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
+
+        argv = [option for option in _EKS_BASE_ARGV if option not in ("--eks-cluster", "cluster")]
+        self.assertIsNone(EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv).eks_cluster)
+        with self.assertRaisesRegex(ValueError, "eks_cluster cannot be empty"):
+            EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=[*argv, "--eks-cluster", ""])
+
     def test_missing_children_address_raises(self) -> None:
         from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
 

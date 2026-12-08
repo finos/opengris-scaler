@@ -6,6 +6,7 @@ import subprocess
 from typing import Dict, Optional, Tuple
 
 import boto3
+import botocore.client
 import botocore.config
 from botocore.compat import compat_shell_split
 from botocore.model import ServiceId
@@ -77,11 +78,22 @@ class AWSCredentials:
 
 def describe_cluster(
     session: boto3.Session, config: EKSWorkerManagerConfig, proxies: Dict[str, str]
-) -> Tuple[str, str]:
-    """The address of the cluster's API server, and its certificate authority in PEM."""
+) -> Tuple[str, str, str]:
+    """The cluster's name, the address of its API server, and its certificate authority in PEM.
+
+    Without eks_cluster, the cluster is the only one of the region.
+    """
     client = session.client("eks", config=botocore.config.Config(proxies=proxies))
-    cluster = client.describe_cluster(name=config.eks_cluster)["cluster"]
-    return cluster["endpoint"], base64.b64decode(cluster["certificateAuthority"]["data"]).decode()
+    name = config.eks_cluster if config.eks_cluster is not None else _find_the_only_cluster(client, config.aws_region)
+    cluster = client.describe_cluster(name=name)["cluster"]
+    return name, cluster["endpoint"], base64.b64decode(cluster["certificateAuthority"]["data"]).decode()
+
+
+def _find_the_only_cluster(client: botocore.client.BaseClient, region: str) -> str:
+    names = [name for page in client.get_paginator("list_clusters").paginate() for name in page["clusters"]]
+    if len(names) != 1:
+        raise ValueError(f"eks_cluster is not set, and region {region!r} has {len(names)} EKS clusters, not 1: {names}")
+    return names[0]
 
 
 def create_token(session: boto3.Session, cluster: str, region: str) -> str:

@@ -83,10 +83,10 @@ class KubernetesAPI:
         session = self._credentials.get_session()
         eks_endpoint = session.client("eks").meta.endpoint_url
         eks_proxy = get_proxy(eks_endpoint, config)
-        self._endpoint, certificate_authority = describe_cluster(
+        self._cluster, self._endpoint, certificate_authority = describe_cluster(
             session, config, {"https": eks_proxy} if eks_proxy is not None else {}
         )
-        logger.info(f"EKS cluster {config.eks_cluster!r} serves its API at {self._endpoint}")
+        logger.info(f"EKS cluster {self._cluster!r} serves its API at {self._endpoint}")
 
         timeout = urllib3.Timeout(total=WORKER_MANAGER_EKS_HTTP_TIMEOUT_SECONDS)
         proxy = get_proxy(self._endpoint, config)
@@ -115,7 +115,7 @@ class KubernetesAPI:
     def _request_once(
         self, method: str, path: str, body: Optional[Dict[str, Any]], content_type: str
     ) -> Dict[str, Any]:
-        token = create_token(self._credentials.get_session(), self._config.eks_cluster, self._config.aws_region)
+        token = create_token(self._credentials.get_session(), self._cluster, self._config.aws_region)
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         encoded_body = None
         if body is not None:

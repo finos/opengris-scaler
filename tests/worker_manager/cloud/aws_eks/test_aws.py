@@ -5,9 +5,11 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
-from typing import Optional
+from typing import Optional, Tuple
+from unittest.mock import patch
 
 import boto3
+from botocore.stub import Stubber
 from typing_extensions import override
 
 from scaler.config.constants import WORKER_MANAGER_EKS_CREDENTIALS_REFRESH_MARGIN_SECONDS
@@ -19,6 +21,7 @@ from scaler.worker_manager.cloud.aws_eks.aws import (
     AWSCredentials,
     _run_credentials_command,
     create_token,
+    describe_cluster,
 )
 from tests.worker_manager.cloud.aws_eks.fake_kubernetes import make_config
 
@@ -62,6 +65,53 @@ class TestToken(unittest.TestCase):
         encoded = create_token(session, "my-cluster", "cn-north-1")[len(TOKEN_PREFIX) :]
         url = urllib.parse.urlsplit(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode())
         self.assertEqual(url.netloc, "sts.cn-north-1.amazonaws.com.cn")
+
+
+class TestDescribeCluster(unittest.TestCase):
+    CERTIFICATE_AUTHORITY = "-----BEGIN CERTIFICATE-----"
+
+    @override
+    def setUp(self) -> None:
+        self.session = boto3.Session(
+            aws_access_key_id="AKIATEST", aws_secret_access_key="secret", region_name="us-east-1"
+        )
+        self.client = self.session.client("eks")
+        self.stubber = Stubber(self.client)
+        self.config = make_config()
+
+    def _describe(self) -> Tuple[str, str, str]:
+        with self.stubber, patch.object(self.session, "client", return_value=self.client):
+            return describe_cluster(self.session, self.config, {})
+
+    def _add_cluster(self, name: str) -> None:
+        data = base64.b64encode(self.CERTIFICATE_AUTHORITY.encode()).decode()
+        cluster = {"name": name, "endpoint": "https://api", "certificateAuthority": {"data": data}}
+        self.stubber.add_response("describe_cluster", {"cluster": cluster}, {"name": name})
+
+    def test_a_named_cluster_is_described_without_a_list(self) -> None:
+        self.config.eks_cluster = "named"
+        self._add_cluster("named")
+        self.assertEqual(self._describe(), ("named", "https://api", self.CERTIFICATE_AUTHORITY))
+        self.stubber.assert_no_pending_responses()
+
+    def test_without_a_name_the_only_cluster_of_the_region_is_used(self) -> None:
+        self.config.eks_cluster = None
+        self.stubber.add_response("list_clusters", {"clusters": [], "nextToken": "page-2"}, {})
+        self.stubber.add_response("list_clusters", {"clusters": ["only"]}, {"nextToken": "page-2"})
+        self._add_cluster("only")
+        self.assertEqual(self._describe(), ("only", "https://api", self.CERTIFICATE_AUTHORITY))
+        self.stubber.assert_no_pending_responses()
+
+    def test_without_a_name_a_region_without_exactly_one_cluster_is_refused(self) -> None:
+        self.config.eks_cluster = None
+        self.stubber.add_response("list_clusters", {"clusters": ["a"], "nextToken": "page-2"}, {})
+        self.stubber.add_response("list_clusters", {"clusters": ["b"]}, {"nextToken": "page-2"})
+        with self.assertRaisesRegex(ValueError, r"'us-east-1' has 2 EKS clusters, not 1: \['a', 'b'\]"):
+            self._describe()
+
+        self.stubber.add_response("list_clusters", {"clusters": []}, {})
+        with self.assertRaisesRegex(ValueError, "has 0 EKS clusters"):
+            self._describe()
 
 
 class TestCredentials(unittest.TestCase):

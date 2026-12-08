@@ -158,6 +158,7 @@ The Worker Manager
              --deployment-annotation scaler/worker-manager=prod \
              --max-task-concurrency 64
 
+* ``eks_cluster`` may be left out when ``aws_region`` has exactly one EKS cluster: the worker manager finds it.
 * ``max_task_concurrency`` caps the workers of every Deployment together, shared in whole pods, and ``-1`` sets no cap.
   The last pod may go past the cap, as with the other worker managers.
   When every Deployment has ``scaler/max-units``, the worker manager tells the scheduler the smaller of this cap and the workers of all the capped pods.
@@ -168,6 +169,7 @@ Permissions
 -----------
 
 The AWS credentials may call ``eks:DescribeCluster`` on the cluster, and map to a Kubernetes identity through an `EKS access entry <https://docs.aws.amazon.com/eks/latest/userguide/access-entries.html>`_.
+Without ``eks_cluster``, they may also call ``eks:ListClusters``.
 That identity needs these permissions in ``namespace``:
 
 .. list-table::

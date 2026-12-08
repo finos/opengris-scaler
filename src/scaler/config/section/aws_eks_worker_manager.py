@@ -23,9 +23,6 @@ class EKSWorkerManagerConfig(ConfigClass):
 
     worker_manager_config: WorkerManagerConfig
 
-    eks_cluster: str = dataclasses.field(
-        metadata=dict(required=True, help="name of the EKS cluster whose Deployments run the units")
-    )
     deployment_annotation: str = dataclasses.field(
         metadata=dict(
             required=True,
@@ -36,6 +33,12 @@ class EKSWorkerManagerConfig(ConfigClass):
     worker_config: WorkerConfig = dataclasses.field(default_factory=WorkerConfig)
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
 
+    eks_cluster: Optional[str] = dataclasses.field(
+        default=None,
+        metadata=dict(
+            help="name of the EKS cluster whose Deployments run the units. Defaults to the only cluster of aws_region"
+        ),
+    )
     aws_region: str = dataclasses.field(default="us-east-1", metadata=dict(help="AWS region of the EKS cluster"))
     namespace: str = dataclasses.field(default="default", metadata=dict(help="Kubernetes namespace of the Deployments"))
     unit_kind: EKSUnitKind = dataclasses.field(
@@ -117,8 +120,8 @@ class EKSWorkerManagerConfig(ConfigClass):
     def __post_init__(self) -> None:
         if self.worker_manager_config.children_address is None:
             raise ValueError("children_address must be an address that the pods can reach.")
-        if not self.eks_cluster:
-            raise ValueError("eks_cluster cannot be empty.")
+        if self.eks_cluster == "":
+            raise ValueError("eks_cluster cannot be empty: leave it out to use the only cluster of aws_region.")
         self.deployment_annotation_key_and_value()
 
         has_key = self.aws_access_key_id is not None or self.aws_secret_access_key is not None
