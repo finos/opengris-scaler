@@ -1,5 +1,9 @@
 import multiprocessing
 import os
+import signal
+import sys
+import tempfile
+import time
 import unittest
 
 import psutil
@@ -22,6 +26,10 @@ WORKER_TIMEOUT_SECONDS = 5
 UNIT_TIMEOUT_SECONDS = 3600
 
 REPLACEMENT_TIMEOUT_SECONDS = 60
+
+HEARTBEAT_INTERVAL_SECONDS = 1
+# A few heartbeat intervals: a manager whose loop runs touches its liveness file in each.
+LIVENESS_WAIT_SECONDS = 3
 
 
 def _processor_pid() -> int:
@@ -64,3 +72,42 @@ class TestNativeWorkerSupervision(unittest.TestCase):
             manager_process.terminate()
             manager_process.join()
             combo.shutdown()
+
+    @unittest.skipIf(sys.platform == "win32", "SIGSTOP is POSIX")
+    def test_a_stopped_manager_stops_touching_its_liveness_file(self) -> None:
+        """A liveness probe reads a hung manager from the file, which changes only while the event loop runs."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        liveness_file = os.path.join(directory.name, "alive")
+        manager_process = multiprocessing.get_context("spawn").Process(
+            target=NativeWorkerManager(
+                NativeWorkerManagerConfig(
+                    worker_manager_config=WorkerManagerConfig(
+                        scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),  # no scheduler: idle
+                        worker_manager_id=WorkerManagerID(b"liveness-test"),
+                        liveness_file=liveness_file,
+                    ),
+                    worker_config=WorkerConfig(heartbeat_interval_seconds=HEARTBEAT_INTERVAL_SECONDS),
+                )
+            ).run
+        )
+        manager_process.start()
+        self.addCleanup(manager_process.join)
+        self.addCleanup(manager_process.kill)
+        assert manager_process.pid is not None
+
+        def touched_while(seconds: float) -> bool:
+            before = os.stat(liveness_file).st_mtime_ns
+            time.sleep(seconds)
+            return os.stat(liveness_file).st_mtime_ns != before
+
+        deadline = time.monotonic() + REPLACEMENT_TIMEOUT_SECONDS
+        while not os.path.exists(liveness_file) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(touched_while(LIVENESS_WAIT_SECONDS))
+
+        os.kill(manager_process.pid, signal.SIGSTOP)  # pyrefly: ignore[missing-attribute, unused-ignore]
+        self.assertFalse(touched_while(LIVENESS_WAIT_SECONDS))
+
+        os.kill(manager_process.pid, signal.SIGCONT)  # pyrefly: ignore[missing-attribute, unused-ignore]
+        self.assertTrue(touched_while(LIVENESS_WAIT_SECONDS))

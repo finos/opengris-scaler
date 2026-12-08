@@ -472,6 +472,10 @@ Arguments (shared by all subcommands)
      - No
      - ``600``
      - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: seconds a unit may take to send its first heartbeat before the worker manager counts it as lost.
+   * - ``--liveness-file``
+     - No
+     - ``None``
+     - File the worker manager touches every heartbeat interval, for a liveness probe: a file that stops changing means the worker manager hangs. See :doc:`worker_managers/common_parameters`.
    * - ``-ca``, ``--children-address``
      - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``
      - ``127.0.0.1`` on port 0

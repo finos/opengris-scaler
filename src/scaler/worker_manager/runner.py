@@ -88,6 +88,8 @@ class WorkerManagerRunner:
         self._unit_timeout_seconds = worker_manager_config.unit_timeout_seconds
         self._drain_timeout_seconds = worker_manager_config.drain_timeout_seconds
         self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
+        liveness_file = worker_manager_config.liveness_file
+        self._liveness_file = pathlib.Path(liveness_file) if liveness_file is not None else None
         self._parent_timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=self._unit_timeout_seconds, on_timeout=self._on_parent_timeout
         )
@@ -175,6 +177,7 @@ class WorkerManagerRunner:
             # Fails now if the path cannot be written, and no file left by a killed manager marks this one ready.
             self._ready_file.touch()
             self._ready_file.unlink()
+        await self._touch_liveness_file()  # fails now if the path cannot be written
         await self._initialize_network()
         assert self._binder_children is not None
         await self._binder_children.bind(self._children_address, security_config=self._security_config)
@@ -188,6 +191,7 @@ class WorkerManagerRunner:
             self._link_parent(),
             create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True),
             create_async_loop_routine(self._send_heartbeat, self._heartbeat_interval_seconds),
+            create_async_loop_routine(self._touch_liveness_file, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._parent_timeout_manager.routine, 1),
             create_async_loop_routine(
                 self._unit_controller.routine,
@@ -347,6 +351,11 @@ class WorkerManagerRunner:
             return
         self._unit_controller.set_desired_task_concurrency(extract_desired_count(list(requests), self._capabilities))
         self._write_ready_file()
+
+    async def _touch_liveness_file(self) -> None:
+        """Show a liveness probe that the event loop runs: only a loop that runs touches the file."""
+        if self._liveness_file is not None:
+            self._liveness_file.touch()
 
     def _write_ready_file(self) -> None:
         """Mark this manager in service once its parent commands it. A manager that is shutting down never is."""
