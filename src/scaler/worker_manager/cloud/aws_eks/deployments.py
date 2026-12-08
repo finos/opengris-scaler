@@ -2,7 +2,7 @@ import copy
 import dataclasses
 from typing import Any, Callable, Dict, List, Tuple, TypeVar
 
-from scaler.config.constants import WORKER_MANAGER_EKS_JOB_TTL_SECONDS
+from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_EKS_JOB_TTL_SECONDS
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.config.types.worker import WorkerCapabilities
 from scaler.worker_manager.cloud.aws_eks.kubernetes_api import KubernetesAPI
@@ -26,6 +26,7 @@ class UnitDeployment:
     name: str
     capabilities: Dict[str, int]
     workers_per_unit: int
+    max_units: int  # NO_LIMIT without the annotation
     scale_down_hysteresis_units: float
     pod_template: Dict[str, Any]
     replicas: int  # the count the Deployment asks for
@@ -113,6 +114,12 @@ def _parse_deployment(
     if workers_per_unit < 1:
         raise ValueError(f"{config.workers_per_unit_annotation} must be at least 1")
 
+    max_units = NO_LIMIT
+    if config.max_units_annotation in annotations:
+        max_units = _parse_number(annotations, config.max_units_annotation, int)
+        if max_units < 0:
+            raise ValueError(f"{config.max_units_annotation} must be at least 0")
+
     scale_down_hysteresis_units = _parse_number(annotations, config.scale_down_hysteresis_annotation, float, "0")
     if not 0 <= scale_down_hysteresis_units < 1:
         raise ValueError(f"{config.scale_down_hysteresis_annotation} must be at least 0 and below 1")
@@ -128,6 +135,7 @@ def _parse_deployment(
             name,
             capabilities,
             workers_per_unit,
+            max_units,
             scale_down_hysteresis_units,
             pod_template,
             replicas=unfinished_jobs,
@@ -143,6 +151,7 @@ def _parse_deployment(
         name,
         capabilities,
         workers_per_unit,
+        max_units,
         scale_down_hysteresis_units,
         pod_template,
         replicas=item["spec"].get("replicas", 0),

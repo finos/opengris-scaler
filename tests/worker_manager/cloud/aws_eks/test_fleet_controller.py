@@ -181,6 +181,37 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         command()
         self.assertEqual(self.controller._targets, {"a": 2, "b": 2})
 
+    async def test_max_units_caps_a_deployment_whose_extra_demand_waits(self) -> None:
+        """The demand over the cap stays with its Deployment, and does not go to one that offers more."""
+        self.api.add_deployment("cpu", replicas=0, max_units="2")
+        self.api.add_deployment("big", replicas=0, capabilities="memory=64")
+        self._start()
+        self._command(5 * WORKERS_PER_UNIT)
+        await self._sync()
+        self.assertEqual((self.api.replicas("cpu"), self.api.replicas("big")), (2, 0))
+
+        self.api.deployments["cpu"]["metadata"]["annotations"]["scaler/max-units"] = "1"
+        self._age_last_read()
+        self._command(5 * WORKERS_PER_UNIT)
+        await self._sync()  # reads the lowered cap
+        self._command(5 * WORKERS_PER_UNIT)
+        await self._sync()
+        self.assertEqual(self.controller._targets["cpu"], 1)
+        self.assertEqual(self.api.replicas("cpu"), 1, "no pod is ready, so the count falls at once")
+
+    async def test_the_status_reports_the_caps_once_every_deployment_has_one(self) -> None:
+        self.api.add_deployment("cpu", replicas=0, max_units="2")
+        self.api.add_deployment("gpu", replicas=0, capabilities="gpu=1", max_units="3")
+        self._start()
+        self.assertEqual(self.controller.get_status().max_task_concurrency, 5 * WORKERS_PER_UNIT)
+
+        self._start(make_config(max_task_concurrency=4))
+        self.assertEqual(self.controller.get_status().max_task_concurrency, 4)
+
+        self.api.add_deployment("any", replicas=0, capabilities="memory=1")
+        self._start()
+        self.assertEqual(self.controller.get_status().max_task_concurrency, NO_LIMIT)
+
     async def test_max_task_concurrency_is_rounded_up_to_a_whole_unit(self) -> None:
         """As the other worker managers do: a unit larger than the cap still starts, and only one."""
         self.api.add_deployment("cpu", replicas=0, workers_per_unit="4")

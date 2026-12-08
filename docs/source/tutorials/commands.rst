@@ -1022,6 +1022,10 @@ EKS worker manager: runs each unit as a pod of a Deployment in an EKS cluster. S
      - No
      - ``scaler/workers-per-unit``
      - Deployment annotation with the number of workers that each unit runs.
+   * - ``--max-units-annotation``
+     - No
+     - ``scaler/max-units``
+     - Deployment annotation with the most units of it that run at once, at least 0. A Deployment without it has no cap but ``--max-task-concurrency``.
    * - ``--scale-down-hysteresis-annotation``
      - No
      - ``scaler/scale-down-hysteresis-units``

@@ -42,6 +42,9 @@ Each Deployment that runs units needs:
 * ``scaler/workers-per-unit``: the number of workers in each pod, at least 1.
 * ``scaler/capabilities`` (optional): the capabilities of the workers, in the format of ``--per-worker-capabilities``.
   A second Deployment with the same capability names is refused.
+* ``scaler/max-units`` (optional): the most pods of the Deployment that serve at once, at least 0, such as a cap on the pods of an expensive image.
+  The demand above it waits: it does not go to another Deployment.
+  Pods that drain their tasks after a scale-down, and the extra pods of a rolling update, may run beyond it.
 * ``scaler/scale-down-hysteresis-units`` (optional): a pod is shed only when the pods left can run the demand with this fraction of a pod to spare, from ``0`` (the default) to below ``1``.
 * A name of at most 46 characters: Kubernetes adds 17 characters to name a pod, and a pod name has at most 63.
 * In replica mode, a readiness probe that checks the ready file.
@@ -49,7 +52,7 @@ Each Deployment that runs units needs:
 * In job mode, 0 replicas.
 
 The worker manager logs every Deployment it refuses, with the reason, and fails to start when it can run none.
-The annotation names are options: ``capabilities_annotation``, ``workers_per_unit_annotation`` and ``scale_down_hysteresis_annotation``.
+The annotation names are options: ``capabilities_annotation``, ``workers_per_unit_annotation``, ``max_units_annotation`` and ``scale_down_hysteresis_annotation``.
 
 The container of the pod:
 
@@ -157,6 +160,7 @@ The Worker Manager
 
 * ``max_task_concurrency`` caps the workers of every Deployment together, shared in whole pods, and ``-1`` sets no cap.
   The last pod may go past the cap, as with the other worker managers.
+  When every Deployment has ``scaler/max-units``, the worker manager tells the scheduler the smaller of this cap and the workers of all the capped pods.
 * The worker manager can run in the cluster, as a Deployment of 1 replica behind the Service the pods dial, ``scaler-worker-manager`` in the example above.
 * A SIGTERM stops the worker manager alone: its pods keep their tasks for ``unit_timeout_seconds``, and dial the next worker manager.
 

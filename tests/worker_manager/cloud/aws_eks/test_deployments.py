@@ -3,6 +3,7 @@ from typing import Any, Dict
 
 from typing_extensions import override
 
+from scaler.config.constants import NO_LIMIT
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind
 from scaler.worker_manager.cloud.aws_eks.deployments import (
     DEPLOYMENT_LABEL,
@@ -27,13 +28,15 @@ class TestReadDeployments(unittest.TestCase):
 
     def test_only_the_deployments_with_the_annotation_value_run_units(self) -> None:
         self.api.add_deployment("ours", replicas=1, capabilities="gpu=1")
+        self.api.add_deployment("capped", replicas=0, capabilities="memory=64", max_units="3")
         self.api.add_deployment("another-manager", replicas=1, annotation_value="other")
         self.api.deployments["unrelated"] = make_deployment("unrelated", replicas=1)
         del self.api.deployments["unrelated"]["metadata"]["annotations"]
 
         deployments, refused = read_deployments(self.api, make_config())
-        self.assertEqual(list(deployments), ["ours"])
+        self.assertEqual(list(deployments), ["capped", "ours"])
         self.assertEqual(refused, {})
+        self.assertEqual((deployments["ours"].max_units, deployments["capped"].max_units), (NO_LIMIT, 3))
         ours = deployments["ours"]
         self.assertEqual(ours.capabilities, {"gpu": 1})
         self.assertEqual((ours.workers_per_unit, ours.scale_down_hysteresis_units), (WORKERS_PER_UNIT, 0))
@@ -47,6 +50,8 @@ class TestReadDeployments(unittest.TestCase):
         self.api.add_deployment("word-size", replicas=0, workers_per_unit="two")
         self.api.add_deployment("whole-hysteresis", replicas=0, hysteresis="1")
         self.api.add_deployment("no-probe", replicas=0, readiness_probe=False)
+        self.api.add_deployment("negative-cap", replicas=0, max_units="-1")
+        self.api.add_deployment("word-cap", replicas=0, max_units="ten")
 
         deployments, refused = read_deployments(self.api, make_config())
         self.assertEqual(deployments, {})
@@ -56,6 +61,8 @@ class TestReadDeployments(unittest.TestCase):
         self.assertIn("must be a number, got 'two'", refused["word-size"])
         self.assertIn("below 1", refused["whole-hysteresis"])
         self.assertIn("no readiness probe", refused["no-probe"])
+        self.assertIn("scaler/max-units must be at least 0", refused["negative-cap"])
+        self.assertIn("scaler/max-units must be a number, got 'ten'", refused["word-cap"])
 
     def test_a_second_deployment_with_the_same_capability_names_is_refused(self) -> None:
         """A second Deployment with the same capability names would never get a request, whatever its values."""

@@ -48,6 +48,7 @@ def make_deployment(
     workers_per_unit: Optional[str] = str(WORKERS_PER_UNIT),
     capabilities: Optional[str] = None,
     hysteresis: Optional[str] = None,
+    max_units: Optional[str] = None,
     readiness_probe: bool = True,
     annotation_value: str = ANNOTATION_VALUE,
 ) -> Dict[str, Any]:
@@ -58,6 +59,8 @@ def make_deployment(
         annotations["scaler/capabilities"] = capabilities
     if hysteresis is not None:
         annotations["scaler/scale-down-hysteresis-units"] = hysteresis
+    if max_units is not None:
+        annotations["scaler/max-units"] = max_units
 
     container: Dict[str, Any] = {"name": "unit", "image": "scaler"}
     if readiness_probe:

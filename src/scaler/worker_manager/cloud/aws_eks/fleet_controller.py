@@ -64,7 +64,8 @@ class EKSFleetController(FleetController):
     It keeps nothing on disk: a worker manager that restarts finds its units again as they dial.
 
     The target of a Deployment is how many of its units serve.
-    The target rises at once, as far as max_task_concurrency leaves room, and falls after the scale-down cooldown.
+    The target rises at once, as far as its max_units and max_task_concurrency leave room.
+    It falls after the scale-down cooldown.
     The first command adopts as the target the replicas that are not leaving, so a restarted manager sheds nothing.
 
     The busiest units serve, as many as the target allows, plus the extra pods of a rolling update.
@@ -187,6 +188,10 @@ class EKSFleetController(FleetController):
             for deployment in self._deployments.values()
         )
         max_task_concurrency = self._max_task_concurrency
+        deployments = self._deployments.values()
+        if deployments and all(deployment.max_units != NO_LIMIT for deployment in deployments):
+            capped = sum(deployment.max_units * deployment.workers_per_unit for deployment in deployments)
+            max_task_concurrency = capped if max_task_concurrency == NO_LIMIT else min(max_task_concurrency, capped)
 
         return FleetStatus(
             max_task_concurrency=max_task_concurrency,
@@ -277,13 +282,17 @@ class EKSFleetController(FleetController):
                 return granted
 
     def _wanted_units(self, deployment: UnitDeployment, task_concurrency: int) -> int:
-        """The units that `task_concurrency` needs, or the target while the demand fills it to within the hysteresis."""
+        """The units that `task_concurrency` needs, or the target while the demand fills it to within the hysteresis.
+
+        Either way, no more than the Deployment's max_units.
+        """
         units = task_concurrency / deployment.workers_per_unit
         target = self._get_target(deployment)
         held_units = math.ceil(units + deployment.scale_down_hysteresis_units) if task_concurrency > 0 else 0
-        if math.ceil(units) < target <= held_units:
-            return target
-        return math.ceil(units)
+        wanted = target if math.ceil(units) < target <= held_units else math.ceil(units)
+        if deployment.max_units == NO_LIMIT:
+            return wanted
+        return min(wanted, deployment.max_units)
 
     def _lower_target(self, deployment: UnitDeployment, units: int) -> None:
         """Lower the target to `units` once it stayed above them for the whole scale-down cooldown."""

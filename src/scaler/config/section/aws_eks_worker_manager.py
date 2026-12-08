@@ -60,6 +60,15 @@ class EKSWorkerManagerConfig(ConfigClass):
         default="scaler/workers-per-unit",
         metadata=dict(help="Deployment annotation with the number of workers that each unit runs. Required"),
     )
+    max_units_annotation: str = dataclasses.field(
+        default="scaler/max-units",
+        metadata=dict(
+            help=(
+                "Deployment annotation with the most units of it that run at once, at least 0. "
+                "A Deployment without it has no cap but max_task_concurrency"
+            )
+        ),
+    )
     scale_down_hysteresis_annotation: str = dataclasses.field(
         default="scaler/scale-down-hysteresis-units",
         metadata=dict(
