@@ -28,6 +28,11 @@ How It Works
 * The worker manager reads the Deployments again when the scheduler sends a command and the last read is older than 60 seconds, and before it changes a Deployment.
   A failed read keeps the last one, and is tried again 10 seconds later.
 * A restarted worker manager keeps the running pods: they dial it again, and run their tasks meanwhile.
+  It then sheds the pods that the demand does not need, after ``scale_down_cooldown_seconds``.
+* A pod drains its workers once it has heard nothing from the worker manager for its own ``--unit-timeout-seconds``.
+  In job mode the pod then exits, and frees its node.
+  In replica mode its container restarts and waits: the replica count stays until a worker manager runs again.
+  So run the worker manager with a liveness probe, and Kubernetes restarts one that hangs.
 * A pod that sends no heartbeat for ``unit_timeout_seconds`` is deleted, and its Deployment, or its Job, starts another.
   It gets 30 seconds to stop, not its ``terminationGracePeriodSeconds``: a pod that hangs cannot drain.
 * When the scheduler shuts down, every pod drains and exits, every Deployment that the worker manager scales goes to 0 replicas, and the worker manager exits.
@@ -65,6 +70,8 @@ The container of the pod:
 * Passes the ``--worker-manager-id`` of the EKS worker manager, ``--per-worker-capabilities`` equal to ``scaler/capabilities``, and ``--max-task-concurrency`` equal to ``scaler/workers-per-unit``.
   Take each pair from one Helm value: the worker manager does not compare them.
 * Sets ``terminationGracePeriodSeconds`` above the longest task, so that a busy pod that Kubernetes deletes finishes its tasks: in a rollout, a node drain, or a scale-down during a rollout, which Kubernetes shares between the old and the new pods.
+* Passes ``--drain-timeout-seconds`` a few minutes below ``terminationGracePeriodSeconds``, so that a drain waits at most that long for a task that hangs, then the pod stops its workers itself.
+  Its default, ``-1``, waits for the running tasks however long they take.
 
 .. code-block:: yaml
    :caption: deployment.yaml
@@ -103,6 +110,7 @@ The container of the pod:
                - --per-worker-capabilities=linux,cpu=4
                - --max-task-concurrency=4
                - --ready-file=/tmp/scaler-ready
+               - --drain-timeout-seconds=86100
              env:
                - name: POD_NAME
                  valueFrom:
@@ -163,7 +171,8 @@ The Worker Manager
   The last pod may go past the cap, as with the other worker managers.
   When every Deployment has ``scaler/max-units``, the worker manager tells the scheduler the smaller of this cap and the workers of all the capped pods.
 * The worker manager can run in the cluster, as a Deployment of 1 replica behind the Service the pods dial, ``scaler-worker-manager`` in the example above.
-* A SIGTERM stops the worker manager alone: its pods keep their tasks for ``unit_timeout_seconds``, and dial the next worker manager.
+  With ``liveness_file`` and the liveness probe of :doc:`common_parameters`, Kubernetes restarts a worker manager that hangs.
+* A SIGTERM stops the worker manager alone: its pods keep their tasks for their own ``--unit-timeout-seconds``, and dial the next worker manager.
 
 Permissions
 -----------
