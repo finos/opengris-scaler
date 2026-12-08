@@ -184,6 +184,8 @@ That identity needs these permissions in ``namespace``:
      - ``list``, ``create``
      - ``job``
 
+The worker manager asks the cluster for each of these at start, and refuses to start if the cluster denies one: the error names each one.
+
 AWS Credentials
 ---------------
 
@@ -206,7 +208,7 @@ Proxy
 Troubleshooting
 ---------------
 
-* ``403`` in the log: the Kubernetes identity lacks a permission in the table above.
+* ``403`` in the log: the Kubernetes identity lost a permission in the table above after the worker manager started.
 * A pod that stays ``0/1`` ready in replica mode got no command: its ``--parent-address`` does not reach the worker manager.
 * ``unit ... leaves: no Deployment named ...``: the pod passed another name than its own as ``--unit-id``, or its Deployment lacks the annotation.
 * A pod that cannot start, as no node fits it or its image cannot be pulled, holds its place, in replica mode and in job mode: the worker manager starts no other in its stead.

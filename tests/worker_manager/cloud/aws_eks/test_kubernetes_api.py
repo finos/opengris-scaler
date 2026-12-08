@@ -12,13 +12,20 @@ import botocore.exceptions
 import urllib3
 from typing_extensions import override
 
-from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
+from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.worker_manager.cloud.aws_eks.aws import TOKEN_PREFIX, AWSCredentials, describe_cluster
-from scaler.worker_manager.cloud.aws_eks.kubernetes_api import KubernetesAPI, KubernetesAPIError, get_proxy
+from scaler.worker_manager.cloud.aws_eks.kubernetes_api import (
+    KubernetesAPI,
+    KubernetesAPIError,
+    Permission,
+    find_missing_permissions,
+    get_proxy,
+)
 from tests.worker_manager.cloud.aws_eks.fake_kubernetes import make_config
 from tests.worker_manager.cloud.aws_eks.test_aws import CREDENTIALS_SCRIPT
 
 HTTP_OK = 200
+HTTP_CREATED = 201
 HTTP_UNAUTHORIZED = 401
 HTTP_NOT_FOUND = 404
 HTTP_BAD_GATEWAY = 502
@@ -129,6 +136,41 @@ class TestKubernetesAPI(unittest.TestCase):
         with self.assertRaisesRegex(KubernetesAPIError, "401 Unauthorized"):
             api.request("GET", "/deployments")
         self.assertEqual(self._command_runs(), 4)
+
+    def test_the_missing_permissions_are_those_the_cluster_denies(self) -> None:
+        config = self._config(unit_kind=EKSUnitKind.job)
+        api = self._api(config)
+        allowed, denied = (HTTP_CREATED, {"status": {"allowed": True}}), (HTTP_CREATED, {"status": {"allowed": False}})
+        self.server.replies = [allowed, denied, allowed, denied]
+        self.assertEqual(
+            find_missing_permissions(api, config), [Permission("list", "jobs", "batch"), Permission("delete", "pods")]
+        )
+
+        reviews = [json.loads(body) for _, _, _, body in self.server.requests]
+        self.assertEqual(
+            {request[1] for request in self.server.requests}, {"/apis/authorization.k8s.io/v1/selfsubjectaccessreviews"}
+        )
+        self.assertEqual(reviews[0]["kind"], "SelfSubjectAccessReview")
+        self.assertEqual(
+            [review["spec"]["resourceAttributes"] for review in reviews],
+            [
+                {"namespace": "default", "verb": "list", "group": "apps", "resource": "deployments", "subresource": ""},
+                {"namespace": "default", "verb": "list", "group": "batch", "resource": "jobs", "subresource": ""},
+                {"namespace": "default", "verb": "create", "group": "batch", "resource": "jobs", "subresource": ""},
+                {"namespace": "default", "verb": "delete", "group": "", "resource": "pods", "subresource": ""},
+            ],
+        )
+
+    def test_a_replica_worker_manager_needs_to_scale_deployments(self) -> None:
+        config = self._config()
+        api = self._api(config)
+        self.server.replies = [(HTTP_CREATED, {"status": {"allowed": False}})] * 3
+        self.assertEqual(
+            [str(permission) for permission in find_missing_permissions(api, config)],
+            ["list deployments (group apps)", "patch deployments/scale (group apps)", "delete pods"],
+        )
+        scale = json.loads(self.server.requests[1][3])["spec"]["resourceAttributes"]
+        self.assertEqual((scale["resource"], scale["subresource"]), ("deployments", "scale"))
 
     def test_an_error_carries_the_message_of_the_api_server(self) -> None:
         api = self._api(self._config())

@@ -1,13 +1,14 @@
+import dataclasses
 import json
 import logging
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import urllib3
 
 from scaler.config.constants import WORKER_MANAGER_EKS_HTTP_TIMEOUT_SECONDS
-from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
+from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.worker_manager.cloud.aws_eks.aws import AWSCredentials, create_token, describe_cluster
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,32 @@ logger = logging.getLogger(__name__)
 HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
 HTTP_ERRORS_FROM = 400
+
+
+@dataclasses.dataclass(frozen=True)
+class Permission:
+    verb: str
+    resource: str  # with its subresource after a slash, such as deployments/scale
+    group: str = ""  # the core group
+
+    def __str__(self) -> str:
+        return f"{self.verb} {self.resource}" + (f" (group {self.group})" if self.group else "")
+
+
+# What each unit kind calls in the namespace: reads by deployments.py, writes by fleet_controller.py.
+REQUIRED_PERMISSIONS = {
+    EKSUnitKind.replica: [
+        Permission("list", "deployments", "apps"),
+        Permission("patch", "deployments/scale", "apps"),
+        Permission("delete", "pods"),
+    ],
+    EKSUnitKind.job: [
+        Permission("list", "deployments", "apps"),
+        Permission("list", "jobs", "batch"),
+        Permission("create", "jobs", "batch"),
+        Permission("delete", "pods"),
+    ],
+}
 
 
 class KubernetesAPIError(Exception):
@@ -107,3 +134,32 @@ def _error_message(data: bytes) -> str:
         return str(json.loads(data)["message"])
     except (ValueError, KeyError, TypeError):
         return data[:200].decode(errors="replace")
+
+
+def find_missing_permissions(api: KubernetesAPI, config: EKSWorkerManagerConfig) -> List[Permission]:
+    """The permissions of REQUIRED_PERMISSIONS that the cluster denies this worker manager, as it answers each one.
+
+    Kubernetes lets every identity ask what it may do, with a SelfSubjectAccessReview.
+    """
+    missing = []
+    for permission in REQUIRED_PERMISSIONS[config.unit_kind]:
+        resource, _, subresource = permission.resource.partition("/")
+        attributes = {
+            "namespace": config.namespace,
+            "verb": permission.verb,
+            "group": permission.group,
+            "resource": resource,
+            "subresource": subresource,
+        }
+        review = api.request(
+            "POST",
+            "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+            {
+                "apiVersion": "authorization.k8s.io/v1",
+                "kind": "SelfSubjectAccessReview",
+                "spec": {"resourceAttributes": attributes},
+            },
+        )
+        if not review.get("status", {}).get("allowed", False):
+            missing.append(permission)
+    return missing
