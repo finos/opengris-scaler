@@ -34,10 +34,45 @@ from scaler.config.type_utils import (
 T = TypeVar("T")
 
 
-def _from_section(config_cls: Type[T], section: str, section_data: Dict[str, Any]) -> T:
-    """Build a ConfigClass instance from a raw TOML section dict, which has no command line of its own."""
-    _warn_about_unknown_keys(section, section_data, config_cls)
-    return _from_args(config_cls, _toml_section_defaults(section_data, config_cls))
+def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any]) -> T:
+    """Build a ConfigClass instance from a raw TOML section dict.
+
+    This is the TOML-only reconstruction path.  It is called by _from_args
+    whenever a field carries ``section=`` metadata, meaning its value comes
+    directly from a TOML section rather than from CLI args.
+
+    Key behaviours
+    --------------
+    * Key normalisation: TOML keys may use hyphens (e.g. ``num-workers``);
+      these are converted to underscores before matching against dataclass
+      field names.
+
+    * Long-name lookup: when a field has an explicit ``long`` name that
+      differs from the field name (e.g. ``long="--logging-level"`` for a
+      field named ``level``), only the normalised long name (``logging_level``)
+      is accepted as a TOML key - not the field name.  This matches the
+      behaviour of ``_toml_section_defaults`` so both entry points accept
+      identical TOML keys.
+
+    * Flat vs. nested layout: if a field's type is itself a ConfigClass, two
+      TOML layouts are supported:
+        - Nested (explicit sub-table): the value at ``data[field.name]`` is a
+          dict, which is passed down recursively.
+        - Flat: the field name is absent from ``data`` (or its value is not a
+          dict), so the composed class pulls its own fields from the
+          *same* ``data`` dict.  This lets multiple composed
+          classes share a single flat TOML section.
+
+    * Type coercion: the same precedence as ``_from_args`` is used - the
+      field's explicit ``type`` metadata (if any) is tried first, then the
+      type derived from the field's Python type annotation.  This ensures
+      e.g. enum fields with an explicit ``type`` constructor and
+      ConfigType address fields work identically in both entry points.
+
+    Note: this function reads ``data`` without mutating it.
+    """
+    _warn_about_unknown_keys(section, data, config_cls)
+    return _from_args(config_cls, _toml_section_defaults(data, config_cls))
 
 
 def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[Dict[str, Any]] = None) -> T:
