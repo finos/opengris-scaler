@@ -123,7 +123,7 @@ max_task_concurrency
   remaining demand at its priority, while a finite rule cap still caps it.
 * A lower-priority manager only scales above its floor after all higher-priority managers reach their effective caps.
 * A higher-priority manager only scales down after lower-priority managers are drained to their floors.
-* A manager's worker count includes serving workers only: a draining worker takes no new task.
+* A manager's worker count includes active workers only: a draining worker takes no new task.
 * Omitted or empty: the cap is the manager's heartbeat ``max_task_concurrency``.
 
 min_task_concurrency

@@ -19,7 +19,7 @@ from scaler.utility.network_util import get_hostname
 
 
 class ClientHeartbeatManager(Looper, HeartbeatManager):
-    def __init__(self, death_timeout_seconds: int, storage_address_future: Future):
+    def __init__(self, death_timeout_seconds: int, storage_address_future: Future[AddressConfig]) -> None:
         self._death_timeout_seconds = death_timeout_seconds
         self._object_storage_address = storage_address_future
 
@@ -30,13 +30,13 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
         self._latency_microseconds = 0
         self._connected = False
 
-        self._connector_external: Optional[AsyncConnector] = None
+        self._connector_external: AsyncConnector
         self._object_manager: Optional[ObjectManager] = None
 
-    def register(self, connector_external: AsyncConnector):
+    def register(self, connector_external: AsyncConnector) -> None:
         self._connector_external = connector_external
 
-    async def send_heartbeat(self):
+    async def send_heartbeat(self) -> None:
         if self._process is not None:
             cpu = int(self._process.cpu_percent() * 10)
             rss = self._process.memory_info().rss
@@ -52,7 +52,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
             detached=True,
         )
 
-    async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho):
+    async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho) -> None:
         if not self._connected:
             self._connected = True
 
@@ -73,7 +73,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
             AddressConfig(scheme, object_storage_address_message.host, object_storage_address_message.port)
         )
 
-    async def routine(self):
+    async def routine(self) -> None:
         # On Pyodide the agent shares the single asyncio event loop with the
         # user's notebook code. Any long synchronous block in user code (large
         # cloudpickle (de)serialization, pargraph graph walking, big numpy

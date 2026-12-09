@@ -15,8 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 class YMQAsyncBinder(AsyncBinder):
-    def __init__(self, context: IOContext, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]):
-        self._ymq_context = context
+    def __init__(
+        self, context: IOContext, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]
+    ) -> None:
+        self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
 
@@ -27,9 +29,9 @@ class YMQAsyncBinder(AsyncBinder):
         self._received: Dict[str, int] = defaultdict(lambda: 0)
         self._sent: Dict[str, int] = defaultdict(lambda: 0)
 
-        self._pending_tasks: Set[asyncio.Task] = set()
+        self._pending_tasks: Set[asyncio.Task[None]] = set()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
     async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
@@ -45,7 +47,7 @@ class YMQAsyncBinder(AsyncBinder):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -57,18 +59,21 @@ class YMQAsyncBinder(AsyncBinder):
         self._socket = None
         self._ymq_context = None
 
-    async def routine(self):
+    async def routine(self) -> None:
         assert self._socket is not None
         ymq_msg = await self._socket.recv_message()
+        assert ymq_msg.address is not None
+        source, payload = ymq_msg.address.data, ymq_msg.payload.data
+        assert source is not None and payload is not None
 
-        message: Optional[BaseMessage] = deserialize(ymq_msg.payload.data)
+        message: Optional[BaseMessage] = deserialize(payload)
         if message is None:
-            logger.error(f"received unknown message from {ymq_msg.address.data!r}: {ymq_msg.payload.data!r}")
+            logger.error(f"received unknown message from {source!r}: {payload!r}")
             return
 
         self.__count_received(message.__class__.__name__)
         try:
-            await self._callback(ymq_msg.address.data, message)
+            await self._callback(source, message)
         except ConnectorSocketClosedByRemoteEndError:
             # The callback (e.g. on_heartbeat -> binder.send echo) tried to reply to a peer that
             # had already disconnected by the time Python caught up on libuv-buffered messages.
@@ -77,7 +82,7 @@ class YMQAsyncBinder(AsyncBinder):
             # tear down the whole scheduler for what is a normal peer departure.
             pass
 
-    async def send(self, to: bytes, message: BaseMessage, *, detached: bool):
+    async def send(self, to: bytes, message: BaseMessage, *, detached: bool) -> None:
         assert self._socket is not None
         self.__count_sent(message.__class__.__name__)
 
@@ -99,10 +104,10 @@ class YMQAsyncBinder(AsyncBinder):
             sent=[BinderStatus.Pair(client=message_type, number=count) for message_type, count in self._sent.items()],
         )
 
-    def __count_received(self, message_type: str):
+    def __count_received(self, message_type: str) -> None:
         self._received[message_type] += 1
 
-    def __count_sent(self, message_type: str):
+    def __count_sent(self, message_type: str) -> None:
         self._sent[message_type] += 1
 
     def __get_prefix(self) -> str:

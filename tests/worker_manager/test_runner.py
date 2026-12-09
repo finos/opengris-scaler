@@ -1,9 +1,13 @@
 import asyncio
 import logging
+import os
+import tempfile
 import time
 import unittest
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
+
+from typing_extensions import override
 
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
@@ -14,6 +18,7 @@ from scaler.protocol.capnp import (
     Task,
     TaskCancel,
     TaskCapability,
+    UnitCounts,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -36,11 +41,16 @@ TASK_CONCURRENCY_PER_UNIT = 4
 
 
 class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         provisioner = MagicMock(spec=UnitProvisioner)
-        provisioner.create_unit = AsyncMock(side_effect=lambda unit_id: unit_id)
+
+        def create_unit(unit_id: str) -> str:
+            return unit_id
+
+        provisioner.create_unit = AsyncMock(side_effect=create_unit)
         provisioner.max_units.return_value = -1
         provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         provisioner.startup_timeout_seconds.return_value = 60
@@ -69,11 +79,12 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             workerManagerID=WorkerManagerID(unit_id.encode()),
             activeTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
             assignedTasks=assigned_tasks,
-            activeUnits=0,
-            pendingUnits=0,
+            units=UnitCounts(),
         )
         self.binder.send.reset_mock()
-        await self.runner._on_receive_child(unit_id.encode(), deserialize(serialize(heartbeat)))
+        message = deserialize(serialize(heartbeat))
+        assert message is not None
+        await self.runner._on_receive_child(unit_id.encode(), message)
         (command,) = [
             call.args[1] for call in self.binder.send.call_args_list if isinstance(call.args[1], WorkerManagerCommand)
         ]
@@ -98,6 +109,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
 
 
 class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -175,6 +187,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.runner._binder_children = binder
 
         heartbeat = deserialize(serialize(WorkerHeartbeat()))  # a field read needs a struct off the wire
+        assert heartbeat is not None
         await self.runner._on_receive_child(b"unit-1", heartbeat)
 
         echo_call = binder.send.call_args_list[0]
@@ -200,7 +213,51 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(message, UnitShutdown)
 
 
+class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
+    @override
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.ready_file = os.path.join(self.directory.name, "ready")
+        self.runner = WorkerManagerRunner(
+            name="test_runner",
+            worker_manager_config=WorkerManagerConfig(
+                scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+                worker_manager_id=WorkerManagerID(b"mgr"),
+            ),
+            heartbeat_interval_seconds=5,
+            capabilities={},
+            create_provisioner=lambda _children_address: MagicMock(spec=UnitProvisioner),
+            children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
+            ready_file=self.ready_file,
+        )
+        # _get_loops creates the controller after the bind, which never runs here
+        self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
+
+    @override
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    async def __command(self, task_concurrency: int) -> None:
+        request = WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=task_concurrency, capabilities=[])
+        await self.runner._handle_command(WorkerManagerCommand(setDesiredTaskConcurrencyRequests=[request]))
+
+    async def test_the_first_command_writes_the_pid_even_for_a_target_of_zero(self) -> None:
+        """An idle manager is in service: only a retired one may read as not ready."""
+        self.assertFalse(os.path.exists(self.ready_file))
+        await self.__command(0)
+        with open(self.ready_file) as ready:
+            self.assertEqual(ready.read().strip(), str(os.getpid()))
+
+    async def test_a_command_after_shutdown_began_writes_no_ready_file(self) -> None:
+        self.runner._unit_controller.begin_shutdown()
+        await self.__command(2)
+        self.assertFalse(os.path.exists(self.ready_file))
+
+
 class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -239,7 +296,7 @@ class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
         self.wp._task = self.task_cancel
 
     async def _dispatch(self, message: object) -> None:
-        await self.wp._WorkerProcess__on_receive_external(message)
+        await self.wp._WorkerProcess__on_receive_external(message)  # pyrefly: ignore[missing-attribute]
 
     async def test_messages_before_heartbeat_echo_are_queued(self) -> None:
         task = _make_task()

@@ -3,6 +3,8 @@
 import unittest
 from typing import Dict, Optional
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.protocol.helpers import capabilities_to_dict
@@ -34,6 +36,7 @@ def serialized_client_task_capabilities(client: Client) -> Dict[str, int]:
 
 
 class TestClientCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -45,6 +48,7 @@ class TestClientCapabilities(unittest.TestCase):
         )
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 

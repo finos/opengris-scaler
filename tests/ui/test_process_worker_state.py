@@ -14,7 +14,7 @@ from scaler.ui.app import WebGUIConfig, WebUIApp
 
 
 class TestProcessWorkerStateExposesCapabilityKeys(unittest.TestCase):
-    def test_connected_worker_capabilities_support_keys(self):
+    def test_connected_worker_capabilities_support_keys(self) -> None:
         config = WebGUIConfig(monitor_address=AddressConfig.from_string("tcp://127.0.0.1:6380"))
         app = WebUIApp(config)
         # Stub the task stream so this test focuses solely on capability storage.
@@ -25,7 +25,7 @@ class TestProcessWorkerStateExposesCapabilityKeys(unittest.TestCase):
         wire_message = StateWorker.from_bytes(
             StateWorker(
                 workerId=b"worker-1",
-                state=WorkerState.connected,
+                state=WorkerState.active,
                 capabilities=[TaskCapability(name="gpu", value=4), TaskCapability(name="linux", value=-1)],
             ).to_bytes()
         )

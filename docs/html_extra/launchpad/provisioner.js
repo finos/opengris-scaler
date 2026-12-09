@@ -176,9 +176,9 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       ecs_task_definition: wm.ecsTaskDefinition || "scaler-task-definition",
       ecs_task_cpu: wm.ecsTaskCpu || 4,
       ecs_task_memory: wm.ecsTaskMemory || 30,
-      ecs_python_version: cfg.pythonVersion,
+      python_version: cfg.pythonVersion,
+      requirements_txt: TOML.multiline.basic((wm.requirements || "").trim() + "\n"),
     });
-    if (wm.requirements) table.ecs_python_requirements = wm.requirements;
   } else if (wm.type === "aws_hpc") {
     Object.assign(table, {
       aws_region: cfg.region,
@@ -358,7 +358,7 @@ function configFromToml(toml) {
         ecsTaskDefinition: wm.ecs_task_definition || "",
         ecsTaskCpu: wm.ecs_task_cpu || 4,
         ecsTaskMemory: wm.ecs_task_memory || 30,
-        requirements: wm.ecs_python_requirements || "opengris-scaler[all]",
+        requirements: wm.requirements_txt || "opengris-scaler[all]",
       });
     }
     if (wm.type === "aws_hpc") {

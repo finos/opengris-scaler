@@ -37,7 +37,7 @@ def setup_logger(
     logging_config_file: typing.Optional[str] = None,
     logging_level: str = LoggingLevel.INFO.name,
     process_name: str = "scaler",
-):
+) -> None:
     if not log_paths and not logging_config_file:
         return
 
@@ -65,7 +65,7 @@ def detect_log_type(file_name: str) -> LogType:
     return LogType.File
 
 
-def __generate_log_config(process_name: str) -> typing.Dict:
+def __generate_log_config(process_name: str) -> typing.Dict[str, typing.Any]:
     standard_format = f"%(asctime)s %(levelname)s {process_name}[%(process)d]: %(message)s"
     verbose_format = (
         f"%(asctime)s %(levelname)s {process_name}[%(process)d] %(name)s:%(funcName)s:%(lineno)s: %(message)s"
@@ -87,7 +87,7 @@ def __generate_log_config(process_name: str) -> typing.Dict:
 
 def __logging_config(
     log_paths: typing.List[LogPath], logging_level: str = LoggingLevel.INFO.name, process_name: str = "scaler"
-):
+) -> None:
     logging.addLevelName(logging.INFO, "INFO")
     logging.addLevelName(logging.WARNING, "WARNING")
     logging.addLevelName(logging.ERROR, "ERROR")
@@ -121,11 +121,11 @@ def __logging_config(
     logging.config.dictConfig(config)
 
 
-def __create_stream_handler(logging_level: str, stream: str):
+def __create_stream_handler(logging_level: str, stream: str) -> typing.Dict[str, str]:
     return {"class": "logging.StreamHandler", "level": logging_level, "formatter": "standard", "stream": stream}
 
 
-def __create_time_rotating_file_handler(logging_level: str, file_path: str):
+def __create_time_rotating_file_handler(logging_level: str, file_path: str) -> typing.Dict[str, str]:
     return {
         "class": "logging.handlers.TimedRotatingFileHandler",
         "level": logging_level,
@@ -133,22 +133,6 @@ def __create_time_rotating_file_handler(logging_level: str, file_path: str):
         "filename": os.path.expandvars(os.path.expanduser(file_path)),
         "when": "midnight",
     }
-
-
-def __create_size_rotating_file_handler(log_path) -> typing.Dict:
-    return {
-        "class": "logging.handlers.RotatingFileHandler",
-        "level": "INFO",
-        "formatter": "verbose",
-        "filename": os.path.expandvars(os.path.expanduser(log_path)),
-        "maxBytes": 10485760,
-        "backupCount": 20,
-        "encoding": "utf8",
-    }
-
-
-def __parse_logging_level(value):
-    return LoggingLevel(value).value
 
 
 def get_logger_info(logger: logging.Logger) -> typing.Tuple[str, str, typing.Tuple[str, ...]]:
@@ -162,7 +146,7 @@ def get_logger_info(logger: logging.Logger) -> typing.Tuple[str, str, typing.Tup
     if logger.hasHandlers():
         first_handler = logger.handlers[0]
         if first_handler.formatter:
-            log_format_str = getattr(first_handler.formatter, "_fmt", "")
+            log_format_str = getattr(first_handler.formatter, "_fmt", None) or ""
 
         for handler in logger.handlers:
             if isinstance(handler, logging.handlers.BaseRotatingHandler):

@@ -11,6 +11,7 @@ from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
+    load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -42,8 +43,10 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
         self._ecs_cluster = config.ecs_cluster
         self._ecs_task_image = config.ecs_task_image
-        self._ecs_python_requirements = config.ecs_python_requirements
-        self._ecs_python_version = config.ecs_python_version
+        requirements_txt = config.python_worker_environment.requirements_txt
+        assert requirements_txt is not None
+        self._requirements_content = load_requirements_content(requirements_txt)
+        self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
         self._ecs_task_memory = config.ecs_task_memory
@@ -150,8 +153,8 @@ class ECSWorkerProvisioner(UnitProvisioner):
                         "name": "scaler-container",
                         "environment": [
                             {"name": "COMMAND", "value": self._build_task_command(unit_id)},
-                            {"name": "PYTHON_REQUIREMENTS", "value": self._ecs_python_requirements},
-                            {"name": "PYTHON_VERSION", "value": self._ecs_python_version},
+                            {"name": "PYTHON_REQUIREMENTS", "value": self._requirements_content},
+                            {"name": "PYTHON_VERSION", "value": self._python_version},
                         ],
                     }
                 ]
@@ -198,13 +201,15 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
 class ECSWorkerManager:
     def __init__(self, config: ECSWorkerManagerConfig) -> None:
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
         self._runner = WorkerManagerRunner(
             name="worker_manager_ecs",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             capabilities=config.worker_config.per_worker_capabilities.capabilities,
             create_provisioner=lambda children_address: ECSWorkerProvisioner(config, children_address),
-            children_address=config.worker_manager_config.children_address,
+            children_address=children_address,
             io_threads=config.worker_config.io_threads,
         )
 

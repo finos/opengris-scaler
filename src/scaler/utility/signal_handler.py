@@ -12,7 +12,7 @@ def install_async_shutdown_handler(loop: asyncio.AbstractEventLoop, callback: Ca
     """
     if sys.platform == "win32":
 
-        def _handler(*_args):
+        def _handler(*_args) -> None:
             loop.call_soon_threadsafe(callback)
 
         # Windows accepts SIGINT, SIGTERM, SIGBREAK among others for signal.signal.

@@ -2,17 +2,19 @@ import dataclasses
 import logging
 import time
 from types import MappingProxyType
-from typing import Dict, List, Mapping, Optional
+from typing import Dict, List, Mapping
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
     ScalingManagerStatus,
+    UnitCounts,
     UnitShutdown,
     WorkerHeartbeat,
     WorkerManagerCommand,
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
+    WorkerState,
 )
 from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
@@ -37,29 +39,31 @@ class _WorkerManagerHolder:
     last_seen_at: float  # time.monotonic() of last heartbeat
     capabilities: Dict[str, int]
     max_task_concurrency: int  # NO_LIMIT = unlimited
-    last_desired_total: int = 0
+    units: UnitCounts
 
 
 class WorkerManagerController(Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController, scaling_policy: ScalingPolicy):
+    def __init__(self, config_controller: VanillaConfigController, scaling_policy: ScalingPolicy) -> None:
         self._config_controller = config_controller
         self._scaling_policy = scaling_policy
 
-        self._binder: Optional[AsyncBinder] = None
-        self._task_controller: Optional[TaskController] = None
-        self._worker_controller: Optional[WorkerController] = None
+        self._binder: AsyncBinder
+        self._task_controller: TaskController
+        self._worker_controller: WorkerController
 
         self._managers: Dict[WorkerManagerID, _WorkerManagerHolder] = {}
         self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
 
         self._shutting_down = False
 
-    def register(self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController):
+    def register(
+        self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController
+    ) -> None:
         self._binder = binder
         self._task_controller = task_controller
         self._worker_controller = worker_controller
 
-    async def on_heartbeat(self, source: bytes, heartbeat: WorkerManagerHeartbeat):
+    async def on_heartbeat(self, source: bytes, heartbeat: WorkerManagerHeartbeat) -> None:
         manager_id = heartbeat.workerManagerID
         holder = self._managers.get(manager_id)
 
@@ -84,6 +88,7 @@ class WorkerManagerController(Looper, Reporter):
                 last_seen_at=time.monotonic(),
                 capabilities=capabilities,
                 max_task_concurrency=heartbeat.maxTaskConcurrency,
+                units=heartbeat.units,
             )
             self._managers[manager_id] = holder
             self._source_to_manager[source] = holder
@@ -92,6 +97,7 @@ class WorkerManagerController(Looper, Reporter):
             holder.last_seen_at = time.monotonic()
             holder.capabilities = capabilities
             holder.max_task_concurrency = heartbeat.maxTaskConcurrency
+            holder.units = heartbeat.units
 
         await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
 
@@ -106,8 +112,6 @@ class WorkerManagerController(Looper, Reporter):
 
         for command in commands:
             await self._send_command(source, command)
-
-        holder.last_desired_total = _sum_desired_for_manager(commands, capabilities)
 
     async def begin_shutdown(self) -> None:
         """Drain every worker manager, then quit. The scheduler stays up to cancel the queued tasks of draining
@@ -124,7 +128,7 @@ class WorkerManagerController(Looper, Reporter):
             await self._disconnect_manager(holder.manager_id)
         self._quit_if_shut_down()
 
-    async def routine(self):
+    async def routine(self) -> None:
         await self._clean_managers()
         self._quit_if_shut_down()
 
@@ -139,8 +143,6 @@ class WorkerManagerController(Looper, Reporter):
         details = []
         for manager_id, holder in self._managers.items():
             caps_str = " ".join(sorted(holder.capabilities.keys())) if holder.capabilities else ""
-            connected = len(self._worker_controller.get_workers_by_manager_id(manager_id))
-            pending = max(0, holder.last_desired_total - connected)
             details.append(
                 {
                     "worker_manager_id": manager_id,
@@ -148,7 +150,7 @@ class WorkerManagerController(Looper, Reporter):
                     "last_seen_seconds": min(int(now - holder.last_seen_at), UINT16_MAX),
                     "max_task_concurrency": holder.max_task_concurrency,
                     "capabilities": caps_str,
-                    "pending_workers": pending,
+                    "units": holder.units,
                 }
             )
 
@@ -161,7 +163,7 @@ class WorkerManagerController(Looper, Reporter):
             result[manager_id] = self._worker_controller.get_workers_by_manager_id(manager_id)
         return result
 
-    async def _send_command(self, source: bytes, command: WorkerManagerCommand):
+    async def _send_command(self, source: bytes, command: WorkerManagerCommand) -> None:
         await self._binder.send(source, command, detached=True)
 
     def _build_worker_manager_infos(
@@ -175,7 +177,7 @@ class WorkerManagerController(Looper, Reporter):
                 worker_count=sum(
                     1
                     for worker_id in self._worker_controller.get_workers_by_manager_id(manager_id)
-                    if not workers[worker_id].draining
+                    if workers[worker_id].state != WorkerState.draining
                 ),
                 capabilities=MappingProxyType(holder.capabilities),
             )
@@ -191,7 +193,7 @@ class WorkerManagerController(Looper, Reporter):
         worker_manager_infos = self._build_worker_manager_infos(workers)
         return build_cluster_state(tasks, workers, worker_manager_infos)
 
-    async def _clean_managers(self):
+    async def _clean_managers(self) -> None:
         """Clean up dead worker managers that have not sent heartbeats."""
         now = time.monotonic()
         timeout_seconds = DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
@@ -201,26 +203,10 @@ class WorkerManagerController(Looper, Reporter):
         for dead_manager in dead_managers:
             await self._disconnect_manager(dead_manager)
 
-    async def _disconnect_manager(self, manager_id: WorkerManagerID):
+    async def _disconnect_manager(self, manager_id: WorkerManagerID) -> None:
         holder = self._managers.pop(manager_id, None)
         if holder is None:
             return
 
         del self._source_to_manager[holder.source]
         logger.info(f"{manager_id!r} disconnected")
-
-
-def _sum_desired_for_manager(commands: List[WorkerManagerCommand], manager_capabilities: Dict[str, int]) -> int:
-    """Sum taskConcurrency across requests whose capability set is a subset of the manager's capabilities.
-
-    Mirrors the rule the worker manager itself applies to translate the declarative command into a
-    concrete worker count. An empty capability set on a request acts as a wildcard.
-    """
-    manager_items = manager_capabilities.items()
-    total = 0
-    for command in commands:
-        for request in getattr(command, "setDesiredTaskConcurrencyRequests", ()):
-            req_caps = capabilities_to_dict(request.capabilities)
-            if req_caps.items() <= manager_items:
-                total += request.taskConcurrency
-    return total

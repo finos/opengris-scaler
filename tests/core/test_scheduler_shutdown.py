@@ -3,6 +3,8 @@ import tempfile
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
@@ -17,6 +19,7 @@ def noop_sleep(seconds: float) -> float:
 
 
 class TestSchedulerShutdown(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -33,6 +36,7 @@ class TestSchedulerShutdown(unittest.TestCase):
             client.submit(noop_sleep, 0).result()  # the cluster is up
             client.shutdown()
 
+        assert cluster._scheduler is not None
         cluster._scheduler.join(SCHEDULER_EXIT_TIMEOUT_SECONDS)
         self.assertFalse(cluster._scheduler.is_alive(), "the scheduler did not exit")
 

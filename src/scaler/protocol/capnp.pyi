@@ -1,6 +1,8 @@
 from enum import IntEnum
 from typing import Any, ClassVar
 
+from typing_extensions import Buffer
+
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
 
@@ -9,7 +11,7 @@ class CapnpStruct:
     def to_bytes(self) -> bytes: ...
     def get_message(self) -> "CapnpStruct": ...
     @classmethod
-    def from_bytes(cls, data: bytes | bytearray, traversal_limit_in_words: int = ...) -> Any:
+    def from_bytes(cls, data: Buffer, traversal_limit_in_words: int = ...) -> Any:
         """Deserialize zero-copy: fields are read lazily from *data*'s buffer.
         If *data* is a bytearray, mutations to it after this call are visible
         on first field access.  Pass bytes for an immutable view."""
@@ -43,8 +45,9 @@ class TaskState(IntEnum):
     failedSchedulerFault = 9
 
 class WorkerState(IntEnum):
-    connected = 0
+    active = 0
     disconnected = 1
+    draining = 2
 
 class TaskCapability(CapnpStruct):
     name: str
@@ -132,9 +135,16 @@ class WorkerStatus(CapnpStruct):
     hostname: str
     netSentBytes: int
     netRecvBytes: int
+    state: WorkerState
 
 class WorkerManagerStatus(CapnpStruct):
     workers: Any
+
+class UnitCounts(CapnpStruct):
+    pending: int
+    active: int
+    draining: int
+    stopping: int
 
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
@@ -147,7 +157,7 @@ class ScalingManagerStatus(CapnpStruct):
         lastSeenSeconds: int
         maxTaskConcurrency: int
         capabilities: str
-        pendingWorkers: int
+        units: UnitCounts
 
     managedWorkers: Any
     workerManagerDetails: Any
@@ -239,7 +249,7 @@ class WorkerHeartbeat(BaseMessage):
     hostname: str
     netSentBytes: int
     netRecvBytes: int
-    draining: bool
+    state: WorkerState
 
 class WorkerHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
@@ -250,9 +260,7 @@ class WorkerManagerHeartbeat(BaseMessage):
     workerManagerID: WorkerManagerID
     activeTaskConcurrency: int
     assignedTasks: int
-    activeUnits: int
-    pendingUnits: int
-    drainingUnits: int
+    units: UnitCounts
 
 class WorkerManagerHeartbeatEcho(BaseMessage): ...
 

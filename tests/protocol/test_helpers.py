@@ -12,21 +12,21 @@ from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 
 
 class TestCapabilitiesWireRoundTrip(unittest.TestCase):
-    def test_capabilities_survive_wire_round_trip(self):
+    def test_capabilities_survive_wire_round_trip(self) -> None:
         original = {"gpu": 4, "linux": -1}
 
-        sent = StateWorker(workerId=b"w1", state=WorkerState.connected, capabilities=dict_to_capabilities(original))
+        sent = StateWorker(workerId=b"w1", state=WorkerState.active, capabilities=dict_to_capabilities(original))
         received = StateWorker.from_bytes(sent.to_bytes())
 
         self.assertEqual(capabilities_to_dict(received.capabilities), original)
 
-    def test_empty_capabilities_survive_wire_round_trip(self):
-        sent = StateWorker(workerId=b"w1", state=WorkerState.connected, capabilities=dict_to_capabilities({}))
+    def test_empty_capabilities_survive_wire_round_trip(self) -> None:
+        sent = StateWorker(workerId=b"w1", state=WorkerState.active, capabilities=dict_to_capabilities({}))
         received = StateWorker.from_bytes(sent.to_bytes())
 
         self.assertEqual(capabilities_to_dict(received.capabilities), {})
 
-    def test_capabilities_forwarded_from_task_to_state_task(self):
+    def test_capabilities_forwarded_from_task_to_state_task(self) -> None:
         # The scheduler builds a StateTask using capabilities sourced from a Task it
         # received off the wire. The values must reach the wire intact when forwarded.
         original = {"gpu": 1}

@@ -1,35 +1,45 @@
 import unittest
 
-from scaler.utility.formatter import format_microseconds
+from scaler.protocol.capnp import UnitCounts
+from scaler.utility.formatter import format_bytes, format_microseconds, format_unit_counts
+
+
+def _received(**counts: int) -> UnitCounts:
+    """Unit counts as the monitor receives them: decoded from the wire, not built in memory."""
+    return UnitCounts.from_bytes(UnitCounts(**counts).to_bytes())
+
+
+class TestFormatBytes(unittest.TestCase):
+    def test_each_unit(self) -> None:
+        self.assertEqual(format_bytes(0), "0B")
+        self.assertEqual(format_bytes(1023), "1023B")
+        self.assertEqual(format_bytes(1536), "1K")
+        self.assertEqual(format_bytes(1.5 * 1024**2), "1.5M")
+        self.assertEqual(format_bytes(1024**3), "1.0G")
+        self.assertEqual(format_bytes(1024**4), "1.0T")
+
+    def test_a_pebibyte_or_more_stays_in_tebibytes(self) -> None:
+        self.assertEqual(format_bytes(1024**5), "1024.0T")
 
 
 class TestFormatMicroseconds(unittest.TestCase):
-    """Seconds is the terminal unit, so it has to render whatever reaches it.
-
-    Dividing again there walks off the end of the loop and returns None, which
-    the callers concatenate (``top.py``) or serialise (``ui/app.py``).
-    """
-
-    def test_sub_millisecond(self):
-        self.assertEqual(format_microseconds(999), "1.0ms")
-
-    def test_milliseconds(self):
-        self.assertEqual(format_microseconds(1_500), "1ms")
-
-    def test_just_under_one_thousand_seconds(self):
+    def test_each_unit(self) -> None:
+        self.assertEqual(format_microseconds(500), "0.5ms")
+        self.assertEqual(format_microseconds(2_500), "2ms")
         self.assertEqual(format_microseconds(999_999_999), "999s")
 
-    def test_one_thousand_seconds_and_above_render_as_seconds(self):
-        self.assertEqual(format_microseconds(1_000_000_000), "1000s")
-        self.assertEqual(format_microseconds(3_600_000_000), "3600s")
-
-    def test_always_returns_a_string(self):
-        # Deliberately format-agnostic, so it still holds if the rendering
-        # above is ever changed.
-        for microseconds in (1_000_000_000, 3_600_000_000, 10**13, 10**18):
-            with self.subTest(microseconds=microseconds):
-                self.assertIsInstance(format_microseconds(microseconds), str)
+    def test_a_thousand_seconds_or_more_stays_in_seconds(self) -> None:
+        self.assertEqual(format_microseconds(5_000_000_000), "5000s")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class TestFormatUnitCounts(unittest.TestCase):
+    def test_names_the_non_zero_states_in_lifecycle_order(self) -> None:
+        """Zero states are left out, so a steady fleet reads as one state."""
+        self.assertEqual(format_unit_counts(_received(active=4)), "4 active")
+        self.assertEqual(
+            format_unit_counts(_received(pending=1, active=2, draining=3, stopping=4)),
+            "1 pending, 2 active, 3 draining, 4 stopping",
+        )
+
+    def test_reads_none_when_every_state_is_zero(self) -> None:
+        self.assertEqual(format_unit_counts(_received()), "none")

@@ -133,7 +133,7 @@ class SortSpec:
 
 # One spec per sortable table, each covering that table's own columns.
 WORKER_SORT = SortSpec(
-    text=frozenset({"name", "manager_id", "host", "task", "itl", "capabilities"}),
+    text=frozenset({"name", "state", "manager_id", "host", "task", "itl", "capabilities"}),
     numeric=frozenset(
         {"agt_cpu", "agt_rss", "proc_cpu", "proc_rss", "mem_used_pct", "free", "sent", "queued", "suspended"}
     ),
@@ -331,7 +331,7 @@ def _current_task_label(processor_statuses: Iterable[ProcessorStatus]) -> str:
     if not busy:
         return "\u2014"
     if len(busy) == 1:
-        return bytes(busy[0].currentTaskId).hex()[:TASK_ID_DISPLAY_LENGTH]
+        return busy[0].currentTaskId.hex()[:TASK_ID_DISPLAY_LENGTH]
     return f"{len(busy)} tasks"
 
 
@@ -490,7 +490,7 @@ class TaskStreamState:
         now = datetime.datetime.now()
 
         with self._lock:
-            if worker_state == WorkerState.connected:
+            if worker_state == WorkerState.active:
                 self._ensure_worker(worker_id, now)
                 self._worker_capabilities[worker_id] = set(capabilities_to_dict(state_worker.capabilities).keys())
             elif worker_state == WorkerState.disconnected:
@@ -1165,7 +1165,10 @@ class WebUIApp:
                 "last_seen": format_seconds(detail.lastSeenSeconds),
                 "max_task_concurrency": detail.maxTaskConcurrency,
                 "worker_count": manager_worker_counts.get(manager_id, 0),
-                "pending_workers": detail.pendingWorkers,
+                "pending_units": detail.units.pending,
+                "active_units": detail.units.active,
+                "draining_units": detail.units.draining,
+                "stopping_units": detail.units.stopping,
                 "capabilities": detail.capabilities,
             }
         # Mark newly-disappeared managers with a disconnect timestamp instead of
@@ -1208,6 +1211,7 @@ class WebUIApp:
                 "id": worker_name,
                 "name": _format_worker_name(worker_name),
                 "full_name": worker_name,
+                "state": worker_data.state.name,
                 "manager_id": self._worker_manager_map.get(worker_name, "\u2014"),
                 "agt_cpu": round(worker_data.agent.cpu / 10, 1),
                 "agt_rss": agt_rss,
@@ -1464,7 +1468,7 @@ class WebUIApp:
         worker_id = state_worker.workerId.decode()
         state = state_worker.state
 
-        if state == WorkerState.connected:
+        if state == WorkerState.active:
             # Store capabilities as a {name: value} dict so downstream consumers
             # (e.g. _process_scheduler -> _display_capabilities) can call .keys() on them.
             self._worker_capabilities[worker_id] = capabilities_to_dict(state_worker.capabilities)
@@ -1506,7 +1510,7 @@ class WebUIApp:
         full_client = state_task.client.decode(errors="replace") if state_task.client else ""
         client_str = _format_client_name(full_client) if full_client else ""
 
-        entry = self._task_log_by_id.get(task_id_hex)
+        entry: Optional[Dict[str, Any]] = self._task_log_by_id.get(task_id_hex)
         first_sighting = entry is None
         if entry is None:
             entry = {
@@ -1934,6 +1938,7 @@ class WebUIApp:
             "free": worker.get("free", 0),
             "sent": worker.get("sent", 0),
             "last_seen": worker.get("last_seen", "\u2014"),
+            "state": worker.get("state", "\u2014"),
             "capabilities": worker.get("capabilities", ""),
         }
 

@@ -9,7 +9,7 @@ from scaler.utility.identifiers import TaskID
 
 
 class TestTypes(unittest.TestCase):
-    def test_exception(self):
+    def test_exception(self) -> None:
         # type checkers misidentify this as "unnecessary" due to the type hints file
         self.assertTrue(issubclass(YMQException, Exception))
 
@@ -22,14 +22,14 @@ class TestTypes(unittest.TestCase):
         self.assertIsInstance(exc, YMQException)
         self.assertIsInstance(exc, SysCallError)
 
-    def test_error_code(self):
+    def test_error_code(self) -> None:
         self.assertTrue(issubclass(ErrorCode, IntEnum))
         self.assertEqual(
             ErrorCode.InvalidAddressFormat.explanation(),
             'Invalid address format, example input "tcp://127.0.0.1:2345" or "ipc:///tmp/domain_socket_name.sock"',
         )
 
-    def test_bytes(self):
+    def test_bytes(self) -> None:
         b = Bytes(b"data")
         self.assertEqual(b.len, len(b))
         self.assertEqual(b.len, 4)
@@ -52,7 +52,7 @@ class TestTypes(unittest.TestCase):
         assert b.len == 6
         assert b.data == b"scaler"
 
-    def test_message(self):
+    def test_message(self) -> None:
         m = Message(b"address", b"payload")
         assert m.address is not None
         self.assertEqual(m.address.data, b"address")
@@ -67,7 +67,7 @@ class TestTypes(unittest.TestCase):
         self.assertEqual(m.address.data, b"address")
         self.assertEqual(m.payload.data, b"payload")
 
-    def test_address(self):
+    def test_address(self) -> None:
         addr = Address("tcp://127.0.0.1:9000")
         self.assertEqual(addr.type, AddressType.TCP)
         self.assertEqual(repr(addr), "tcp://127.0.0.1:9000")
@@ -83,14 +83,14 @@ class TestTypes(unittest.TestCase):
         with self.assertRaises(YMQException):
             Address("invalid://address")
 
-    def test_io_context(self):
+    def test_io_context(self) -> None:
         ctx = IOContext()
         self.assertEqual(ctx.num_threads, 1)
 
         ctx = IOContext(num_threads=3)
         self.assertEqual(ctx.num_threads, 3)
 
-    def test_buffer_interface(self):
+    def test_buffer_interface(self) -> None:
         msg = TaskCancel(taskId=TaskID.generate_task_id())
         data = serialize(msg)
 

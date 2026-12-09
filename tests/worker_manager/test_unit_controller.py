@@ -3,6 +3,8 @@ import unittest
 from typing import Dict, List, Set
 from unittest.mock import patch
 
+from typing_extensions import override
+
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
@@ -74,6 +76,7 @@ class _FakeProvisioner(UnitProvisioner):
 
 
 class TestUnitController(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -104,6 +107,12 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         """Every unit that exists sends one heartbeat."""
         for unit_id in provisioner.existing:
             controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=0)
+
+    def __silence(self, unit_id: str) -> None:
+        """Make the unit's last heartbeat older than the unit timeout."""
+        unit = self.controller._units[unit_id]
+        assert unit.last_heartbeat is not None
+        unit.last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
 
     def __states(self, controller: UnitController) -> Dict[UnitState, int]:
         states: Dict[UnitState, int] = {}
@@ -161,7 +170,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
     async def test_a_silent_active_unit_is_destroyed_and_counts_as_lost(self) -> None:
         """A unit that exists but stopped sending heartbeats, such as a deadlocked worker, is replaced."""
         (unit_id,) = await self.__active_units(1)
-        self.controller._units[unit_id].last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
+        self.__silence(unit_id)
 
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [unit_id])
@@ -175,7 +184,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         (unit_id,) = await self.__active_units(1)
         self.controller.set_desired_task_concurrency(0)
         await self.__tick(self.controller)
-        self.controller._units[unit_id].last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
+        self.__silence(unit_id)
 
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [unit_id])
@@ -183,7 +192,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_unit_that_sends_heartbeats_is_not_silent(self) -> None:
         (unit_id,) = await self.__active_units(1)
-        self.controller._units[unit_id].last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
+        self.__silence(unit_id)
         self.__heartbeat_all(self.controller, self.provisioner)
 
         await self.__tick(self.controller)
@@ -191,7 +200,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_lost_unit_is_removed_and_replaced_after_the_backoff(self) -> None:
         (lost_unit_id,) = await self.__active_units(1)
-        self.controller._units[lost_unit_id].last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
+        self.__silence(lost_unit_id)
 
         await self.__tick(self.controller)
         self.assertNotIn(lost_unit_id, self.controller._units)
@@ -217,9 +226,8 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         """Stable units lost together, such as a spot reclaim, are not a crash loop."""
         unit_ids = await self.__active_units(3)
         for unit_id in unit_ids:
-            unit = self.controller._units[unit_id]
-            unit.state_since -= WORKER_MANAGER_UNIT_STABLE_SECONDS + 1
-            unit.last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
+            self.controller._units[unit_id].state_since -= WORKER_MANAGER_UNIT_STABLE_SECONDS + 1
+            self.__silence(unit_id)
 
         await self.__tick(self.controller)
 
@@ -440,6 +448,19 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         await self.__tick(self.controller)
         self.assertEqual(self.controller._units, {})
         self.assertEqual(len(self.provisioner.destroyed), 1)
+
+    async def test_status_counts_a_unit_whose_destroy_fails_as_stopping(self) -> None:
+        """A unit the provisioner fails to destroy still shows in the status, so the manager never reads as empty."""
+        await self.__active_units(1)
+
+        self.provisioner.fail_destroys = True
+        (unit_id,) = self.controller._units
+        self.controller.set_desired_task_concurrency(0)
+        self.controller.on_unit_disconnect(unit_id)
+        await self.__tick(self.controller)
+
+        units = self.controller.get_status().units
+        self.assertEqual((units.pending, units.active, units.draining, units.stopping), (0, 0, 0, 1))
 
     async def test_a_slow_destroy_is_not_started_again(self) -> None:
         (unit_id,) = await self.__active_units(1)

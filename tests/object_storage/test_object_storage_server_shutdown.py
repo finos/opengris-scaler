@@ -3,6 +3,8 @@ import struct
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.ymq import MAGIC_STRING, IOContext
@@ -25,6 +27,7 @@ def _ymq_frame(payload: bytes) -> bytes:
 
 
 class TestObjectStorageServerShutdown(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

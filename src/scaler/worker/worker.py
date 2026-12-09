@@ -73,7 +73,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         unit_id: str,
         deterministic_worker_ids: bool = False,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="Agent")
 
         self._event_loop = event_loop
@@ -112,9 +112,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._connector_manager: Optional[AsyncConnector] = None
         self._binder_internal: Optional[AsyncBinder] = None
         self._connector_storage: Optional[AsyncObjectStorageConnector] = None
-        self._task_manager: Optional[VanillaTaskManager] = None
-        self._heartbeat_manager: Optional[VanillaHeartbeatManager] = None
-        self._profiling_manager: Optional[VanillaProfilingManager] = None
+        self._task_manager: VanillaTaskManager
+        self._heartbeat_manager: VanillaHeartbeatManager
+        self._profiling_manager: VanillaProfilingManager
         self._processor_manager: Optional[VanillaProcessorManager] = None
 
         # True once the scheduler has acknowledged us at least once. Used to distinguish "the
@@ -187,13 +187,13 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: quit")
         return exit_code
 
-    def _cleanup(self):
+    def _cleanup(self) -> None:
         # the storage connector has asyncio resources that need to be cleaned up
         # before the event loop is closed
         if self._connector_storage is not None:
             self._connector_storage.destroy()
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         bootstrap_process()
         register_event_loop(self._event_loop)
 
@@ -269,7 +269,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             connector_storage=self._connector_storage,
         )
 
-    async def __on_receive_external(self, message: BaseMessage):
+    async def __on_receive_external(self, message: BaseMessage) -> None:
+        assert self._processor_manager is not None
+
         if isinstance(message, WorkerHeartbeatEcho):
             self._connected_to_scheduler = True
             await self._heartbeat_manager.on_heartbeat_echo(message)
@@ -317,7 +319,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         logger.info(f"{self.identity!r}: drained, quitting")
         self._task.cancel()
 
-    async def __on_receive_internal(self, processor_id_bytes: bytes, message: BaseMessage):
+    async def __on_receive_internal(self, processor_id_bytes: bytes, message: BaseMessage) -> None:
+        assert self._processor_manager is not None and self._connector_external is not None
         processor_id = ProcessorID(processor_id_bytes)
 
         if isinstance(message, ProcessorInitialized):
@@ -339,6 +342,10 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         raise TypeError(f"Unknown message from {processor_id!r}: {message}")
 
     async def __main_loop(self) -> None:
+        assert self._connector_external is not None and self._connector_manager is not None
+        assert self._binder_internal is not None and self._connector_storage is not None
+        assert self._processor_manager is not None and self._address_internal is not None
+
         await self._connector_external.connect(
             self._address, ConnectorRemoteType.Binder, security_config=self._security_config
         )
@@ -367,28 +374,25 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
     async def __teardown(self) -> None:
         # Guarded with `is not None` throughout: this runs even when __initialize failed partway
         # through, so some of these may never have been created.
-        await self.__notify_of_exit()
+        # The scheduler re-dispatches our tasks on this notification instead of waiting out the heartbeat timeout.
+        await self.__send_exit_notification(self._connector_external, "scheduler")
 
         destroyables: List[Tuple[str, Callable[[], None]]] = []
         if self._connector_external is not None:
             destroyables.append(("connector_external", self._connector_external.destroy))
-        if self._connector_manager is not None:
-            destroyables.append(("connector_manager", self._connector_manager.destroy))
         if self._processor_manager is not None:
             destroyables.append(("processor_manager", lambda: self._processor_manager.destroy("quit")))
         if self._binder_internal is not None:
             destroyables.append(("binder_internal", self._binder_internal.destroy))
         if self._connector_storage is not None:
             destroyables.append(("connector_storage", self._connector_storage.destroy))
+        failed_to_destroy = self.__destroy_each(destroyables)
 
-        failed_to_destroy = []
-        for name, destroy in destroyables:
-            try:
-                destroy()
-            except Exception as e:
-                # One resource failing must not skip the ones after it, so keep going and report at the end.
-                logger.exception(f"{self.identity!r}: failed to destroy {name}: {e}")
-                failed_to_destroy.append(name)
+        # The manager reaps this process on this notification, so it goes last: on Windows the reap is
+        # TerminateProcess, which would orphan processors still running.
+        await self.__send_exit_notification(self._connector_manager, "manager")
+        if self._connector_manager is not None:
+            failed_to_destroy += self.__destroy_each([("connector_manager", self._connector_manager.destroy)])
 
         if (
             self._address_internal is not None
@@ -401,26 +405,28 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         if failed_to_destroy:
             raise RuntimeError(f"failed to destroy {', '.join(failed_to_destroy)}")
 
-    def __register_signal(self):
+    def __register_signal(self) -> None:
         install_async_shutdown_handler(self._loop, self.__destroy)
 
-    async def __notify_of_exit(self) -> None:
-        """Tell the scheduler and the manager this worker is leaving: the scheduler re-dispatches our tasks instead of
-        waiting out the heartbeat timeout, and the manager reaps this process at once. Runs on every exit path.
-        """
-        await asyncio.gather(
-            self.__send_exit_notification(self._connector_external, "scheduler"),
-            self.__send_exit_notification(self._connector_manager, "manager"),
-        )
+    def __destroy_each(self, destroyables: List[Tuple[str, Callable[[], None]]]) -> List[str]:
+        """Destroy each resource, and return the names of those that failed."""
+        failed_to_destroy = []
+        for name, destroy in destroyables:
+            try:
+                destroy()
+            except Exception as e:
+                # One resource failing must not skip the ones after it, so keep going and report at the end.
+                logger.exception(f"{self.identity!r}: failed to destroy {name}: {e}")
+                failed_to_destroy.append(name)
+        return failed_to_destroy
 
     async def __send_exit_notification(self, connector: Optional[AsyncConnector], peer: str) -> None:
         if connector is None:
             return
 
         try:
-            await asyncio.wait_for(
-                connector.send(WorkerDisconnectNotification(), detached=False), WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
-            )
+            async with asyncio.timeout(WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS):
+                await connector.send(WorkerDisconnectNotification(), detached=False)
         except ymq.YMQException as e:
             if e.code not in _EXPECTED_TEARDOWN_ERROR_CODES:
                 raise
@@ -431,5 +437,5 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
                 f"{WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS}s, quitting anyway"
             )
 
-    def __destroy(self):
+    def __destroy(self) -> None:
         self._task.cancel()

@@ -1,6 +1,6 @@
 import logging
 import time
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Set, Tuple
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
 from scaler.protocol.capnp import (
@@ -34,9 +34,9 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
     def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
         self._config_controller = config_controller
 
-        self._binder: Optional[AsyncBinder] = None
-        self._binder_monitor: Optional[AsyncPublisher] = None
-        self._task_controller: Optional[TaskController] = None
+        self._binder: AsyncBinder
+        self._binder_monitor: AsyncPublisher
+        self._task_controller: TaskController
 
         self._worker_alive_since: Dict[WorkerID, Tuple[float, WorkerHeartbeat]] = dict()
         self._worker_to_manager: Dict[WorkerID, WorkerManagerID] = dict()
@@ -71,9 +71,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             logger.info(f"worker {worker_id!r} connected")
             await self._binder_monitor.send(
                 StateWorker(
-                    workerId=worker_id,
-                    state=WorkerState.connected,
-                    capabilities=dict_to_capabilities(info.capabilities),
+                    workerId=worker_id, state=WorkerState.active, capabilities=dict_to_capabilities(info.capabilities)
                 )
             )
             await self._task_controller.on_worker_connect(worker_id)
@@ -84,7 +82,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
 
         self._worker_alive_since[worker_id] = (time.time(), info)
 
-        if info.draining:
+        if info.state == WorkerState.draining:
             await self.__drain_worker(worker_id)
 
         object_storage_address = self._config_controller.get_config("advertised_object_storage_address")
@@ -119,7 +117,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
 
     @staticmethod
     def __worker_status_from_heartbeat(
-        worker_id: WorkerID, worker_task_numbers: Dict, last: float, info: WorkerHeartbeat
+        worker_id: WorkerID, worker_task_numbers: Dict[str, Any], last: float, info: WorkerHeartbeat
     ) -> WorkerStatus:
         current_processor = next((p for p in info.processors if not p.suspended), None)
         suspended = min(len([p for p in info.processors if p.suspended]), UINT8_MAX)
@@ -157,6 +155,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             hostname=info.hostname,
             netSentBytes=info.netSentBytes,
             netRecvBytes=info.netRecvBytes,
+            state=info.state,
         )
 
     def has_available_worker(self) -> bool:
