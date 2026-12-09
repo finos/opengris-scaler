@@ -1,7 +1,7 @@
 # PYTHON_ARGCOMPLETE_OK
 import argparse
 import sys
-from typing import Any, Dict, Type, Union, cast
+from typing import Any, Dict, List, Type, Union, cast
 
 import argcomplete
 
@@ -48,19 +48,20 @@ def main() -> None:
     # the config class of the subcommand below.  argcomplete.autocomplete() exits immediately in
     # completion mode and is a no-op otherwise.
     _completion_parser = argparse.ArgumentParser(prog="scaler_worker_manager", add_help=False)
-    _completion_parser.add_argument("--config", "-c")
     _subparsers = _completion_parser.add_subparsers(dest="subcommand")
     for _tag, _config_cls in _TYPE_MAP.items():
         _sub = _subparsers.add_parser(_tag, add_help=False)
+        _sub.add_argument("--config", "-c")
         _config_cls.configure_parser(_sub)
     argcomplete.autocomplete(_completion_parser)
 
-    argv = sys.argv[1:]
-    wm_type = next((arg for arg in argv if arg in _TYPE_MAP), None)
-    if wm_type is None:
-        print(f"scaler_worker_manager: the subcommand must be one of: {', '.join(_TYPE_MAP)}", file=sys.stderr)
-        sys.exit(1)
-    argv.remove(wm_type)
+    # The type's own parser reads its arguments below, once the config file has given their defaults.
+    parser = argparse.ArgumentParser(prog="scaler_worker_manager")
+    parser.add_argument("type", choices=_TYPE_MAP, help="the type of worker manager to start")
+    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="the arguments of the type, see <type> --help")
+    args = parser.parse_args()
+    wm_type: str = args.type
+    argv: List[str] = args.arguments
     config_cls = _TYPE_MAP[wm_type]
 
     # Load TOML and find the matching [[worker_manager]] entry.

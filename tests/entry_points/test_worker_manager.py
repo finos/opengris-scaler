@@ -1216,13 +1216,29 @@ worker_manager_id = "wm-2"
                 self.assertEqual(ctx.exception.code, 1)
 
     def test_unknown_type_exits(self) -> None:
-        """Unknown subcommand exits with code 1."""
-        with patch("sys.argv", ["scaler_worker_manager", "nonexistent"]):
+        """Unknown subcommand exits with argparse's usage error."""
+        with patch("sys.argv", ["scaler_worker_manager", "nonexistent"]), contextlib.redirect_stderr(io.StringIO()):
             from scaler.entry_points.worker_manager import main
 
             with self.assertRaises(SystemExit) as ctx:
                 main()
-            self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_type_is_the_first_argument(self) -> None:
+        """A type name given as the value of an option before the type does not choose the type."""
+        argv = ["scaler_worker_manager", "--worker-manager-id", "symphony", "baremetal_native", "tcp://127.0.0.1:6378"]
+        with (
+            patch("sys.argv", argv),
+            patch("scaler.entry_points.worker_manager.bootstrap_process") as mock_bootstrap,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            from scaler.entry_points.worker_manager import main
+
+            with self.assertRaises(SystemExit) as ctx:
+                main()
+
+        self.assertEqual(ctx.exception.code, 2)
+        mock_bootstrap.assert_not_called()
 
     def test_unknown_keys_are_named(self) -> None:
         toml_content = b"""
