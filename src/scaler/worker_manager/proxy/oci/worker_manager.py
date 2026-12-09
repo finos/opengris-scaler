@@ -13,6 +13,7 @@ from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.proxy.oci.worker import create_oci_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,10 @@ class OCIJobsWorkerProvisioner(UnitProvisioner):
         await stop_local_process(handle)
         logger.info(f"stopped OCI worker process {handle.name!r}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        assert isinstance(handle, WorkerProcess)
+        return not handle.is_alive()
+
     def max_units(self) -> int:
         return self._max_units
 
@@ -109,8 +114,11 @@ class OCIJobsWorkerManager:
             name="worker_manager_oci_hpc",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIJobsWorkerProvisioner(config, max_units, children_address),
+            create_fleet_controller=lambda children_address: UnitController(
+                OCIJobsWorkerProvisioner(config, max_units, children_address),
+                config.worker_config.per_worker_capabilities.capabilities,
+                config.worker_manager_config,
+            ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
         )

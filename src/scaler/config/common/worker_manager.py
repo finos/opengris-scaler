@@ -75,6 +75,16 @@ class WorkerManagerConfig(ConfigClass):
         ),
     )
 
+    liveness_file: Optional[str] = dataclasses.field(
+        default=None,
+        metadata=dict(
+            help=(
+                "path of a file that the worker manager touches every heartbeat interval, for a liveness probe: "
+                "a file that stops changing means the worker manager hangs"
+            )
+        ),
+    )
+
     children_address: Optional[AddressConfig] = dataclasses.field(
         default=None,
         metadata=dict(

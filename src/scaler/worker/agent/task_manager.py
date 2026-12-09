@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import enum
+import logging
 from typing import Callable, Dict, Optional
 
 from scaler.io.mixins import AsyncConnector
@@ -10,6 +11,8 @@ from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.mixins import Looper
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
 from scaler.worker.agent.mixins import ProcessorManager, TaskManager
+
+logger = logging.getLogger(__name__)
 
 
 class _TaskState(enum.Enum):
@@ -127,6 +130,12 @@ class VanillaTaskManager(Looper, TaskManager):
         self._processor_manager = processor_manager
 
     async def on_task_new(self, task: Task) -> None:
+        held = self._tasks.get(task.taskId)
+        if held is not None:
+            # a scheduler that declared this worker dead takes it back as a new one, and sends its tasks again
+            logger.warning(f"the scheduler sent task_id={task.taskId.hex()} again, keeping it ({held.state.name})")
+            return
+
         entry = self._tasks.add(task, self.__get_task_priority(task))
 
         await self.__suspend_if_priority_is_higher(entry)

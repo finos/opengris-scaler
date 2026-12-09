@@ -4,6 +4,7 @@ from typing import Dict, Optional, Tuple
 import psutil
 
 from scaler.config.common.security import SecurityConfig
+from scaler.config.constants import HEARTBEAT_ECHO_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import ProcessorStatus, Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
@@ -54,6 +55,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         self._processor_manager: ProcessorManager
 
         self._start_timestamp_nanoseconds = 0
+        self._first_sent_at_nanoseconds = 0  # the first heartbeat since the last echo: a heartbeat sent again keeps it
         self._latency_microseconds = 0
 
         self._object_storage_address: Optional[AddressConfig] = object_storage_address
@@ -79,8 +81,9 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
             # not handling echo if we didn't send out heartbeat
             return
 
-        self._latency_microseconds = int(((time.time_ns() - self._start_timestamp_nanoseconds) / 2) // 1_000)
+        self._latency_microseconds = int(((time.time_ns() - self._first_sent_at_nanoseconds) / 2) // 1_000)
         self._start_timestamp_nanoseconds = 0
+        self._first_sent_at_nanoseconds = 0
         self._timeout_manager.update_last_seen_time()
 
         if self._object_storage_address is None:
@@ -130,11 +133,14 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         # The manager judges liveness by these heartbeats, so they never wait on the scheduler's echo.
         await self._connector_manager.send(heartbeat, detached=True)
 
-        if self._start_timestamp_nanoseconds != 0:
+        echo_waited_seconds = (time.time_ns() - self._start_timestamp_nanoseconds) / 1e9
+        if self._start_timestamp_nanoseconds != 0 and echo_waited_seconds < HEARTBEAT_ECHO_TIMEOUT_SECONDS:
             return  # the scheduler has not echoed the last heartbeat yet
 
         await self._connector_external.send(heartbeat, detached=True)
         self._start_timestamp_nanoseconds = time.time_ns()
+        if self._first_sent_at_nanoseconds == 0:
+            self._first_sent_at_nanoseconds = self._start_timestamp_nanoseconds
 
     def get_object_storage_address(self) -> Optional[AddressConfig]:
         return self._object_storage_address

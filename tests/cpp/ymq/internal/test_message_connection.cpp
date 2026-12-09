@@ -21,6 +21,7 @@
 #include "scaler/ymq/address.h"
 #include "scaler/ymq/buffered_bytes.h"
 #include "scaler/ymq/bytes.h"
+#include "scaler/ymq/configuration.h"
 #include "scaler/ymq/internal/accept_server.h"
 #include "scaler/ymq/internal/connect_client.h"
 #include "scaler/ymq/internal/message_connection.h"
@@ -67,12 +68,14 @@ public:
             UV_EXIT_ON_ERROR(_server.accept(serverSocket));
             ASSERT_EQ(uv_fileno(reinterpret_cast<const uv_handle_t*>(&serverSocket.handle().native()), &_serverFd), 0);
 
-            _serverConnection.connect(scaler::ymq::internal::Client(std::move(serverSocket)));
+            _serverConnection.connect(
+                scaler::ymq::internal::Client(std::move(serverSocket)), scaler::ymq::tcpAcceptedKeepAliveDelaySeconds);
         }));
 
         UV_EXIT_ON_ERROR(
             _clientSocket.connect(serverAddress(), [this](std::expected<void, scaler::wrapper::uv::Error>) {
-                _clientConnection.connect(scaler::ymq::internal::Client(std::move(_clientSocket)));
+                _clientConnection.connect(
+                    scaler::ymq::internal::Client(std::move(_clientSocket)), scaler::ymq::tcpKeepAliveDelaySeconds);
             }));
     }
 
@@ -278,7 +281,7 @@ TEST_F(YMQMessageConnectionTest, UnexpectedDisconnect)
     // Reconnect the client with a new TCP socket
     scaler::wrapper::uv::TCPSocket socket = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPSocket::init(loop));
     UV_EXIT_ON_ERROR(socket.connect(connections.serverAddress(), [&](std::expected<void, scaler::wrapper::uv::Error>) {
-        client.connect(scaler::ymq::internal::Client(std::move(socket)));
+        client.connect(scaler::ymq::internal::Client(std::move(socket)), scaler::ymq::tcpKeepAliveDelaySeconds);
     }));
 
     // Wait again for identity exchange
@@ -443,12 +446,60 @@ TEST_F(YMQMessageConnectionTest, InvalidMagicString)
 
     UV_EXIT_ON_ERROR(clientSocket.connect(
         UV_EXIT_ON_ERROR(server.getSockName()), [&](std::expected<void, scaler::wrapper::uv::Error>) {
-            clientConnection.connect(scaler::ymq::internal::Client(std::move(clientSocket)));
+            clientConnection.connect(
+                scaler::ymq::internal::Client(std::move(clientSocket)), scaler::ymq::tcpKeepAliveDelaySeconds);
         }));
 
     // Wait until the message connection raise an abort event
 
     while (!aborted) {
+        loop.run(UV_RUN_ONCE);
+    }
+
+    ASSERT_FALSE(clientConnection.connected());
+}
+
+TEST_F(YMQMessageConnectionTest, IdentityMismatch)
+{
+    // Check a connection that expects another remote identity ends with IdentityMismatch, and reads nothing more
+
+    scaler::wrapper::uv::Loop loop = UV_EXIT_ON_ERROR(scaler::wrapper::uv::Loop::init());
+
+    scaler::wrapper::uv::TCPServer server = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPServer::init(loop));
+    const auto listenAddress              = scaler::ymq::Address::fromString("tcp://127.0.0.1:0").value();
+    UV_EXIT_ON_ERROR(server.bind(listenAddress.asTCP(), uv_tcp_flags(0)));
+
+    scaler::ymq::internal::MessageConnection serverConnection(
+        loop, "server-identity", std::nullopt, [](auto) {}, [](auto) {}, [](auto) {});
+
+    UV_EXIT_ON_ERROR(server.listen(16, [&](std::expected<void, scaler::wrapper::uv::Error>) {
+        scaler::wrapper::uv::TCPSocket serverSocket = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPSocket::init(loop));
+        UV_EXIT_ON_ERROR(server.accept(serverSocket));
+        serverConnection.connect(
+            scaler::ymq::internal::Client(std::move(serverSocket)), scaler::ymq::tcpAcceptedKeepAliveDelaySeconds);
+    }));
+
+    bool mismatched = false;
+
+    scaler::wrapper::uv::TCPSocket clientSocket = UV_EXIT_ON_ERROR(scaler::wrapper::uv::TCPSocket::init(loop));
+    scaler::ymq::internal::MessageConnection clientConnection(
+        loop,
+        "client-identity",
+        "another-identity",
+        [](auto) { FAIL() << "Unexpected identity callback"; },
+        [&](auto reason) {
+            ASSERT_EQ(reason, scaler::ymq::internal::MessageConnection::DisconnectReason::IdentityMismatch);
+            mismatched = true;
+        },
+        [](auto) { FAIL() << "Unexpected message callback"; });
+
+    UV_EXIT_ON_ERROR(clientSocket.connect(
+        UV_EXIT_ON_ERROR(server.getSockName()), [&](std::expected<void, scaler::wrapper::uv::Error>) {
+            clientConnection.connect(
+                scaler::ymq::internal::Client(std::move(clientSocket)), scaler::ymq::tcpKeepAliveDelaySeconds);
+        }));
+
+    while (!mismatched) {
         loop.run(UV_RUN_ONCE);
     }
 
@@ -504,7 +555,8 @@ TEST_F(YMQMessageConnectionTest, ConnectionLostUnderInFlightSend)
 
     UV_EXIT_ON_ERROR(clientSocket.connect(
         UV_EXIT_ON_ERROR(server.getSockName()), [&](std::expected<void, scaler::wrapper::uv::Error>) {
-            clientConnection.connect(scaler::ymq::internal::Client(std::move(clientSocket)));
+            clientConnection.connect(
+                scaler::ymq::internal::Client(std::move(clientSocket)), scaler::ymq::tcpKeepAliveDelaySeconds);
         }));
 
     while (!sendResult.has_value()) {
@@ -545,18 +597,21 @@ public:
         _server = scaler::ymq::internal::AcceptServer::init(
                       _loop,
                       listenAddress,
-                      [this](scaler::ymq::internal::Client client) { _serverConnection.connect(std::move(client)); })
+                      [this](scaler::ymq::internal::Client client) {
+                          _serverConnection.connect(std::move(client), scaler::ymq::tcpAcceptedKeepAliveDelaySeconds);
+                      })
                       .value();
 
         const auto serverAddress = scaler::ymq::Address::fromString(_server->address().toString().value()).value();
 
-        _connectClient = scaler::ymq::internal::ConnectClient::init(
-                             _loop,
-                             serverAddress,
-                             [this](std::expected<scaler::ymq::internal::Client, scaler::ymq::Error> client) {
-                                 _clientConnection.connect(std::move(client.value()));
-                             })
-                             .value();
+        _connectClient =
+            scaler::ymq::internal::ConnectClient::init(
+                _loop,
+                serverAddress,
+                [this](std::expected<scaler::ymq::internal::Client, scaler::ymq::Error> client) {
+                    _clientConnection.connect(std::move(client.value()), scaler::ymq::tcpKeepAliveDelaySeconds);
+                })
+                .value();
     }
 
     scaler::wrapper::uv::Loop& loop()
