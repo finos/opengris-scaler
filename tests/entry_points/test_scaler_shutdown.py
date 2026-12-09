@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Sequence, Set
 
 import psutil
 from typing_extensions import override
@@ -18,6 +18,39 @@ from tests.utility.utility import logging_test_name
 STARTUP_TIMEOUT_SECONDS = 60
 SHUTDOWN_TIMEOUT_SECONDS = 30
 DESCENDANT_EXIT_TIMEOUT_SECONDS = 15
+POLL_INTERVAL_SECONDS = 0.1
+
+LAUNCHER_ARGS = ("-m", "scaler.entry_points.scaler")
+
+# The launcher, with a SIGINT that Python drops: it only prints a KeyboardInterrupt raised inside a __del__.
+DROPPED_SIGINT_LAUNCHER_ARGS = (
+    "-c",
+    """
+import os
+import signal
+import sys
+
+import scaler.entry_points.scaler as launcher
+
+
+class DropsASigint:
+    def __del__(self):
+        os.kill(os.getpid(), signal.SIGINT)
+        for _ in range(1000):  # the SIGINT handler runs at a loop iteration, inside this __del__
+            pass
+
+
+def wait_for_ready_report(*args, **kwargs):
+    DropsASigint()
+    return original_wait_for_ready_report(*args, **kwargs)
+
+
+original_wait_for_ready_report = launcher.wait_for_ready_report
+launcher.wait_for_ready_report = wait_for_ready_report
+sys.argv = ["scaler", sys.argv[1]]
+launcher.main()
+""",
+)
 
 
 # the processes bind port 0 and log the ports they got
@@ -91,10 +124,10 @@ max_task_concurrency = 1
             self._kill_process_tree(self._process)
         self._temp_dir.cleanup()
 
-    def _start_scaler(self) -> subprocess.Popen[bytes]:
+    def _start_scaler(self, launcher_args: Sequence[str] = LAUNCHER_ARGS) -> subprocess.Popen[bytes]:
         with open(self._log_path, "wb") as log_file:
             self._process = subprocess.Popen(
-                [sys.executable, "-m", "scaler.entry_points.scaler", self._config_path],
+                [sys.executable, *launcher_args, self._config_path],
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,  # own process group: signals to the main process only
@@ -141,6 +174,26 @@ max_task_concurrency = 1
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return []
 
+    def _wait_for_first_child(self, process: subprocess.Popen[bytes]) -> None:
+        """Wait for the launcher's first child: Python can drop a SIGINT before the launcher installs its handler."""
+        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        while not self._descendants(process):
+            if process.poll() is not None:
+                self.fail(f"scaler exited before starting a child (code {process.returncode}):\n{self._read_log()}")
+            if time.monotonic() > deadline:
+                self.fail(f"scaler started no child within {STARTUP_TIMEOUT_SECONDS}s:\n{self._read_log()}")
+            time.sleep(POLL_INTERVAL_SECONDS)
+
+    def _descendants_until_exit(self, process: subprocess.Popen[bytes]) -> List[psutil.Process]:
+        """Every descendant seen until the process exits, or for at most SHUTDOWN_TIMEOUT_SECONDS."""
+        seen: Dict[int, psutil.Process] = {}
+        deadline = time.monotonic() + SHUTDOWN_TIMEOUT_SECONDS
+        while process.poll() is None and time.monotonic() < deadline:
+            for descendant in self._descendants(process):
+                seen.setdefault(descendant.pid, descendant)
+            time.sleep(POLL_INTERVAL_SECONDS)
+        return list(seen.values())
+
     def _assert_clean_exit(self, process: subprocess.Popen[bytes], descendants: List[psutil.Process]) -> None:
         try:
             process.wait(timeout=SHUTDOWN_TIMEOUT_SECONDS)
@@ -182,6 +235,15 @@ max_task_concurrency = 1
         process.send_signal(signal.SIGINT)
         self._assert_clean_exit(process, descendants)
 
+    def test_a_sigint_that_python_drops_still_stops_the_cluster(self) -> None:
+        """A SIGINT whose KeyboardInterrupt Python drops, as inside a __del__, still stops the whole cluster."""
+        process = self._start_scaler(DROPPED_SIGINT_LAUNCHER_ARGS)
+        descendants = self._descendants_until_exit(process)
+
+        self.assertIn("Exception ignored", self._read_log(), "the launcher did not drop a KeyboardInterrupt")
+        self.assertGreater(len(descendants), 0)
+        self._assert_clean_exit(process, descendants)
+
     def test_sigint_during_startup_does_not_hang(self) -> None:
         # sweep the delay: what decides the outcome is which YMQ callback is in flight when the interrupt
         # unwinds, and a single delay reproduces the deadlock most of the time but not every time
@@ -190,6 +252,7 @@ max_task_concurrency = 1
                 self.setUp()
                 try:
                     process = self._start_scaler()
+                    self._wait_for_first_child(process)
                     time.sleep(delay_seconds)
                     descendants = self._descendants(process)
 

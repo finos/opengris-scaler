@@ -13,6 +13,7 @@ import psutil
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.config_class import ConfigClass
+from scaler.config.constants import LAUNCHER_STOP_SIGNAL_CHECK_INTERVAL_SECONDS
 from scaler.config.section import GUI_SECTION, OBJECT_STORAGE_SERVER_SECTION, SCHEDULER_SECTION, WORKER_MANAGER_SECTION
 from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
@@ -234,14 +235,19 @@ def main() -> None:
             print(f"scaler: {error}", file=sys.stderr)
         sys.exit(1)
 
-    def _raise_keyboard_interrupt(*_args: object) -> None:
+    # Python drops a KeyboardInterrupt raised inside a __del__ or a weakref callback: the final wait reads this.
+    stop_signals: List[int] = []
+
+    def _record_and_raise_keyboard_interrupt(signal_number: int, _frame: object) -> None:
+        stop_signals.append(signal_number)
         raise KeyboardInterrupt
 
     # Route SIGTERM through the same orderly-teardown path as Ctrl-C; without this, `kill <pid>`
     # ends this process silently and leaks the whole cluster, with the scheduler and object
     # storage children keeping their ports bound. On Windows SIGTERM cannot be delivered
     # externally, registering the handler is harmless there.
-    signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
+    signal.signal(signal.SIGINT, _record_and_raise_keyboard_interrupt)
+    signal.signal(signal.SIGTERM, _record_and_raise_keyboard_interrupt)
 
     _spawn_process = multiprocessing.get_context("spawn").Process
     processes: List[multiprocessing.Process] = []
@@ -305,9 +311,12 @@ def main() -> None:
             gui_process.start()
 
         sentinel_to_process = {p.sentinel: p for p in processes}
-        done = multiprocessing.connection.wait(sentinel_to_process)
-        exited = sentinel_to_process[cast(int, done[0])]
-        exit_code = exited.exitcode or 0
+        while not stop_signals:
+            done = multiprocessing.connection.wait(sentinel_to_process, LAUNCHER_STOP_SIGNAL_CHECK_INTERVAL_SECONDS)
+            if done:
+                exited = sentinel_to_process[cast(int, done[0])]
+                exit_code = exited.exitcode or 0
+                break
     except KeyboardInterrupt:
         pass
     finally:
