@@ -2,6 +2,7 @@
 import logging
 import sys
 
+from scaler.config.section import OBJECT_STORAGE_SERVER_SECTION
 from scaler.config.section.object_storage_server import ObjectStorageServerConfig
 from scaler.object_storage.object_storage_server import ObjectStorageServer
 from scaler.utility.logging.utility import get_logger_info
@@ -9,7 +10,7 @@ from scaler.utility.process_bootstrap import bootstrap_process
 
 
 def main() -> None:
-    oss_config = ObjectStorageServerConfig.parse("Scaler Object Storage Server", "object_storage_server")
+    oss_config = ObjectStorageServerConfig.parse("Scaler Object Storage Server", OBJECT_STORAGE_SERVER_SECTION)
 
     bootstrap_process(
         oss_config.logging_config.paths,
