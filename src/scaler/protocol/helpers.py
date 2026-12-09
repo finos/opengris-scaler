@@ -3,11 +3,17 @@ from typing import Dict
 
 import bidict
 
+from scaler.config.constants import RESOURCE_CPU_MAX, RESOURCE_CPU_UNITS_PER_PERCENT
 from scaler.protocol import capnp
 from scaler.protocol.capnp import ObjectID as CapnpObjectID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
 
 OBJECT_ID_FORMAT = "!QQQQ"
+
+
+def to_capnp_cpu(cpu_percent: float) -> int:
+    """A psutil cpu_percent() reading as a Resource's cpu, clamped: one over a sub-millisecond interval can overflow."""
+    return min(max(int(cpu_percent * RESOURCE_CPU_UNITS_PER_PERCENT), 0), RESOURCE_CPU_MAX)
 
 
 def to_capnp_object_id(object_id: ScalerObjectID) -> CapnpObjectID:

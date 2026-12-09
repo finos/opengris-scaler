@@ -2,6 +2,7 @@ import psutil
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
 from scaler.protocol.capnp import InformationRequest, Resource, StateObject, StateScheduler
+from scaler.protocol.helpers import to_capnp_cpu
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import (
     ClientController,
@@ -80,7 +81,9 @@ class VanillaInformationController(InformationController, Looper):
         await self._monitor_binder.send(
             StateScheduler(
                 binder=self._binder.get_status(),
-                scheduler=Resource(cpu=int(self._process.cpu_percent() * 10), rss=get_process_memory(self._process)),
+                scheduler=Resource(
+                    cpu=to_capnp_cpu(self._process.cpu_percent()), rss=get_process_memory(self._process)
+                ),
                 rssFree=mem_available,
                 clientManager=self._client_controller.get_status(),
                 objectManager=self._object_controller.get_status(),
