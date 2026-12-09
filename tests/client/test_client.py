@@ -587,7 +587,6 @@ class TestClientPreload(unittest.TestCase):
                     per_worker_capabilities=WorkerCapabilities({}),
                     per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                     heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
-                    task_timeout_seconds=base_worker_config.task_timeout_seconds,
                     death_timeout_seconds=base_worker_config.death_timeout_seconds,
                     garbage_collect_interval_seconds=base_worker_config.garbage_collect_interval_seconds,
                     trim_memory_threshold_bytes=base_worker_config.trim_memory_threshold_bytes,

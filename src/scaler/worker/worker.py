@@ -63,7 +63,6 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         heartbeat_interval_seconds: int,
         garbage_collect_interval_seconds: int,
         trim_memory_threshold_bytes: int,
-        task_timeout_seconds: int,
         death_timeout_seconds: int,
         hard_processor_suspend: bool,
         logging_paths: Tuple[str, ...],
@@ -97,7 +96,6 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
-        self._task_timeout_seconds = task_timeout_seconds
         self._death_timeout_seconds = death_timeout_seconds
         self._hard_processor_suspend = hard_processor_suspend
 
@@ -225,9 +223,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         )
 
         self._profiling_manager = VanillaProfilingManager()
-        self._task_manager = VanillaTaskManager(
-            task_timeout_seconds=self._task_timeout_seconds, on_drained=self.__on_drained
-        )
+        self._task_manager = VanillaTaskManager(on_drained=self.__on_drained)
         self._timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
         )
@@ -372,28 +368,25 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
     async def __teardown(self) -> None:
         # Guarded with `is not None` throughout: this runs even when __initialize failed partway
         # through, so some of these may never have been created.
-        await self.__notify_of_exit()
+        # The scheduler re-dispatches our tasks on this notification instead of waiting out the heartbeat timeout.
+        await self.__send_exit_notification(self._connector_external, "scheduler")
 
         destroyables: List[Tuple[str, Callable[[], None]]] = []
         if self._connector_external is not None:
             destroyables.append(("connector_external", self._connector_external.destroy))
-        if self._connector_manager is not None:
-            destroyables.append(("connector_manager", self._connector_manager.destroy))
         if self._processor_manager is not None:
             destroyables.append(("processor_manager", lambda: self._processor_manager.destroy("quit")))
         if self._binder_internal is not None:
             destroyables.append(("binder_internal", self._binder_internal.destroy))
         if self._connector_storage is not None:
             destroyables.append(("connector_storage", self._connector_storage.destroy))
+        failed_to_destroy = self.__destroy_each(destroyables)
 
-        failed_to_destroy = []
-        for name, destroy in destroyables:
-            try:
-                destroy()
-            except Exception as e:
-                # One resource failing must not skip the ones after it, so keep going and report at the end.
-                logger.exception(f"{self.identity!r}: failed to destroy {name}: {e}")
-                failed_to_destroy.append(name)
+        # The manager reaps this process on this notification, so it goes last: on Windows the reap is
+        # TerminateProcess, which would orphan processors still running.
+        await self.__send_exit_notification(self._connector_manager, "manager")
+        if self._connector_manager is not None:
+            failed_to_destroy += self.__destroy_each([("connector_manager", self._connector_manager.destroy)])
 
         if (
             self._address_internal is not None
@@ -409,14 +402,17 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
     def __register_signal(self) -> None:
         install_async_shutdown_handler(self._loop, self.__destroy)
 
-    async def __notify_of_exit(self) -> None:
-        """Tell the scheduler and the manager this worker is leaving: the scheduler re-dispatches our tasks instead of
-        waiting out the heartbeat timeout, and the manager reaps this process at once. Runs on every exit path.
-        """
-        await asyncio.gather(
-            self.__send_exit_notification(self._connector_external, "scheduler"),
-            self.__send_exit_notification(self._connector_manager, "manager"),
-        )
+    def __destroy_each(self, destroyables: List[Tuple[str, Callable[[], None]]]) -> List[str]:
+        """Destroy each resource, and return the names of those that failed."""
+        failed_to_destroy = []
+        for name, destroy in destroyables:
+            try:
+                destroy()
+            except Exception as e:
+                # One resource failing must not skip the ones after it, so keep going and report at the end.
+                logger.exception(f"{self.identity!r}: failed to destroy {name}: {e}")
+                failed_to_destroy.append(name)
+        return failed_to_destroy
 
     async def __send_exit_notification(self, connector: Optional[AsyncConnector], peer: str) -> None:
         if connector is None:

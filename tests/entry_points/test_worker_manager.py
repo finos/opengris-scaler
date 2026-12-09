@@ -1,5 +1,7 @@
+import contextlib
 import dataclasses
 import importlib.util
+import io
 import unittest
 from typing import Optional
 from unittest.mock import mock_open, patch
@@ -1214,13 +1216,75 @@ worker_manager_id = "wm-2"
                 self.assertEqual(ctx.exception.code, 1)
 
     def test_unknown_type_exits(self) -> None:
-        """Unknown subcommand exits with code 1."""
-        with patch("sys.argv", ["scaler_worker_manager", "nonexistent"]):
+        """Unknown subcommand exits with argparse's usage error."""
+        with patch("sys.argv", ["scaler_worker_manager", "nonexistent"]), contextlib.redirect_stderr(io.StringIO()):
             from scaler.entry_points.worker_manager import main
 
             with self.assertRaises(SystemExit) as ctx:
                 main()
-            self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_type_is_the_first_argument(self) -> None:
+        """A type name given as the value of an option before the type does not choose the type."""
+        argv = ["scaler_worker_manager", "--worker-manager-id", "symphony", "baremetal_native", "tcp://127.0.0.1:6378"]
+        with (
+            patch("sys.argv", argv),
+            patch("scaler.entry_points.worker_manager.bootstrap_process") as mock_bootstrap,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            from scaler.entry_points.worker_manager import main
+
+            with self.assertRaises(SystemExit) as ctx:
+                main()
+
+        self.assertEqual(ctx.exception.code, 2)
+        mock_bootstrap.assert_not_called()
+
+    def test_unknown_keys_are_named(self) -> None:
+        toml_content = b"""
+[[worker_manager]]
+type = "baremetal_native"
+scheduler_address = "tcp://127.0.0.1:6378"
+worker_manager_id = "wm"
+max_task_concurency = 1
+
+[[worker_manager]]
+type = "symphony"
+unknown_to_the_native_worker_manager = 1
+"""
+        with (
+            patch("builtins.open", mock_open(read_data=toml_content)),
+            patch("sys.argv", ["scaler_worker_manager", "baremetal_native", "--config", "cfg.toml"]),
+            patch("scaler.entry_points.worker_manager.bootstrap_process"),
+            patch("scaler.entry_points.worker_manager.register_event_loop"),
+            patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager"),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            from scaler.entry_points.worker_manager import main
+
+            main()
+
+        self.assertEqual(
+            stderr.getvalue(),
+            "warning: ignoring unknown config key max_task_concurency in [worker_manager],"
+            " did you mean max_task_concurrency?\n",
+        )
+
+    def test_children_address_is_not_read_as_a_config_file(self) -> None:
+        """argparse reads a -ca that it does not know as -c with the value "a"."""
+        children_address = "tcp://127.0.0.1:6390"
+        with (
+            patch("sys.argv", [*_NATIVE_BASE_ARGS, "-ca", children_address]),
+            patch("scaler.entry_points.worker_manager.bootstrap_process"),
+            patch("scaler.entry_points.worker_manager.register_event_loop"),
+            patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager") as mock_manager,
+        ):
+            from scaler.entry_points.worker_manager import main
+
+            main()
+
+        (config,) = mock_manager.call_args.args
+        self.assertEqual(str(config.worker_manager_config.children_address), children_address)
 
     @unittest.skipUnless(importlib.util.find_spec("oci") is not None, "oci SDK not installed")
     def test_oci_hpc_subcommand_dispatches_worker_manager(self) -> None:

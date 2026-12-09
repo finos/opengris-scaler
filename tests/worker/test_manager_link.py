@@ -1,7 +1,8 @@
 import asyncio
 import unittest
-from typing import List
+from typing import List, Optional
 
+import psutil
 from typing_extensions import override
 
 from scaler import SchedulerClusterCombo
@@ -11,7 +12,6 @@ from scaler.config.defaults import (
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
     DEFAULT_PER_WORKER_QUEUE_SIZE,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig, SocketType
@@ -33,6 +33,8 @@ class _FakeManager:
     def __init__(self, address: AddressConfig) -> None:
         self.address = address
         self.received: List[str] = []
+        self.worker_pid: Optional[int] = None
+        self.children_at_disconnect: Optional[List[psutil.Process]] = None
         self.heartbeat = asyncio.Event()
         self.disconnected = asyncio.Event()
         self._backend = get_network_backend_from_env(io_threads=1)
@@ -58,6 +60,9 @@ class _FakeManager:
             await self._binder.send(source, WorkerHeartbeatEcho(), detached=True)
             self.heartbeat.set()
         elif isinstance(message, WorkerDisconnectNotification):
+            # a real manager reaps the worker on this message: on Windows with TerminateProcess, which orphans children
+            assert self.worker_pid is not None
+            self.children_at_disconnect = psutil.Process(self.worker_pid).children(recursive=True)
             self.disconnected.set()
 
 
@@ -74,7 +79,6 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
         heartbeat_interval_seconds=1,
         garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
         trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
-        task_timeout_seconds=DEFAULT_TASK_TIMEOUT_SECONDS,
         death_timeout_seconds=TIMEOUT_SECONDS,
         hard_processor_suspend=False,
         logging_paths=DEFAULT_LOGGING_PATHS,
@@ -92,6 +96,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
         logging_test_name(self)
 
     async def test_a_worker_heartbeats_its_manager_and_reports_its_exit(self) -> None:
+        """The worker heartbeats its manager, and reports its exit only once its processors have exited."""
         combo = SchedulerClusterCombo(n_workers=0)
         manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
         await manager.bind()  # the worker dials the address the manager bound
@@ -100,6 +105,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         try:
             worker.start()
+            manager.worker_pid = worker.pid
             await asyncio.wait_for(manager.heartbeat.wait(), TIMEOUT_SECONDS)
 
             # Closing the scheduler ends the worker through its teardown on every platform; terminate() would not on
@@ -107,6 +113,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             await loop.run_in_executor(None, combo.shutdown)
             await asyncio.wait_for(manager.disconnected.wait(), TIMEOUT_SECONDS)
             await loop.run_in_executor(None, worker.join, TIMEOUT_SECONDS)
+            self.assertEqual(manager.children_at_disconnect, [], "the worker reported its exit before its processors")
         finally:
             if worker.is_alive():
                 worker.kill()

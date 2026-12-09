@@ -22,4 +22,9 @@ class ClientDisconnectManager(DisconnectManager):
     async def on_client_shutdown_response(self, response: ClientShutdownResponse) -> None:
         await self._connector_internal.send(response, detached=True)
 
+        if not response.accepted:
+            # The client ends anyway: sent after its last heartbeat, this lets the scheduler drop it for good.
+            disconnect = ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect)
+            await self._connector_external.send(disconnect, detached=True)
+
         raise ClientQuitException("the client is disconnected")
