@@ -2,6 +2,7 @@ import unittest
 from typing import Optional
 from unittest.mock import patch
 
+from scaler.config.constants import NO_LIMIT
 from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.policies.utility import create_policies
@@ -58,6 +59,23 @@ class TestStaticScalingPolicy(unittest.TestCase):
     def test_a_named_count_is_capped_at_the_advertised_maximum(self) -> None:
         policy = StaticScalingPolicy(None, {WorkerManagerID(b"native"): 100})
         self.assertEqual(_desired_task_concurrency(policy, WorkerManagerID(b"native")), MAX_TASK_CONCURRENCY)
+
+    def test_a_manager_without_a_limit_gets_the_count(self) -> None:
+        """An advertised NO_LIMIT does not cap a count."""
+        policy = StaticScalingPolicy(3, {WorkerManagerID(b"native"): 5})
+        self.assertEqual(_desired_task_concurrency(policy, WorkerManagerID(b"other"), max_task_concurrency=NO_LIMIT), 3)
+        self.assertEqual(
+            _desired_task_concurrency(policy, WorkerManagerID(b"native"), max_task_concurrency=NO_LIMIT), 5
+        )
+
+    def test_a_manager_without_a_limit_needs_a_count(self) -> None:
+        """With no count there is no finite number of workers to ask an unlimited manager for."""
+        policy = StaticScalingPolicy(None, {WorkerManagerID(b"native"): 3})
+        with self.assertRaises(ValueError):
+            _desired_task_concurrency(policy, WorkerManagerID(b"other"), max_task_concurrency=NO_LIMIT)
+        self.assertEqual(
+            _desired_task_concurrency(policy, WorkerManagerID(b"native"), max_task_concurrency=NO_LIMIT), 3
+        )
 
 
 class TestScalingPolicyArgument(unittest.TestCase):
