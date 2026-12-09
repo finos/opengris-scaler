@@ -38,6 +38,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.config.types.worker import WorkerCapabilities
 from scaler.protocol.capnp import (
     Resource,
+    ScalingManagerStatus,
     Task,
     UnitCounts,
     WorkerHeartbeat,
@@ -486,9 +487,8 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
             with self.subTest(advertised_max=advertised_max):
                 binder.send.reset_mock()
                 holder = controller._managers.get(manager_id)
-                await controller.on_heartbeat(
-                    b"mgr-src", _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
-                )
+                heartbeat = _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
+                await controller.on_heartbeat(b"mgr-src", WorkerManagerHeartbeat.from_bytes(heartbeat.to_bytes()))
 
                 if holder is not None:
                     self.assertIs(controller._managers[manager_id], holder)
@@ -504,7 +504,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
                     if isinstance(call.args[1], WorkerManagerCommand)
                 ]
                 (request,) = command.setDesiredTaskConcurrencyRequests
-                (detail,) = controller.get_status().workerManagerDetails
+                (detail,) = ScalingManagerStatus.from_bytes(controller.get_status().to_bytes()).workerManagerDetails
                 self.assertEqual(detail.workerManagerID, manager_id)
                 self.assertEqual((request.taskConcurrency, detail.maxTaskConcurrency), (desired, advertised_max))
 

@@ -110,6 +110,9 @@ The ``scaling`` option controls how worker capacity grows or shrinks.
 
   * Requests a fixed task concurrency from each worker manager, whatever the load.
   * ``static`` requests the maximum task concurrency each worker manager advertises.
+
+    * A worker manager started with ``--max-task-concurrency -1`` advertises no maximum, and the scheduler will raise an error.
+
   * ``static:N`` requests ``N``, capped at that maximum. ``static:0`` stops every worker.
   * ``static[<counts>]`` requests a count per worker manager, see `Static counts`_.
   * Only ``static`` takes an argument.
