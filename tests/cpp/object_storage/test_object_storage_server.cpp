@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -122,6 +123,7 @@ protected:
 
     std::string serverPort;
     std::thread serverThread;
+    std::atomic<bool> stopRequested {false};  // the server polls it: destroying its socket would race its loop
 
     inline static std::shared_ptr<IOContext> ioContext;
     static void SetUpTestSuite()
@@ -146,7 +148,7 @@ protected:
                 "INFO",
                 "%(levelname)s: %(message)s",
                 {"/dev/stdout"},
-                [] { return true; },
+                [this] { return !stopRequested; },
                 std::nullopt,
                 [&boundPort](const scaler::ymq::Address& address) { boundPort.set_value(address.asTCP().port()); });
         });
@@ -156,7 +158,7 @@ protected:
 
     void TearDown() override
     {
-        server->shutdown();
+        stopRequested = true;
         if (serverThread.joinable()) {
             serverThread.join();
         }
@@ -838,6 +840,8 @@ TEST_F(ObjectStorageServerTest, TestInfoGetTotalRequest)
     };
 
     sendWaitingGet({8, 8, 8, 8});
+    // The server starts this wait when it handles the GET, which its answer to the next request proves.
+    testInfoGetTotalRequest(*waitingClient, 1, 1, payloadContent.size(), 1, 1);
     std::this_thread::sleep_for(std::chrono::seconds {olderWaitSeconds});
     sendWaitingGet({9, 9, 9, 9});
 
@@ -872,6 +876,7 @@ protected:
     std::unique_ptr<scaler::object_storage::ObjectStorageServer> server;
     std::string serverPort;
     std::thread serverThread;
+    std::atomic<bool> stopRequested {false};  // the server polls it: destroying its socket would race its loop
     std::shared_ptr<IOContext> ioContext;
 
     void SetUp() override
@@ -895,7 +900,7 @@ protected:
                 "INFO",
                 "%(levelname)s: %(message)s",
                 {log_filepath.string()},
-                [] { return true; },
+                [this] { return !stopRequested; },
                 std::nullopt,
                 [&boundPort](const scaler::ymq::Address& address) { boundPort.set_value(address.asTCP().port()); });
         });
@@ -904,7 +909,7 @@ protected:
 
     void TearDown() override
     {
-        server->shutdown();
+        stopRequested = true;
         if (serverThread.joinable()) {
             serverThread.join();
         }
