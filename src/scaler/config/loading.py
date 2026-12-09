@@ -37,6 +37,8 @@ def _warn_about_unknown_keys(section: str, section_data: Dict[str, Any], cls: ty
         name = key.replace("-", "_")
         if name in nested_classes and isinstance(value, dict):
             _warn_about_unknown_keys(f"{section}.{key}", value, nested_classes[name])
+        elif name in nested_classes:
+            _print_warning(f"ignoring config key {key} in [{section}], which must be a table")
         elif name not in key_to_dest:
             _print_warning(f"ignoring unknown config key {key} in [{section}]{_suggest(name, key_to_dest)}")
 

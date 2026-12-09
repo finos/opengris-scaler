@@ -214,6 +214,25 @@ class TestConfigClass(unittest.TestCase):
             ],
         )
 
+    def test_a_table_given_a_value_is_named(self) -> None:
+        """A plain value where a table belongs is ignored, so the warning says that it must be a table."""
+        config_file = b"""
+            [scheduler]
+            bind-address = "tcp://127.0.0.1:1"
+            object_storage_address = "tcp://127.0.0.1:2"
+            logging_config = "debug"
+            """
+        with (
+            patch("sys.argv", ["scaler_scheduler", "--config", "file"]),
+            patch("builtins.open", mock_open(read_data=config_file)),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            SchedulerConfig.parse("scaler_scheduler", "scheduler")
+
+        self.assertEqual(
+            stderr.getvalue(), "warning: ignoring config key logging_config in [scheduler], which must be a table\n"
+        )
+
     @patch("sys.argv", ["script", "--outer", "0", "--inner", "1"])
     def test_config_class_field(self) -> None:
         @dataclasses.dataclass
