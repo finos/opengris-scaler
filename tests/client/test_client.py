@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import logging
 import multiprocessing
@@ -5,12 +6,14 @@ import os
 import random
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from multiprocessing.context import SpawnProcess
-from typing import List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple, Type
 
+import numpy as np
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
@@ -23,9 +26,13 @@ from scaler.utility.exceptions import DisconnectedError, MissingObjects, Process
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
+from scaler.utility.network_util import get_hostname
 from scaler.worker.preload import PreloadSpecError, _parse_preload_spec, execute_preload
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
 from tests.utility.utility import logging_test_name
+
+RESULT_TIMEOUT_SECONDS = 60
+DISCONNECT_TIMEOUT_SECONDS = 10
 
 
 def noop(sec: int) -> int:
@@ -114,6 +121,67 @@ class TestClient(unittest.TestCase):
                 results = client.map(noop, tasks)
 
             self.assertEqual(results, tasks)
+
+    def test_client_gets_the_exception_of_the_task(self) -> None:
+        """As with ProcessPoolExecutor, also when the client defines the class or when it is not an `Exception`."""
+
+        class LocallyDefinedError(Exception):
+            pass
+
+        def fail(error_type: Type[BaseException]) -> NoReturn:
+            raise error_type("boom")
+
+        with Client(self.address) as client:
+            for error_type in (LocallyDefinedError, asyncio.CancelledError):
+                with self.subTest(error_type=error_type.__name__):
+                    error = client.submit(fail, error_type).exception(timeout=RESULT_TIMEOUT_SECONDS)
+                    self.assertIsInstance(error, error_type)
+                    self.assertEqual(str(error), "boom")
+
+    def test_a_value_that_cannot_be_sent_raises_at_the_call(self) -> None:
+        """A capability or keyword name that the protocol cannot carry raises in the call, and the client goes on."""
+        unsendable = (
+            ({"memory": 4e9}, TypeError),
+            ({"gpu": "1"}, TypeError),
+            ({1: 1}, TypeError),
+            ({"gpu": 2**64}, OverflowError),
+        )
+        with Client(self.address) as client:
+            for capabilities, error in unsendable:
+                with self.subTest(capabilities=capabilities), self.assertRaises(error):
+                    client.submit_verbose(round, (1.5,), {}, capabilities=capabilities)  # type: ignore[arg-type]
+
+            with self.assertRaises(TypeError):
+                client.submit_verbose(round, (1.5,), {1: 0})  # type: ignore[dict-item]
+
+            self.assertEqual(client.submit(round, 1.5).result(), 2)
+
+    def test_a_map_that_cannot_serialize_an_item(self) -> None:
+        """A map() that cannot serialize an item raises, and leaves no future that would block the disconnect."""
+        client = Client(self.address)
+        with self.assertRaises(TypeError):
+            client.map(abs, [1, 2, threading.Lock()])
+
+        disconnect = threading.Thread(target=client.disconnect, daemon=True)
+        disconnect.start()
+        disconnect.join(timeout=DISCONNECT_TIMEOUT_SECONDS)
+        self.assertFalse(disconnect.is_alive())
+
+    def test_several_threads_submit(self) -> None:
+        """Threads that submit through one client at the same time all get their results, as with an Executor."""
+        n_threads, n_tasks = 8, 200
+
+        with Client(self.address) as client, ThreadPoolExecutor(n_threads) as threads:
+
+            def submit_all(thread_i: int) -> List[int]:
+                futures = [client.submit(noop, thread_i * n_tasks + task_i) for task_i in range(n_tasks)]
+                return [future.result(timeout=RESULT_TIMEOUT_SECONDS) for future in futures]
+
+            results = list(threads.map(submit_all, range(n_threads)))
+
+        self.assertEqual(
+            [result for thread_results in results for result in thread_results], list(range(n_threads * n_tasks))
+        )
 
     def test_noop_cancel(self) -> None:
         with Client(self.address) as client:
@@ -213,14 +281,38 @@ class TestClient(unittest.TestCase):
             with ScopedLogger("test partial function"):
                 self.assertEqual(client.submit(functools.partial(func_args, 5, 6), 1, 2).result(), (5, 6, 1, 2))
 
-            with ScopedLogger("test insufficient arguments"), self.assertRaises(TypeError):
-                client.submit(func_args, 1)
+            with ScopedLogger("test keyword only arguments"):
+                self.assertEqual(client.submit(func_args2, 1, c=4, b=2, d=6).result(), (1, 2, 4, 6))
 
-            with ScopedLogger("test not allow keyword only arguments even assigned"), self.assertRaises(TypeError):
-                client.submit(func_args2, 1, c=4, b=2, d=6).result()
+    def test_submit_passes_arguments_as_given(self) -> None:
+        """submit(fn, *args, **kwargs) returns what fn(*args, **kwargs) returns."""
 
-            with ScopedLogger("test not allow keyword only arguments"), self.assertRaises(TypeError):
-                client.submit(func_args2, a=3, b=4).result()
+        def variadic(*args: Any, **kwargs: Any) -> Tuple[Tuple[Any, ...], Dict[str, Any]]:
+            return args, kwargs
+
+        calls: List[Tuple[Callable[..., Any], Tuple[Any, ...], Dict[str, Any]]] = [
+            (variadic, (1, 2), {"fn": 3, "self": 4}),
+            (sorted, ([1, 3, 2],), {"reverse": True}),
+            (int, ("ff",), {"base": 16}),  # inspect.signature() cannot read this builtin on every Python version
+        ]
+        with Client(self.address) as client:
+            for fn, args, kwargs in calls:
+                with self.subTest(fn=fn.__name__):
+                    self.assertEqual(client.submit(fn, *args, **kwargs).result(), fn(*args, **kwargs))
+
+    def test_arguments_that_do_not_fit_fail_the_task(self) -> None:
+        """As with an Executor, submit() returns a future whatever the arguments, and result() raises the TypeError."""
+
+        def func(a: int, b: int = 0) -> int:
+            return a + b
+
+        calls: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = [((), {}), ((1, 2), {"b": 3}), ((1, 2), {"typo": 3})]
+        with Client(self.address) as client:
+            for args, kwargs in calls:
+                with self.subTest(args=args, kwargs=kwargs):
+                    future = client.submit(func, *args, **kwargs)
+                    with self.assertRaises(TypeError):
+                        future.result()
 
     def test_map(self) -> None:
         def func(x: int, y: int) -> int:
@@ -229,6 +321,27 @@ class TestClient(unittest.TestCase):
         with Client(self.address) as client:
             result = client.starmap(func, [(1, 2), (3, 4), (5, 6), (7, 8)])
             self.assertEqual(result, [2, 12, 30, 56])
+
+    def test_map_of_nothing(self) -> None:
+        """map() and starmap() of an empty iterable return an empty list."""
+        with Client(self.address) as client:
+            self.assertEqual(client.map(noop, []), [])
+            self.assertEqual(client.starmap(noop, []), [])
+
+    def test_failing_map_cancels_its_other_tasks(self) -> None:
+        """As with Executor.map(), a failed map() leaves its workers free and its client connected."""
+        long_task_seconds = 60
+
+        def fail_or_sleep(sec: int) -> None:
+            if sec == 0:
+                raise ValueError("this task fails at once")
+            time.sleep(sec)
+
+        with Client(self.address) as client:
+            with self.assertRaises(ValueError):
+                client.map(fail_or_sleep, [0, *([long_task_seconds] * self._workers * 2)])
+
+            self.assertEqual(client.submit(noop, 1).result(timeout=long_task_seconds / 2), 1)
 
     def test_more_tasks(self) -> None:
         def func(a: int) -> int:
@@ -262,12 +375,89 @@ class TestClient(unittest.TestCase):
             with self.assertRaises(ProcessorDiedError):
                 client.submit(func).result()
 
+    def test_an_error_names_the_worker_that_it_comes_from(self) -> None:
+        """Also when the task's process died, which is all that a worker of another Python version may leave."""
+
+        def die() -> None:
+            os._exit(1)
+
+        with Client(self.address) as client:
+            for error in [client.submit(int, "x").exception(), client.submit(die).exception()]:
+                assert error is not None
+                with self.subTest(type(error).__name__):
+                    self.assertEqual(getattr(error, "worker_info").host, get_hostname())
+                    self.assertTrue(error.__notes__[-1].startswith(f"Worker host {get_hostname()}, Python"))
+
     def test_non_hashable_client(self) -> None:
         def func(a: List[int]) -> List[int]:
             return a * 2
 
         with Client(self.address) as client:
             client.submit(func, [1, 2, 3, 4, 5])
+
+    def test_each_call_sends_its_function_and_arguments_as_they_are(self) -> None:
+        """As with ProcessPoolExecutor, a change between two calls reaches the second one."""
+
+        class Counter:
+            count = 1
+
+            def __call__(self) -> int:
+                return self.count
+
+        array = np.zeros(3)
+        counter = Counter()
+        numbers = [1]
+        add_up = functools.partial(sum, numbers)
+
+        with Client(self.address) as client:
+            futures = [client.submit(np.max, array), client.submit(counter), client.submit(add_up)]
+            array[0] = 7
+            counter.count = 2
+            numbers.append(5)
+            futures += [client.submit(np.max, array), client.submit(counter), client.submit(add_up)]
+
+            self.assertEqual([future.result() for future in futures], [0, 1, 1, 7, 2, 6])
+
+    def test_tasks_do_not_share_their_arguments(self) -> None:
+        """As with ProcessPoolExecutor, what a task changes in an argument stays in that task."""
+
+        def append(items: List[int], item: int) -> List[int]:
+            items.append(item)
+            return items
+
+        numbers = range(self._workers * 3)  # enough for a worker to run several of them
+        changed_once = [[number] for number in numbers]
+        items: List[int] = []
+        graph: Dict[str, Any] = {"items": items, **{str(number): number for number in numbers}}
+        graph.update({f"append {number}": (append, "items", str(number)) for number in numbers})
+
+        with Client(self.address) as client:
+            self.assertEqual(client.map(append, [items] * len(numbers), numbers), changed_once)
+            self.assertEqual(client.map(append, [[] for _ in numbers], numbers), changed_once)
+            self.assertEqual(list(client.get(graph, [f"append {number}" for number in numbers]).values()), changed_once)
+
+    def test_tasks_of_a_processor_share_a_sent_object(self) -> None:
+        """A reference saves deserializing a large object for every task."""
+
+        def count_calls(calls: List[None]) -> Tuple[int, int]:
+            calls.append(None)
+            return os.getpid(), len(calls)
+
+        with Client(self.address) as client:
+            counts = client.map(count_calls, [client.send_object([])] * self._workers * 3)
+
+        self.assertEqual(len(set(counts)), len(counts))
+
+    def test_tasks_of_a_processor_share_a_client(self) -> None:
+        """A nested task would otherwise wait for a new connection."""
+
+        def get_identity(client: Client) -> Tuple[int, bytes]:
+            return os.getpid(), client.identity
+
+        with Client(self.address) as client:
+            identities = client.map(get_identity, [client] * self._workers * 3)
+
+        self.assertEqual(len(set(identities)), len({pid for pid, _ in identities}))
 
     def test_send_object(self) -> None:
         def func(a: str) -> int:
@@ -289,6 +479,7 @@ class TestClient(unittest.TestCase):
 
             fut = client.submit(add, ref, [6])
             self.assertEqual(fut.result(), [1, 2, 3, 4, 5, 6])
+            self.assertEqual(client.submit(add, b=ref, a=[0]).result(), [0, 1, 2, 3, 4, 5])
 
     @unittest.skipIf(
         sys.platform == "win32",
@@ -305,8 +496,11 @@ class TestClient(unittest.TestCase):
 
             time.sleep(5)
 
-            with self.assertRaises((TimeoutError, DisconnectedError)):
+            with self.assertRaises(DisconnectedError):
                 future.result()
+
+            with self.assertRaises(DisconnectedError):
+                client.submit(noop, 10)
 
     def test_responsiveness(self) -> None:
         MAX_DELAY_SECONDS = 0.3

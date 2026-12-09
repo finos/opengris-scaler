@@ -31,7 +31,6 @@ _SEND_FAIL_TIMEOUT_SECONDS = 5.0
 
 # Peer bytes that make a YMQ socket abort the connection itself, so the abort cancels the in-flight write on every OS.
 # A reset is not enough: the OS can fail the write first, which reports success (see MessageConnection::onWriteDone).
-_INVALID_MAGIC_STRING = b"HTTP/1.1 200 OK\n"
 _UNALLOCATABLE_FRAME_HEADER = struct.pack("<Q", 2**64 - 1)  # no buffer holds a frame this long
 
 
@@ -73,7 +72,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
             with peer:
                 payload = b"x" * _STALLED_SEND_BYTES
                 sends = [asyncio.ensure_future(connector.send_message(Bytes(payload))) for _ in range(_STALLED_SENDS)]
-                await self._assert_abort_raises_connection_lost(peer, _INVALID_MAGIC_STRING, sends)
+                await self._assert_abort_raises_connection_lost(peer, MAGIC_STRING + _UNALLOCATABLE_FRAME_HEADER, sends)
 
             # the connector was not stopped: it reconnects, and the next send arrives
             new_peer, _ = await asyncio.get_running_loop().run_in_executor(None, listener.accept)

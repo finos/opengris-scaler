@@ -45,21 +45,21 @@ class TestProfiling(unittest.TestCase):
         assert task_time > 0
 
     def test_future_incomplete(self) -> None:
-        fut = self.client.submit(dummy, 1, profiling=True)
+        fut = self.client.submit(dummy, 1)
 
         # Raises error because future is not done
         with self.assertRaises(ValueError):
             _ = fut.profiling_info().duration_s
 
     def test_cpu_time_busy(self) -> None:
-        fut = self.client.submit(busy_dummy, 1, profiling=True)
+        fut = self.client.submit(busy_dummy, 1)
         fut.result()
 
         cpu_time = fut.profiling_info().cpu_time_s
         assert cpu_time > 0
 
     def test_cpu_time_sleep(self) -> None:
-        fut = self.client.submit(dummy, 1, profiling=True)
+        fut = self.client.submit(dummy, 1)
         fut.result()
 
         cpu_time = fut.profiling_info().cpu_time_s

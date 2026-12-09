@@ -6,6 +6,7 @@ Scaler Client
 
    scaler_client/client_submit_tasks
    scaler_client/client_mapping_tasks
+   scaler_client/errors
    scaler_client/graph_task
    scaler_client/nested_task
    scaler_client/nested_graph_task

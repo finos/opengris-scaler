@@ -6,7 +6,6 @@ import cloudpickle
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
-from scaler.client.future import ScalerFuture
 from scaler.client.serializer.mixins import Serializer
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
@@ -87,7 +86,7 @@ class TestClientHeartbeat(unittest.TestCase):
 
             # Registering a callback forces the result object to be deserialized as soon as the task finishes, on the
             # agent's event loop.
-            future: ScalerFuture = client.submit(slow_task, SlowObject())
+            future = client.submit(slow_task, SlowObject())
             future.add_done_callback(lambda _: None)
 
             self.assertIsInstance(future.result(timeout=RESULT_TIMEOUT_SECONDS), SlowObject)

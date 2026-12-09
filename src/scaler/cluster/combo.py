@@ -58,6 +58,7 @@ class SchedulerClusterCombo:
     def __init__(
         self,
         n_workers: int,
+        *,
         address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,

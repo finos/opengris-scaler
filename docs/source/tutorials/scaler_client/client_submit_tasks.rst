@@ -4,6 +4,12 @@ Client Submit Tasks
 Use :py:func:`~Client.submit()` for one task (function + arguments).
 Call ``result()`` to retrieve the value.
 
+``submit(fn, *args, **kwargs)`` runs ``fn(*args, **kwargs)`` on a worker, as ``concurrent.futures.Executor.submit()`` does.
+When the arguments do not fit the function, ``result()`` raises the ``TypeError``.
+
+Read the results before the client disconnects, which the end of a ``with Client(...)`` block does.
+Unfinished tasks are cancelled then, and a result that ``result()`` did not fetch yet is lost.
+
 .. literalinclude:: ../../../../examples/simple_client.py
    :language: python
 
@@ -19,45 +25,30 @@ Use ``submit`` when you need one-off calls or per-task argument differences.
 Reusing the same object across tasks
 ------------------------------------
 
-When the same Python object is passed to several tasks, Scaler serializes and uploads it only once
-and reuses that upload for every task that references it -- whether the tasks come from a single
-:py:func:`~Client.map()` / :py:func:`~Client.get()` call or from many separate
-:py:func:`~Client.submit()` calls. This happens automatically; no code change is required.
+Each call sends its function and arguments as they are at that moment, as ``ProcessPoolExecutor`` does.
+A change between two calls reaches the tasks of the second one, also a change to what the function is bound to.
 
-Two layers cooperate here. A client-side cache keyed by object identity (``id(obj)``) avoids
-re-serializing the same object, and object IDs are *content-addressed* (derived from the serialized
-bytes), so the upload itself is skipped whenever the server already holds identical content.
+Every task gets its own copy of an argument, so it can change the argument without another task seeing it.
+The tasks that run on the same processor share the function, with everything it is bound to, and a client argument.
 
-There is one caveat: if you **mutate an object in place** and submit it again, the identity cache
-returns the pre-mutation snapshot and the task receives the stale bytes. Pass ``reserialize=True`` to
-re-serialize that call's arguments and refresh the cache:
+What the client saves:
 
-.. code:: python
+* One :py:func:`~Client.map()`, :py:func:`~Client.starmap()` or :py:func:`~Client.get()` call serializes an object once, however many of its tasks use it.
+* Equal bytes are uploaded once, also when they come from different calls or objects.
 
-    data = load_dataframe()
-    client.submit_verbose(train, (data,), {})                    # serialized, uploaded, cached
-
-    data.drop(columns=["unused"], inplace=True)                  # mutated in place
-    client.submit_verbose(train, (data,), {}, reserialize=True)  # re-serialized and re-uploaded
-
-Because IDs are content-addressed, ``reserialize`` re-serializes the call's arguments but only
-re-uploads the ones whose content actually changed -- passing it for an object that turned out not to
-have changed costs a re-serialization, not a re-upload.
-
-``reserialize`` is available on :py:func:`~Client.submit_verbose()`, :py:func:`~Client.map()`,
-:py:func:`~Client.starmap()` and :py:func:`~Client.get()`. :py:func:`~Client.submit()` forwards its
-keyword arguments to your function, so use :py:func:`~Client.submit_verbose()` when you need the
-flag. It affects only the objects in that one call; every other cached object is untouched.
+Each :py:func:`~Client.submit()` call serializes its function and arguments again, which takes about 0.3 s for 100 MB.
+That includes a large global of your script that the function reads.
 
 Sending a heavy object explicitly
 ---------------------------------
 
-Because reuse is deduplicated automatically (above), you rarely need to send objects by hand.
-:py:func:`~Client.send_object()` still helps in one case: it serializes a large payload **once** and
-returns a lightweight reference, avoiding the per-call re-serialization that the automatic cache
-cannot skip for non-weakref-able built-ins (``bytes``, ``str``, ``list``, ``dict``, ``tuple``) reused
-across many separate :py:func:`~Client.submit()` calls. It is also an explicit handle you can pass
-wherever a positional argument is expected.
+Use :py:func:`~Client.send_object()` for a large object that many tasks only read.
+It returns a lightweight reference that you can pass wherever an argument is expected, and saves:
+
+* **Deserialization**: each processor deserializes the object once, and its tasks share it.
+  A plain argument is deserialized for every task.
+* **Serialization**: the client serializes the object once.
+  A plain argument is serialized again for every :py:func:`~Client.submit()` call.
 
 .. testcode:: python
 
@@ -90,15 +81,18 @@ wherever a positional argument is expected.
 Notes for :py:func:`~Client.send_object()`:
 
 * The payload is serialized and uploaded once; each task then carries only a small reference.
-* Unlike passing the object directly, the reference is not re-serialized per task.
-* The returned reference must be passed as a positional function argument.
+* Do not change the object in a task: the next task on the same processor would see the change.
+* Pass the returned reference as a function argument of its own, positional or by keyword.
 * Do not nest object references inside other containers (for example lists or dicts).
 
 Task profiling
 --------------
 
-To measure per-task runtime and memory, enable profiling when submitting the task.
-Task profiling values are available after the task completes.
+Once a task completes, ``profiling_info()`` of its future says what it used:
+
+* ``duration_s``: the runtime in seconds.
+* ``cpu_time_s``: the CPU time in seconds.
+* ``memory_peak``: the memory growth in bytes. It is sampled every second, so a short task can show 0.
 
 .. code:: python
 
@@ -110,13 +104,8 @@ Task profiling values are available after the task completes.
 
 
     client = Client(address="tcp://127.0.0.1:2345")
-    fut = client.submit(calculate, 1, profiling=True)
+    future = client.submit(calculate, 1)
+    future.result()
 
-    # Ensure task execution is complete
-    fut.result()
-
-    # Runtime in microseconds
-    fut.profiling_info().duration_us
-
-    # Peak task memory usage in bytes (sampled periodically)
-    fut.profiling_info().peak_memory
+    info = future.profiling_info()
+    print(info.duration_s, info.cpu_time_s, info.memory_peak)

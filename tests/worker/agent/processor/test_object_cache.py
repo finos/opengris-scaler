@@ -3,8 +3,10 @@ import unittest
 from typing import Any
 from unittest.mock import Mock
 
+import cloudpickle
 from typing_extensions import override
 
+from scaler.client.serializer.default import DefaultSerializer
 from scaler.client.serializer.mixins import Serializer
 from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
 from scaler.utility.exceptions import DeserializeObjectError
@@ -57,11 +59,35 @@ class ObjectCacheDeserializeFailureTest(unittest.TestCase):
         self.assertIn("ModuleNotFoundError", str(ctx.exception))
         self.assertIn("numpy", str(ctx.exception))
 
+    def test_copy_object_raises_deserialize_error(self) -> None:
+        self.serializer.deserialize.side_effect = ModuleNotFoundError("No module named 'numpy'")
+        self.cache.add_payload(self.object_id, b"payload-bytes")
+
+        with self.assertRaises(DeserializeObjectError) as ctx:
+            self.cache.copy_object(self.client, self.object_id)
+        self.assertIn("ModuleNotFoundError", str(ctx.exception))
+
     def test_get_object_after_successful_deserialize_returns_value(self) -> None:
         self.serializer.deserialize.return_value = {"hello": "world"}
         self.cache.add_object(self.client, self.object_id, b"payload-bytes")
 
         self.assertEqual(self.cache.get_object(self.object_id), {"hello": "world"})
+
+
+class ObjectCacheSerializerTest(unittest.TestCase):
+    def test_has_the_serializer_until_it_is_deleted(self) -> None:
+        """The processor downloads what the cache does not have, for every task."""
+        client = ClientID(b"Client|test")
+        serializer_id = ObjectID.generate_serializer_object_id(client)
+        cache = _make_cache()
+        self.assertFalse(cache.has_object(serializer_id))
+
+        cache.add_object(client, serializer_id, cloudpickle.dumps(DefaultSerializer()))
+        self.assertTrue(cache.has_object(serializer_id))
+        self.assertEqual(cache.deserialize(client, cache.serialize(client, "value")), "value")
+
+        cache.del_object(serializer_id)
+        self.assertFalse(cache.has_object(serializer_id))
 
 
 class ObjectCacheMemoryTrimTest(unittest.TestCase):

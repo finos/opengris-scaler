@@ -3,8 +3,10 @@ import unittest
 from typing import Any, List, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
+import cloudpickle
 from typing_extensions import override
 
+from scaler.client.serializer.default import DefaultSerializer
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import (
     ObjectInstruction,
@@ -246,6 +248,38 @@ class TestTaskManagerOnObjectInstruction(_TaskManagerTestCase):
         )
         with self.assertLogs("scaler", level="ERROR"):
             await self.tm.on_object_instruction(instruction)
+
+
+class TestLoadTaskInputs(_TaskManagerTestCase):
+    async def test_keyword_arguments_are_bound_to_the_function(self) -> None:
+        """The backends pass positional arguments only, so the function they get already holds the keyword ones."""
+        client_id = ClientID.generate_client_id()
+        function_id, numbers_id, reverse_id = (ObjectID.generate_object_id(client_id) for _ in range(3))
+        stored_objects = {
+            ObjectID.generate_serializer_object_id(client_id): cloudpickle.dumps(DefaultSerializer()),
+            function_id: cloudpickle.dumps(sorted),
+            numbers_id: cloudpickle.dumps([1, 3, 2]),
+            reverse_id: cloudpickle.dumps(True),
+        }
+        self.connector_storage.get_object.side_effect = stored_objects.__getitem__
+
+        object_id_type = Task.Argument.ArgumentType.objectID
+        function, args = await self.tm.load_task_inputs(
+            Task(
+                taskId=TaskID.generate_task_id(),
+                source=client_id,
+                metadata=b"",
+                funcObjectId=function_id,
+                functionArgs=[
+                    Task.Argument(type=object_id_type, data=numbers_id, keyword=""),
+                    Task.Argument(type=object_id_type, data=reverse_id, keyword="reverse"),
+                ],
+                capabilities=[],
+            )
+        )
+
+        self.assertEqual(function(*args), [3, 2, 1])
+        self.assertEqual(function.__name__, "sorted", "the backends name the job after the function")
 
 
 class TestExecutionBackendSentinel(unittest.IsolatedAsyncioTestCase):

@@ -107,8 +107,7 @@ With ``scaling=vanilla``, the scheduler's scaling policy starts and stops worker
        return x * x
 
    with Client(address="tcp://127.0.0.1:8516") as client:
-       futures = client.map(square, range(100))
-       print([f.result() for f in futures])
+       print(client.map(square, range(100)))
 
 Or use a TOML configuration file:
 

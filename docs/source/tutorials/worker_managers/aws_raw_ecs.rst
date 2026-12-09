@@ -184,8 +184,7 @@ After services are up, use a client to submit tasks to ECS-provisioned workers.
        return x ** 2
 
    with Client(address="tcp://<PUBLIC_IP>:8516") as client:
-       futures = client.map(compute, range(50))
-       print([f.result() for f in futures])
+       print(client.map(compute, range(50)))
 
 Detailed Setup
 --------------
@@ -286,9 +285,7 @@ Step 4: Submit Tasks
        return x ** 2
 
    with Client(address="tcp://<PUBLIC_IP>:8516") as client:
-       futures = client.map(compute, range(50))
-       results = [f.result() for f in futures]
-       print(results)
+       print(client.map(compute, range(50)))
 
 How It Works
 ------------

@@ -1,8 +1,11 @@
+import asyncio
+import copy
 import logging
 import threading
 from concurrent.futures import Future, InvalidStateError
-from typing import Any, Dict, Optional, assert_never
+from typing import Any, Dict, Optional, Set, assert_never
 
+from scaler.client.agent.agent_future import AgentFuture
 from scaler.client.agent.mixins import FutureManager
 from scaler.client.future import ScalerFuture
 from scaler.client.serializer.mixins import Serializer
@@ -19,13 +22,32 @@ class ClientFutureManager(FutureManager):
         self._lock = threading.RLock()
         self._serializer = serializer
 
-        self._task_id_to_future: Dict[TaskID, ScalerFuture] = dict()
+        self._task_id_to_future: Dict[TaskID, ScalerFuture[Any]] = dict()
+        self._agent_futures: Set[AgentFuture[Any]] = set()
+        self._end: Optional[Exception] = None
 
     def add_future(self, future: Future[Any]) -> None:
         assert isinstance(future, ScalerFuture)
+        future.set_running_or_notify_cancel()
+
         with self._lock:
-            future.set_running_or_notify_cancel()
-            self._task_id_to_future[future.task_id] = future
+            end = self.get_end()
+            if end is None:
+                self._task_id_to_future[future.task_id] = future
+                return
+
+        future.set_exception(end)
+
+    def add_agent_future(self, future: AgentFuture[Any], loop: asyncio.AbstractEventLoop) -> None:
+        with self._lock:
+            end = self.get_end()
+            if end is None:
+                self._agent_futures.add(future)
+                future.add_done_callback(self._agent_futures.discard)
+                loop.call_soon_threadsafe(future.start)
+                return
+
+        future.end(end)
 
     def cancel_all_futures(self) -> None:
         with self._lock:
@@ -43,22 +65,33 @@ class ClientFutureManager(FutureManager):
 
             # The network-driven cancel above may not transition the future to CANCELLED if the
             # agent thread races to set an exception/result on it during the cancel-confirm
-            # round-trip (e.g. set_all_futures_with_exception runs while we are waiting on the
-            # cancel confirm, leaving the future FINISHED instead of CANCELLED). The client is
+            # round-trip (e.g. end_all_futures runs while we are waiting on the cancel
+            # confirm, leaving the future FINISHED instead of CANCELLED). The client is
             # disconnecting; the original outcome is no longer reachable to user code, so
             # collapse to CANCELLED so callers observing the future see a consistent state.
             if not future.cancelled():
                 future.force_set_canceled()
 
-    def set_all_futures_with_exception(self, exception: Exception) -> None:
+    def end_all_futures(self, end: Exception) -> None:
         with self._lock:
-            for future in self._task_id_to_future.values():
-                try:
-                    future.set_exception(exception)
-                except InvalidStateError:
-                    continue  # Future got canceled
-
+            self._end = end
+            futures = list(self._task_id_to_future.values())
+            agent_futures = list(self._agent_futures)
             self._task_id_to_future.clear()
+
+        # Completing a future should occur without holding the lock, as it takes the future's own lock.
+
+        for future in futures:
+            try:
+                future.set_exception(copy.copy(end))
+            except InvalidStateError:
+                continue  # Future got canceled
+
+        for agent_future in agent_futures:
+            agent_future.end(copy.copy(end))
+
+    def get_end(self) -> Optional[Exception]:
+        return copy.copy(self._end)
 
     def on_task_result(self, result: TaskResult) -> None:
         result_type = TaskResultType(result.resultType.value)

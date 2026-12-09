@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 
 from scaler.client.agent.disconnect_manager import ClientDisconnectManager
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse
-from scaler.utility.exceptions import ClientShutdownException
+from scaler.utility.exceptions import ClientQuitException
 
 
 class TestClientDisconnectManager(unittest.IsolatedAsyncioTestCase):
@@ -13,7 +13,7 @@ class TestClientDisconnectManager(unittest.IsolatedAsyncioTestCase):
         manager = ClientDisconnectManager()
         manager.register(connector_internal=connector_internal, connector_external=connector_external)
 
-        with self.assertRaises(ClientShutdownException):
+        with self.assertRaises(ClientQuitException):
             await manager.on_client_shutdown_response(ClientShutdownResponse(accepted=False))
 
         self.assertFalse(connector_internal.send.await_args.args[0].accepted)

@@ -1,20 +1,16 @@
-class TaskNotFoundError(Exception):
-    pass
-
-
 class WorkerDiedError(Exception):
     pass
 
 
-class NoWorkerError(Exception):
-    pass
-
-
 class DisconnectedError(Exception):
+    """The client cannot reach the scheduler or the object storage, or has lost it."""
+
     pass
 
 
 class ProcessorDiedError(Exception):
+    """The process that ran the task died, for example because it used too much memory."""
+
     pass
 
 
@@ -31,21 +27,20 @@ class SchedulerError(Exception):
 
 
 class TaskExceptionNotSerializableError(Exception):
-    """A task raised an exception that could not be pickled back to the client; the message preserves the
-    original exception's type name and string so the failure is still meaningful."""
+    """The worker cannot pickle a task's exception, or the client cannot load it. The message has its type and text."""
 
     pass
 
 
 class DeserializeObjectError(Exception):
+    """The worker cannot load the task's function or one of its arguments."""
+
     pass
 
 
 class MissingObjects(Exception):
-    pass
+    """A task refers to an object that its client has not sent, or has cleared since."""
 
-
-class ClientCancelledException(Exception):
     pass
 
 
@@ -54,6 +49,8 @@ class ClientShutdownException(Exception):
 
 
 class ClientQuitException(Exception):
+    """The client is used after its user disconnected it."""
+
     pass
 
 

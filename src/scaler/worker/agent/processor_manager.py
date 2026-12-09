@@ -2,8 +2,6 @@ import asyncio
 import logging
 from typing import Dict, List, Optional, Tuple
 
-import tblib.pickling_support
-
 # from scaler.utility.logging.utility import setup_logger
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
@@ -20,6 +18,7 @@ from scaler.utility.exceptions import ProcessorDiedError
 from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
+from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.serialization import serialize_failure
 from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
 from scaler.worker.agent.processor_holder import ProcessorHolder
@@ -42,8 +41,6 @@ class VanillaProcessorManager(ProcessorManager):
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
-        tblib.pickling_support.install()
-
         self._identity = identity
         self._event_loop = event_loop
         self._scheduler_address = scheduler_address
@@ -68,7 +65,7 @@ class VanillaProcessorManager(ProcessorManager):
         self._suspended_holders_by_task_id: Dict[bytes, ProcessorHolder] = {}
         self._holders_by_processor_id: Dict[ProcessorID, ProcessorHolder] = {}
 
-        self._can_accept_task_lock: asyncio.Lock = asyncio.Lock()
+        self._current_processor_freed = asyncio.Event()  # see `wait_until_can_accept_task()`
 
         self._binder_internal: AsyncBinder
 
@@ -89,23 +86,25 @@ class VanillaProcessorManager(ProcessorManager):
         self._connector_storage = connector_storage
 
     async def initialize(self) -> None:
-        await self._can_accept_task_lock.acquire()  # prevents any processor to accept task until initialized
-
         await self._connector_storage.wait_until_connected()
 
         self.__start_new_processor()  # we can start the processor now that we know the storage address.
 
     def can_accept_task(self) -> bool:
-        return not self._can_accept_task_lock.locked()
+        """Whether the current processor has started and has no task."""
+        return self.current_processor_is_initialized() and self.current_task() is None
 
     async def wait_until_can_accept_task(self) -> None:
         """
-        Makes sure a processor is ready to start processing a new or suspended task.
+        Waits until a processor is ready to start processing a new or suspended task.
 
-        Must be called before any call to `on_task()` or `on_task_resume()`.
+        The processor may die at any time after.
+        So `can_accept_task()` must be checked right before `on_task()` and `on_resume_task()`.
         """
 
-        await self._can_accept_task_lock.acquire()
+        while not self.can_accept_task():
+            self._current_processor_freed.clear()
+            await self._current_processor_freed.wait()
 
     async def on_processor_initialized(
         self, processor_id: ProcessorID, processor_initialized: ProcessorInitialized
@@ -118,15 +117,13 @@ class VanillaProcessorManager(ProcessorManager):
         self._holders_by_processor_id[processor_id] = self._current_holder
         self._current_holder.initialize(processor_id)
 
-        self._can_accept_task_lock.release()
+        self._current_processor_freed.set()
 
     async def on_task(self, task: Task) -> bool:
-        assert self._can_accept_task_lock.locked()
+        assert self.can_accept_task()
 
         holder = self._current_holder
-        assert holder is not None and holder.initialized()
-
-        assert holder.task() is None
+        assert holder is not None
         holder.set_task(task)
 
         self._profiling_manager.on_task_start(holder.pid(), task.taskId)
@@ -186,7 +183,9 @@ class VanillaProcessorManager(ProcessorManager):
             task_id = task.taskId
 
             result_object_id = ObjectID.generate_object_id(source)
-            result_object_bytes = serialize_failure(ProcessorDiedError(death))
+            # in a thread, as reading the installed packages can take seconds on a network drive
+            worker_info = await asyncio.to_thread(get_worker_info)
+            result_object_bytes = serialize_failure(ProcessorDiedError(death), worker_info)
 
             await self._connector_storage.set_object(result_object_id, result_object_bytes)
             await self._connector_external.send(
@@ -230,11 +229,8 @@ class VanillaProcessorManager(ProcessorManager):
         return True
 
     async def on_resume_task(self, task_id: TaskID) -> bool:
-        assert self._can_accept_task_lock.locked()
-        assert self._current_holder is not None and self._current_holder.initialized()
-
-        if self.current_task() is not None:
-            return False
+        assert self.can_accept_task()
+        assert self._current_holder is not None
 
         suspended_holder = self._suspended_holders_by_task_id.pop(task_id, None)
 
@@ -245,7 +241,6 @@ class VanillaProcessorManager(ProcessorManager):
         # current healthy processor.
         if not suspended_holder.resume():
             await self.on_failing_processor(suspended_holder.processor_id(), "died while suspended")
-            self._can_accept_task_lock.release()
             return False
 
         self.__kill_processor("replaced by suspended processor", self._current_holder)
@@ -264,8 +259,6 @@ class VanillaProcessorManager(ProcessorManager):
             assert self._current_holder.processor_id() == processor_id
 
             profile_result = self.__end_task(self._current_holder)
-
-            release_task_lock = True
         elif task_id in self._suspended_holders_by_task_id:
             # Receiving a task result from a suspended processor is possible as the message might have been queued while
             # we were suspending the process.
@@ -276,8 +269,6 @@ class VanillaProcessorManager(ProcessorManager):
             profile_result = self.__end_task(holder)
 
             self.__kill_processor("task finished in suspended processor", holder)
-
-            release_task_lock = False
         else:
             return
 
@@ -290,9 +281,7 @@ class VanillaProcessorManager(ProcessorManager):
             )
         )
 
-        # task lock must be released after calling `TaskManager.on_task_result()`
-        if release_task_lock:
-            self._can_accept_task_lock.release()
+        self._current_processor_freed.set()
 
     async def on_external_object_instruction(self, instruction: ObjectInstruction) -> None:
         processor_ids = list(self._holders_by_processor_id.keys())

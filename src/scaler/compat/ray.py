@@ -6,7 +6,6 @@ including remote function execution, object referencing, and waiting for task co
 
 import atexit
 import concurrent.futures
-import inspect
 from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
@@ -227,12 +226,12 @@ class RayObjectReference(Generic[T]):
     that is compatible with the Ray API.
     """
 
-    _future: ScalerFuture
+    _future: ScalerFuture[Any]
 
     # the index into the return value for num_results > 1
     _index: Optional[int]
 
-    def __init__(self, future: ScalerFuture, index: Optional[int] = None) -> None:
+    def __init__(self, future: ScalerFuture[Any], index: Optional[int] = None) -> None:
         """
         Initializes the RayObjectReference with a ScalerFuture.
 
@@ -290,8 +289,6 @@ def _wrap_remote_fn(fn: Callable[P, T], client: Client) -> Callable[P, T]:
 
         scaler.compat.ray.client = client
         return fn(*args, **kwargs)
-
-    forward_client.__signature__ = inspect.signature(fn)  # type: ignore[attr-defined]
 
     return forward_client
 
@@ -460,7 +457,7 @@ class _RayUtil:
         """
         future_to_ref = {ref._future: ref for ref in refs}
         for future in concurrent.futures.as_completed(future_to_ref.keys()):
-            yield future_to_ref[cast(ScalerFuture, future)]
+            yield future_to_ref[cast(ScalerFuture[Any], future)]
 
     def map_unordered(self, fn: RayRemote[[V], T], values: List[V]) -> Iterator[T]:
         """
@@ -510,7 +507,7 @@ def wait(
 
     try:
         for future in concurrent.futures.as_completed((ref._future for ref in refs), timeout=timeout):
-            done.add(future_to_ref[cast(ScalerFuture, future)])
+            done.add(future_to_ref[cast(ScalerFuture[Any], future)])
 
             if num_returns is not None and len(done) == num_returns:
                 break

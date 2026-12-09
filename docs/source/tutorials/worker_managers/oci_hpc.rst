@@ -121,8 +121,7 @@ Start all services:
        return x ** 2
 
    with Client(address="tcp://127.0.0.1:8516") as client:
-       futures = client.map(heavy_computation, range(50))
-       print([f.result() for f in futures])
+       print(client.map(heavy_computation, range(50)))
 
 Using Existing Infrastructure
 -----------------------------

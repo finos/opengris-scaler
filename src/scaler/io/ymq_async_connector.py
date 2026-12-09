@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from typing import Awaitable, Callable, Optional, Set
 
 from scaler.config.common.security import SecurityConfig
@@ -9,8 +8,6 @@ from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import Bytes, ConnectorSocket, IOContext
 from scaler.io.ymq.utils import run_detached, to_tls_config
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class YMQAsyncConnector(AsyncConnector):
@@ -32,19 +29,8 @@ class YMQAsyncConnector(AsyncConnector):
     ) -> None:
         assert self._ymq_context is not None
 
-        if remote_type not in {ConnectorRemoteType.Binder, ConnectorRemoteType.Connector}:
-            raise ValueError(f"unsupported remote_type={remote_type}")
-
         self._address = address
-        self._socket = ConnectorSocket.connect(
-            self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
-        )
-
-    async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
-        assert self._ymq_context is not None
-
-        self._address = address
-        self._socket = ConnectorSocket.bind(
+        self._socket = await ConnectorSocket.async_connect(
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
@@ -89,7 +75,6 @@ class YMQAsyncConnector(AsyncConnector):
 
         result: Optional[BaseMessage] = deserialize(payload_data)
         if result is None:
-            logger.error(f"received unknown message: {payload_data!r}")
             return None
 
         return result
