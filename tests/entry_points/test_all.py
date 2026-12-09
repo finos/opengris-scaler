@@ -182,7 +182,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
             [
                 "warning: ignoring unknown config key worker_timeout_second in [scheduler],"
                 " did you mean worker_timeout_seconds?",
-                "warning: ignoring unknown config key max_task_concurency in [worker_manager],"
+                "warning: ignoring unknown config key max_task_concurency in [worker_manager #2],"
                 " did you mean max_task_concurrency?",
             ],
         )

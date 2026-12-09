@@ -146,10 +146,12 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
                 tag_map = {m._tag: m for m in get_union_args(inner_type)}
                 items = raw if isinstance(raw, list) else [raw]
                 result_kwargs[field.name] = []
-                for item in items:
+                for item_i, item in enumerate(items):
                     # The discriminator chooses the class, so it is no field of that class.
                     fields = {key: value for key, value in item.items() if key != discriminator}
-                    result_kwargs[field.name].append(_from_section(tag_map[item[discriminator]], section_name, fields))
+                    # Items can share a type, so a warning names the item by its position.
+                    label = f"{section_name} #{item_i + 1}"
+                    result_kwargs[field.name].append(_from_section(tag_map[item[discriminator]], label, fields))
             elif isinstance(raw, dict):
                 # Single TOML table [section]: reconstruct one instance.
                 # If the field expects a list, wrap the single instance.
