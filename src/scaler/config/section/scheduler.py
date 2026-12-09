@@ -1,3 +1,4 @@
+import argparse
 import dataclasses
 from typing import Optional
 
@@ -70,14 +71,12 @@ class SchedulerConfig(ConfigClass):
         ),
     )
     protected: bool = dataclasses.field(
-        default=False,
+        default=True,
         metadata=dict(
-            short="-p", action="store_true", help="protect scheduler and worker from being shutdown by client"
+            short="-p",
+            action=argparse.BooleanOptionalAction,
+            help="protect the scheduler and the workers from being shut down by a client",
         ),
-    )
-    max_number_of_tasks_waiting: int = dataclasses.field(
-        default=defaults.DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
-        metadata=dict(short="-mt", help="max number of tasks can wait in scheduler while all workers are full"),
     )
     client_timeout_seconds: int = dataclasses.field(
         default=defaults.DEFAULT_CLIENT_TIMEOUT_SECONDS,
@@ -86,10 +85,6 @@ class SchedulerConfig(ConfigClass):
     worker_timeout_seconds: int = dataclasses.field(
         default=defaults.DEFAULT_WORKER_TIMEOUT_SECONDS,
         metadata=dict(short="-wt", help="discard worker when timeout seconds reached"),
-    )
-    object_retention_seconds: int = dataclasses.field(
-        default=defaults.DEFAULT_OBJECT_RETENTION_SECONDS,
-        metadata=dict(short="-ot", help="discard function in scheduler when timeout seconds reached"),
     )
     load_balance_seconds: int = dataclasses.field(
         default=defaults.DEFAULT_LOAD_BALANCE_SECONDS,
@@ -121,10 +116,8 @@ class SchedulerConfig(ConfigClass):
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
     def __post_init__(self) -> None:
-        if self.max_number_of_tasks_waiting < -1:
-            raise ValueError("max_number_of_tasks_waiting must be -1 (for unlimited) or non-negative.")
-        if self.client_timeout_seconds <= 0 or self.worker_timeout_seconds <= 0 or self.object_retention_seconds <= 0:
-            raise ValueError("All timeout/retention second values must be positive.")
+        if self.client_timeout_seconds <= 0 or self.worker_timeout_seconds <= 0:
+            raise ValueError("All timeout second values must be positive.")
         # A negative load_balance_seconds disables load balancing (create_async_loop_routine treats a
         # negative interval as "off"); zero would busy-loop the balancer, so only zero is rejected.
         if self.load_balance_seconds == 0:

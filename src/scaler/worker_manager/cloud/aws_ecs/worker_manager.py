@@ -11,6 +11,7 @@ from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
+    load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -32,7 +33,6 @@ class ECSWorkerProvisioner(UnitProvisioner):
             math.ceil(self._max_task_concurrency / config.ecs_task_cpu) if self._max_task_concurrency != -1 else -1
         )
         self._heartbeat_interval_seconds = config.worker_config.heartbeat_interval_seconds
-        self._task_timeout_seconds = config.worker_config.task_timeout_seconds
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
@@ -42,8 +42,10 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
         self._ecs_cluster = config.ecs_cluster
         self._ecs_task_image = config.ecs_task_image
-        self._ecs_python_requirements = config.ecs_python_requirements
-        self._ecs_python_version = config.ecs_python_version
+        requirements_txt = config.python_worker_environment.requirements_txt
+        assert requirements_txt is not None
+        self._requirements_content = load_requirements_content(requirements_txt)
+        self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
         self._ecs_task_memory = config.ecs_task_memory
@@ -114,7 +116,6 @@ class ECSWorkerProvisioner(UnitProvisioner):
             f"--worker-type ECS "
             f"--per-worker-task-queue-size {self._per_worker_task_queue_size} "
             f"--heartbeat-interval-seconds {self._heartbeat_interval_seconds} "
-            f"--task-timeout-seconds {self._task_timeout_seconds} "
             f"--garbage-collect-interval-seconds {self._garbage_collect_interval_seconds} "
             f"--death-timeout-seconds {self._death_timeout_seconds} "
             f"--trim-memory-threshold-bytes {self._trim_memory_threshold_bytes} "
@@ -150,8 +151,8 @@ class ECSWorkerProvisioner(UnitProvisioner):
                         "name": "scaler-container",
                         "environment": [
                             {"name": "COMMAND", "value": self._build_task_command(unit_id)},
-                            {"name": "PYTHON_REQUIREMENTS", "value": self._ecs_python_requirements},
-                            {"name": "PYTHON_VERSION", "value": self._ecs_python_version},
+                            {"name": "PYTHON_REQUIREMENTS", "value": self._requirements_content},
+                            {"name": "PYTHON_VERSION", "value": self._python_version},
                         ],
                     }
                 ]
