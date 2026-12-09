@@ -17,20 +17,13 @@ object_storage_address = "tcp://127.0.0.1:6379"
 # monitor_address = "tcp://0.0.0.0:6380"
 
 # Protect the scheduler and workers from being shut down by clients.
-protected = false
-
-# Maximum number of tasks that can queue in the scheduler while all workers are busy.
-# -1 means unlimited.
-max_number_of_tasks_waiting = -1
+protected = true
 
 # Seconds before an unresponsive client is discarded and its tasks cancelled.
 client_timeout_seconds = 60
 
 # Seconds before an unresponsive worker is discarded and its tasks rescheduled.
 worker_timeout_seconds = 60
-
-# Seconds before a cached object (function/data) is evicted from worker memory.
-object_retention_seconds = 60
 
 # Interval in seconds between load-balance checks.
 load_balance_seconds = 1

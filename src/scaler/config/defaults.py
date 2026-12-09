@@ -33,10 +33,6 @@ CAPNP_MESSAGE_SIZE_LIMIT = 2**64 - 1
 # number of threads for zmq socket to handle
 DEFAULT_IO_THREADS = 1
 
-# if all workers are full and busy working, this option determine how many additional tasks scheduler can receive and
-# queued, if additional number of tasks received exceeded this number, scheduler will reject tasks
-DEFAULT_MAX_NUMBER_OF_TASKS_WAITING = -1
-
 # if didn't receive heartbeat for following seconds, then scheduler will treat worker as dead and reschedule unfinished
 # tasks for this worker
 DEFAULT_WORKER_TIMEOUT_SECONDS = 60
@@ -87,17 +83,11 @@ DEFAULT_MAX_TASK_CONCURRENCY = os.cpu_count() or 1
 # number of seconds that worker agent send heartbeat to scheduler
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 2
 
-# number of seconds the object cache kept in worker's memory
-DEFAULT_OBJECT_RETENTION_SECONDS = 60
-
 # number of seconds worker doing garbage collection
 DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS = 30
 
 # number of bytes threshold for worker process that trigger deep garbage collection
 DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES = 1024 * 1024 * 1024
-
-# default task timeout seconds, 0 means never timeout
-DEFAULT_TASK_TIMEOUT_SECONDS = 0
 
 # number of seconds that worker agent wait for processor to finish before killing it
 DEFAULT_PROCESSOR_KILL_DELAY_SECONDS = 3

@@ -16,8 +16,6 @@ from scaler.config.defaults import (
     DEFAULT_LOAD_BALANCE_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     DEFAULT_LOGGING_PATHS,
-    DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
-    DEFAULT_OBJECT_RETENTION_SECONDS,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -61,10 +59,8 @@ class TestAdvertisedObjectStorageAddress(unittest.TestCase):
             advertised_object_storage_address=AddressConfig.from_string("tcp://127.0.0.1:0"),
             monitor_address=None,
             io_threads=DEFAULT_IO_THREADS,
-            max_number_of_tasks_waiting=DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            object_retention_seconds=DEFAULT_OBJECT_RETENTION_SECONDS,
             load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
