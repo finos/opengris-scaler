@@ -174,6 +174,16 @@ max_task_concurrency = 1
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return []
 
+    def _wait_for_first_child(self, process: subprocess.Popen[bytes]) -> None:
+        """Wait for the launcher's first child: Python can drop a SIGINT before the launcher installs its handler."""
+        deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+        while not self._descendants(process):
+            if process.poll() is not None:
+                self.fail(f"scaler exited before starting a child (code {process.returncode}):\n{self._read_log()}")
+            if time.monotonic() > deadline:
+                self.fail(f"scaler started no child within {STARTUP_TIMEOUT_SECONDS}s:\n{self._read_log()}")
+            time.sleep(POLL_INTERVAL_SECONDS)
+
     def _descendants_until_exit(self, process: subprocess.Popen[bytes]) -> List[psutil.Process]:
         """Every descendant seen until the process exits, or for at most SHUTDOWN_TIMEOUT_SECONDS."""
         seen: Dict[int, psutil.Process] = {}
@@ -242,6 +252,7 @@ max_task_concurrency = 1
                 self.setUp()
                 try:
                     process = self._start_scaler()
+                    self._wait_for_first_child(process)
                     time.sleep(delay_seconds)
                     descendants = self._descendants(process)
 
