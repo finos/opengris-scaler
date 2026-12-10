@@ -1,15 +1,15 @@
 import logging
 from math import ceil
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Mapping, Tuple
 
+from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
-from scaler.protocol.capnp import WorkerManagerCommand, WorkerManagerHeartbeat
+from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
-from scaler.scheduler.policies.scaling.types import WorkerManagerSnapshot
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.policies.scaling.waterfall.types import Tier, WaterfallRule
-from scaler.utility.identifiers import WorkerID, WorkerManagerID
-from scaler.utility.snapshot import InformationSnapshot
+from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.identifiers import WorkerManagerID
 
 logger = logging.getLogger(__name__)
 
@@ -27,46 +27,25 @@ class WaterfallScalingPolicy(ScalingPolicy):
     of a task capset participate in that capset's allocation chain.
     """
 
-    def __init__(self, rules: List[WaterfallRule]):
+    def __init__(self, rules: List[WaterfallRule]) -> None:
         self._rules = sorted(rules, key=lambda r: r.priority)
         self._rule_by_manager_id: Dict[WorkerManagerID, WaterfallRule] = {r.worker_manager_id: r for r in self._rules}
 
     def get_scaling_commands(
-        self,
-        information_snapshot: InformationSnapshot,
-        worker_manager_heartbeat: WorkerManagerHeartbeat,
-        managed_worker_ids: List[WorkerID],
-        worker_manager_snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
+        self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
     ) -> List[WorkerManagerCommand]:
-        manager_id = worker_manager_heartbeat.workerManagerID
-        rule = self._find_rule(manager_id)
+        rule = self._rule_by_manager_id.get(worker_manager_id)
 
         if rule is None:
-            logger.warning(f"{manager_id!r} not found in waterfall rules, skipping scaling")
+            logger.warning(f"{worker_manager_id!r} not found in waterfall rules, skipping scaling")
             return []
 
-        desired_per_capset = self._compute_desired_per_capset(
-            rule, information_snapshot, worker_manager_heartbeat, worker_manager_snapshots
-        )
+        desired_per_capset = self._compute_desired_per_capset(rule, cluster_state)
         return [build_set_desired_command(desired_per_capset)]
 
-    def _find_rule(self, manager_id: WorkerManagerID) -> Optional[WaterfallRule]:
-        """Find the rule whose worker manager ID matches *manager_id*."""
-        return self._rule_by_manager_id.get(manager_id)
-
-    def _find_matching_snapshot(
-        self, rule: WaterfallRule, snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot]
-    ) -> Optional[WorkerManagerSnapshot]:
-        """Return the manager snapshot matching *rule*'s worker manager ID, or None."""
-        return snapshots.get(rule.worker_manager_id)
-
     def _compute_desired_per_capset(
-        self,
-        current_rule: WaterfallRule,
-        information_snapshot: InformationSnapshot,
-        current_heartbeat: WorkerManagerHeartbeat,
-        snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
-    ) -> List[Tuple[Dict[str, int], int]]:
+        self, current_rule: WaterfallRule, cluster_state: ClusterState
+    ) -> List[Tuple[Mapping[str, int], int]]:
         """Compute desired worker count per capability set for this manager only.
 
         Generic (empty-cap) tasks fill higher-priority managers first; this manager's share is
@@ -75,123 +54,76 @@ class WaterfallScalingPolicy(ScalingPolicy):
         Capability-specific requests are emitted only for capsets this manager owns: the
         highest-priority manager whose advertised capabilities are a superset of the capset.
         """
-        result: List[Tuple[Dict[str, int], int]] = []
+        result: List[Tuple[Mapping[str, int], int]] = []
 
-        generic_desired = self._allocate_generic_desired(
-            current_rule, information_snapshot, current_heartbeat, snapshots
-        )
+        generic_desired = self._allocate_generic_desired(current_rule, cluster_state)
         result.append(({}, generic_desired))
 
-        for required_keys, capability_dict in self._tasks_by_capability(information_snapshot).items():
-            cap_desired = self._allocate_capset_desired(
-                current_rule, required_keys, information_snapshot, current_heartbeat, snapshots
-            )
+        for capset in cluster_state.n_tasks_by_capset:
+            if not capset:
+                continue  # the generic capset is allocated above
+            cap_desired = self._allocate_capset_desired(current_rule, capset, cluster_state)
             if cap_desired > 0:
-                result.append((capability_dict, cap_desired))
+                result.append((cluster_state.capset_representatives[capset], cap_desired))
 
         return result
 
-    def _allocate_generic_desired(
-        self,
-        current_rule: WaterfallRule,
-        information_snapshot: InformationSnapshot,
-        current_heartbeat: WorkerManagerHeartbeat,
-        snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
-    ) -> int:
+    def _allocate_generic_desired(self, current_rule: WaterfallRule, cluster_state: ClusterState) -> int:
         """Allocate this manager's share of the cluster-wide generic worker target."""
-        tiers = self._online_tiers(current_rule, current_heartbeat, snapshots)
+        tiers = self._online_tiers(cluster_state)
         current_tier = next(tier for tier in tiers if tier.worker_manager_id == current_rule.worker_manager_id)
-        target = target_worker_count(len(information_snapshot.tasks))
+        target = target_worker_count(cluster_state.n_tasks)
         if target == 0 and lower_priority_tier_above_floor(current_tier, tiers):
             return max(current_tier.min_task_concurrency, current_tier.worker_count)
         return allocate(target, tiers)[current_tier.worker_manager_id]
 
-    def _online_tiers(
-        self,
-        current_rule: WaterfallRule,
-        current_heartbeat: WorkerManagerHeartbeat,
-        snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
-    ) -> List[Tier]:
+    def _online_tiers(self, cluster_state: ClusterState) -> List[Tier]:
         """The rules of the online managers in priority order, with their concurrency limits resolved."""
         tiers = []
         for rule in self._rules:
-            max_task_concurrency = self._effective_capacity(rule, current_rule, current_heartbeat, snapshots)
-            if max_task_concurrency is None:
-                continue
-            snap = snapshots.get(rule.worker_manager_id)
-            worker_count = snap.worker_count if snap is not None else 0
-            min_task_concurrency = min(rule.min_task_concurrency, max_task_concurrency)
+            info = cluster_state.managers.get(rule.worker_manager_id)
+            if info is None:
+                continue  # an offline manager contributes no capacity
+            max_task_concurrency = self._effective_capacity(rule, info)
+            min_task_concurrency = (
+                min(rule.min_task_concurrency, max_task_concurrency)
+                if max_task_concurrency != NO_LIMIT
+                else rule.min_task_concurrency
+            )
+            worker_count = info.worker_count
             tiers.append(
                 Tier(rule.worker_manager_id, rule.priority, max_task_concurrency, min_task_concurrency, worker_count)
             )
         return tiers
 
     def _allocate_capset_desired(
-        self,
-        current_rule: WaterfallRule,
-        required_keys: FrozenSet[str],
-        information_snapshot: InformationSnapshot,
-        current_heartbeat: WorkerManagerHeartbeat,
-        snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
+        self, current_rule: WaterfallRule, required_keys: FrozenSet[str], cluster_state: ClusterState
     ) -> int:
         """Allocate this manager's share of the target for one capability set."""
-        task_count = sum(
-            1 for task in information_snapshot.tasks.values() if frozenset(task.capabilities.keys()) == required_keys
-        )
+        task_count = cluster_state.n_tasks_by_capset.get(required_keys, 0)
         remaining = target_worker_count(task_count)
         for rule in self._rules:
-            snap = self._find_matching_snapshot(rule, snapshots)
-            if rule.worker_manager_id == current_rule.worker_manager_id:
-                manager_capabilities = frozenset(current_heartbeat.capabilities.keys())
-            elif snap is not None:
-                manager_capabilities = frozenset(snap.capabilities.keys())
-            else:
+            info = cluster_state.managers.get(rule.worker_manager_id)
+            if info is None:
                 continue
+            manager_capabilities = frozenset(info.capabilities.keys())
             if not required_keys <= manager_capabilities:
                 continue
 
-            cap = self._effective_capacity(rule, current_rule, current_heartbeat, snapshots)
-            if cap is None:
-                continue
+            cap = self._effective_capacity(rule, info)
             if rule.worker_manager_id == current_rule.worker_manager_id:
-                return min(remaining, cap)
-            remaining = max(0, remaining - cap)
+                return remaining if cap == NO_LIMIT else min(remaining, cap)
+            remaining = 0 if cap == NO_LIMIT else max(0, remaining - cap)
         return 0
 
-    def _effective_capacity(
-        self,
-        rule: WaterfallRule,
-        current_rule: WaterfallRule,
-        current_heartbeat: WorkerManagerHeartbeat,
-        snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
-    ) -> Optional[int]:
-        """Return effective worker capacity for *rule*.
-
-        When the rule specifies a cap, returns min(cap, heartbeat max). When omitted, returns the
-        heartbeat-reported max directly. Returns None if the manager is offline.
-        """
-        if rule.worker_manager_id == current_rule.worker_manager_id:
-            reported = current_heartbeat.maxTaskConcurrency
-            return min(rule.max_task_concurrency, reported) if rule.max_task_concurrency is not None else reported
-        snap = self._find_matching_snapshot(rule, snapshots)
-        if snap is None:
-            return None
-        return (
-            min(rule.max_task_concurrency, snap.max_task_concurrency)
-            if rule.max_task_concurrency is not None
-            else snap.max_task_concurrency
-        )
-
-    def _tasks_by_capability(self, information_snapshot: InformationSnapshot) -> Dict[FrozenSet[str], Dict[str, int]]:
-        """Group tasks with non-empty capabilities, mapping capset keys to a representative dict."""
-        result: Dict[FrozenSet[str], Dict[str, int]] = {}
-        for task in information_snapshot.tasks.values():
-            if not task.capabilities:
-                continue
-            required_keys = frozenset(task.capabilities.keys())
-            if required_keys not in result:
-                result[required_keys] = dict(task.capabilities)
-        return result
+    @staticmethod
+    def _effective_capacity(rule: WaterfallRule, info: WorkerManagerInfo) -> int:
+        """The tier's worker capacity: the minimum finite limit, or NO_LIMIT when neither limit is finite."""
+        if rule.max_task_concurrency is None:
+            return info.max_task_concurrency
+        if info.max_task_concurrency == NO_LIMIT:
+            return rule.max_task_concurrency
+        return min(rule.max_task_concurrency, info.max_task_concurrency)
 
 
 def target_worker_count(task_count: int) -> int:
@@ -202,11 +134,16 @@ def target_worker_count(task_count: int) -> int:
 def allocate(target: int, tiers: List[Tier]) -> Dict[WorkerManagerID, int]:
     """Split `target` workers over `tiers`, given in priority order.
 
-    Every floor counts as supply first; the rest fills each tier above its floor, up to its cap, in order."""
+    Every floor counts as supply first; the rest fills each tier above its floor, up to its cap, in order.
+    A tier without a cap absorbs all remaining demand."""
     remaining = max(0, target - sum(tier.min_task_concurrency for tier in tiers))
     allocation = {}
     for tier in tiers:
-        share = min(remaining, tier.max_task_concurrency - tier.min_task_concurrency)
+        share = (
+            remaining
+            if tier.max_task_concurrency == NO_LIMIT
+            else min(remaining, tier.max_task_concurrency - tier.min_task_concurrency)
+        )
         allocation[tier.worker_manager_id] = tier.min_task_concurrency + share
         remaining -= share
     return allocation

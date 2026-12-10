@@ -43,7 +43,7 @@ class VanillaProcessorManager(ProcessorManager):
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         tblib.pickling_support.install()
 
         self._identity = identity
@@ -58,11 +58,11 @@ class VanillaProcessorManager(ProcessorManager):
         self._logging_paths = logging_paths
         self._logging_level = logging_level
 
-        self._heartbeat_manager: Optional[HeartbeatManager] = None
-        self._task_manager: Optional[TaskManager] = None
-        self._profiling_manager: Optional[ProfilingManager] = None
-        self._connector_external: Optional[AsyncConnector] = None
-        self._connector_storage: Optional[AsyncObjectStorageConnector] = None
+        self._heartbeat_manager: HeartbeatManager
+        self._task_manager: TaskManager
+        self._profiling_manager: ProfilingManager
+        self._connector_external: AsyncConnector
+        self._connector_storage: AsyncObjectStorageConnector
 
         self._address_internal: AddressConfig = address_internal
 
@@ -72,7 +72,7 @@ class VanillaProcessorManager(ProcessorManager):
 
         self._can_accept_task_lock: asyncio.Lock = asyncio.Lock()
 
-        self._binder_internal: Optional[AsyncBinder] = None
+        self._binder_internal: AsyncBinder
 
     def register(
         self,
@@ -82,7 +82,7 @@ class VanillaProcessorManager(ProcessorManager):
         connector_external: AsyncConnector,
         binder_internal: AsyncBinder,
         connector_storage: AsyncObjectStorageConnector,
-    ):
+    ) -> None:
         self._heartbeat_manager = heartbeat_manager
         self._task_manager = task_manager
         self._profiling_manager = profiling_manager
@@ -90,7 +90,7 @@ class VanillaProcessorManager(ProcessorManager):
         self._binder_internal = binder_internal
         self._connector_storage = connector_storage
 
-    async def initialize(self):
+    async def initialize(self) -> None:
         await self._can_accept_task_lock.acquire()  # prevents any processor to accept task until initialized
 
         await self._connector_storage.wait_until_connected()
@@ -100,7 +100,7 @@ class VanillaProcessorManager(ProcessorManager):
     def can_accept_task(self) -> bool:
         return not self._can_accept_task_lock.locked()
 
-    async def wait_until_can_accept_task(self):
+    async def wait_until_can_accept_task(self) -> None:
         """
         Makes sure a processor is ready to start processing a new or suspended task.
 
@@ -109,7 +109,9 @@ class VanillaProcessorManager(ProcessorManager):
 
         await self._can_accept_task_lock.acquire()
 
-    async def on_processor_initialized(self, processor_id: ProcessorID, processor_initialized: ProcessorInitialized):
+    async def on_processor_initialized(
+        self, processor_id: ProcessorID, processor_initialized: ProcessorInitialized
+    ) -> None:
         assert self._current_holder is not None
 
         if self._current_holder.initialized():
@@ -122,9 +124,9 @@ class VanillaProcessorManager(ProcessorManager):
 
     async def on_task(self, task: Task) -> bool:
         assert self._can_accept_task_lock.locked()
-        assert self.current_processor_is_initialized()
 
         holder = self._current_holder
+        assert holder is not None and holder.initialized()
 
         assert holder.task() is None
         holder.set_task(task)
@@ -151,7 +153,7 @@ class VanillaProcessorManager(ProcessorManager):
 
         return None
 
-    async def on_failing_processor(self, processor_id: ProcessorID, process_status: str):
+    async def on_failing_processor(self, processor_id: ProcessorID, process_status: str) -> None:
         assert self._current_holder is not None
 
         holder = self._holders_by_processor_id.get(processor_id)
@@ -181,6 +183,7 @@ class VanillaProcessorManager(ProcessorManager):
             await self.__kill_processor(reason, holder)
 
         if task is not None:
+            assert profile_result is not None
             source = task.source
             task_id = task.taskId
 
@@ -230,7 +233,7 @@ class VanillaProcessorManager(ProcessorManager):
 
     async def on_resume_task(self, task_id: TaskID) -> bool:
         assert self._can_accept_task_lock.locked()
-        assert self.current_processor_is_initialized()
+        assert self._current_holder is not None and self._current_holder.initialized()
 
         if self.current_task() is not None:
             return False
@@ -255,7 +258,7 @@ class VanillaProcessorManager(ProcessorManager):
 
         return True
 
-    async def on_task_result(self, processor_id: ProcessorID, task_result: TaskResult):
+    async def on_task_result(self, processor_id: ProcessorID, task_result: TaskResult) -> None:
         assert self._current_holder is not None
         task_id = task_result.taskId
 
@@ -293,7 +296,7 @@ class VanillaProcessorManager(ProcessorManager):
         if release_task_lock:
             self._can_accept_task_lock.release()
 
-    async def on_external_object_instruction(self, instruction: ObjectInstruction):
+    async def on_external_object_instruction(self, instruction: ObjectInstruction) -> None:
         processor_ids = list(self._holders_by_processor_id.keys())
 
         for processor_id in processor_ids:
@@ -302,16 +305,13 @@ class VanillaProcessorManager(ProcessorManager):
 
             await self._binder_internal.send(processor_id, instruction, detached=True)
 
-    async def on_internal_object_instruction(self, processor_id: ProcessorID, instruction: ObjectInstruction):
+    async def on_internal_object_instruction(self, processor_id: ProcessorID, instruction: ObjectInstruction) -> None:
         if not self.__processor_ready_to_process_object(processor_id):
             return
 
         await self._connector_external.send(instruction, detached=True)
 
-    async def destroy(self, reason: str):
-        if self._connector_storage is not None:
-            self._connector_external.destroy()
-
+    async def destroy(self, reason: str) -> None:
         await self.__kill_all_processors(reason)
 
     def current_processor_is_initialized(self) -> bool:
@@ -334,8 +334,9 @@ class VanillaProcessorManager(ProcessorManager):
     def processors(self) -> List[ProcessorHolder]:
         return list(self._holders_by_processor_id.values())
 
-    def __start_new_processor(self):
+    def __start_new_processor(self) -> None:
         object_storage_address = self._heartbeat_manager.get_object_storage_address()
+        assert object_storage_address is not None
 
         self._current_holder = ProcessorHolder(
             self._event_loop,
@@ -357,7 +358,7 @@ class VanillaProcessorManager(ProcessorManager):
 
         logger.info(f"{self._identity!r}: start Processor[{processor_pid}]")
 
-    async def __kill_processor(self, reason: str, holder: ProcessorHolder):
+    async def __kill_processor(self, reason: str, holder: ProcessorHolder) -> None:
         processor_pid = holder.pid()
 
         self._profiling_manager.on_process_end(processor_pid)
@@ -370,7 +371,7 @@ class VanillaProcessorManager(ProcessorManager):
 
         logger.info(f"{self._identity!r}: stop Processor[{processor_pid}], reason: {reason}")
 
-    async def __stop_processor(self, holder: ProcessorHolder):
+    async def __stop_processor(self, holder: ProcessorHolder) -> None:
         try:
             await self._binder_internal.send(holder.processor_id(), ProcessorStop(), detached=False)
         except ConnectorSocketClosedByRemoteEndError:
@@ -378,13 +379,13 @@ class VanillaProcessorManager(ProcessorManager):
 
         holder.join_or_kill()
 
-    async def __restart_current_processor(self, reason: str):
+    async def __restart_current_processor(self, reason: str) -> None:
         assert self._current_holder is not None
 
         await self.__kill_processor(reason, self._current_holder)
         self.__start_new_processor()
 
-    async def __kill_all_processors(self, reason: str):
+    async def __kill_all_processors(self, reason: str) -> None:
         if self._current_holder is not None:
             await self.__kill_processor(reason, self._current_holder)
             self._current_holder = None
@@ -396,7 +397,10 @@ class VanillaProcessorManager(ProcessorManager):
         self._holders_by_processor_id = {}
 
     def __end_task(self, processor_holder: ProcessorHolder) -> ProfileResult:
-        profile_result = self._profiling_manager.on_task_end(processor_holder.pid(), processor_holder.task().taskId)
+        task = processor_holder.task()
+        assert task is not None
+
+        profile_result = self._profiling_manager.on_task_end(processor_holder.pid(), task.taskId)
         processor_holder.set_task(None)
 
         return profile_result

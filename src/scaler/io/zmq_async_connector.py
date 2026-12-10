@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class ZMQAsyncConnector(AsyncConnector):
     def __init__(
         self, context: zmq.asyncio.Context, identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]
-    ):
+    ) -> None:
         self._zmq_context = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
@@ -25,10 +25,10 @@ class ZMQAsyncConnector(AsyncConnector):
 
         self._callback: Callable[[BaseMessage], Awaitable[None]] = callback
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -73,7 +73,7 @@ class ZMQAsyncConnector(AsyncConnector):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def routine(self):
+    async def routine(self) -> None:
         message: Optional[BaseMessage] = await self.receive()
         if message is None:
             return
@@ -98,7 +98,7 @@ class ZMQAsyncConnector(AsyncConnector):
 
         return result
 
-    async def send(self, message: BaseMessage, *, detached: bool):
+    async def send(self, message: BaseMessage, *, detached: bool) -> None:
         # `detached` is ignored: ZMQ sockets are always fire-and-forget
         if self._socket is None:
             return

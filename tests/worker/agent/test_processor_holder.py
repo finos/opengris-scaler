@@ -3,6 +3,7 @@ import time
 import unittest
 
 import psutil
+from typing_extensions import override
 
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.config.defaults import (
@@ -22,6 +23,7 @@ START_TIMEOUT_SECONDS = 60
 
 
 class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -38,6 +40,7 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.object_storage.kill)
         self.object_storage_address = self.object_storage.wait_until_ready()
 
+    @override
     async def asyncSetUp(self) -> None:
         self.initialized: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
 

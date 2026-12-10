@@ -88,7 +88,7 @@ struct WorkerHeartbeat {
     hostname @10 :Text;   # machine this worker runs on, so the monitor can group workers by host
     netSentBytes @11 :UInt64;  # host-wide counters, identical for workers sharing a host; the monitor
     netRecvBytes @12 :UInt64;  # reads them once per hostname rather than summing them
-    draining @13 :Bool;        # set once the worker starts to drain, never cleared: it takes no new task
+    state @13 :CommonType.WorkerState;  # active or draining; draining is never cleared
 }
 
 struct WorkerHeartbeatEcho {
@@ -96,13 +96,12 @@ struct WorkerHeartbeatEcho {
 }
 
 struct WorkerManagerHeartbeat {
-    maxTaskConcurrency @0 :UInt32;
+    maxTaskConcurrency @0 :Int32;      # -1 for no limit
     capabilities @1 :List(CommonType.TaskCapability);
     workerManagerID @2 :Data;
     activeTaskConcurrency @3 :UInt32;  # task slots of the units that serve
     assignedTasks @4 :UInt32;          # queued and running tasks across the fleet
-    activeUnits @5 :UInt32;
-    pendingUnits @6 :UInt32;
+    units @5 :Status.UnitCounts;
 }
 
 struct WorkerManagerHeartbeatEcho {
@@ -131,6 +130,15 @@ struct ObjectInstruction {
 
 # Carries no payload: the worker it refers to is the sender, which the binder already identifies.
 struct WorkerDisconnectNotification {
+}
+
+# Parent -> unit (owner -> scheduler, scheduler -> worker manager, worker manager -> worker or child manager): finish
+# the running tasks, take no new one, then exit.
+struct UnitShutdown {
+}
+
+# Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.
+struct WorkerManagerDisconnectNotification {
 }
 
 struct ClientDisconnect {
@@ -263,6 +271,9 @@ struct Message {
 
         workerDisconnectNotification @26 :WorkerDisconnectNotification;
 
-        processorStop @27 :ProcessorStop;
+        unitShutdown @27 :UnitShutdown;
+        workerManagerDisconnectNotification @28 :WorkerManagerDisconnectNotification;
+
+        processorStop @29 :ProcessorStop;
     }
 }

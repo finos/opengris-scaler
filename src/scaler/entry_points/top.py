@@ -1,18 +1,21 @@
 # PYTHON_ARGCOMPLETE_OK
 import curses
 import functools
-from typing import Dict, List, Literal, Union
+from datetime import timedelta
+from typing import Any, Dict, List, Literal, Tuple, TypedDict
 
+from scaler.config.section import TOP_SECTION
 from scaler.config.section.top import TopConfig
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
-from scaler.protocol.capnp import BaseMessage, StateScheduler, TaskState
+from scaler.protocol.capnp import BaseMessage, StateScheduler, TaskState, UnitCounts
 from scaler.utility.formatter import (
     format_bytes,
     format_integer,
     format_microseconds,
     format_percentage,
     format_seconds,
+    format_unit_counts,
 )
 
 SORT_BY_OPTIONS = {
@@ -22,7 +25,7 @@ SORT_BY_OPTIONS = {
     ord("M"): "agt_rss",
     ord("c"): "cpu",
     ord("m"): "rss",
-    ord("F"): "rss_free",
+    ord("F"): "os_rss_free",
     ord("f"): "free",
     ord("w"): "sent",
     ord("d"): "queued",
@@ -30,15 +33,22 @@ SORT_BY_OPTIONS = {
     ord("l"): "lag",
 }
 
-SORT_BY_STATE: Dict[str, Union[str, bool]] = {"sort_by": "cpu", "sort_by_previous": "cpu", "sort_reverse": True}
+
+class SortState(TypedDict):
+    sort_by: str
+    sort_by_previous: str
+    sort_reverse: bool
 
 
-def main():
-    curses.wrapper(poke, TopConfig.parse("A Top-like Application for Scaler Monitoring", "top"))
+SORT_BY_STATE: SortState = {"sort_by": "cpu", "sort_by_previous": "cpu", "sort_reverse": True}
 
 
-def poke(screen, config: TopConfig):
-    screen.nodelay(1)
+def main() -> None:
+    curses.wrapper(poke, TopConfig.parse("A Top-like Application for Scaler Monitoring", TOP_SECTION))
+
+
+def poke(screen: curses.window, config: TopConfig) -> None:
+    screen.nodelay(True)
 
     identity = generate_identity_from_name("top")
     backend = get_network_backend_from_env()
@@ -48,7 +58,7 @@ def poke(screen, config: TopConfig):
             identity=identity,
             address=config.monitor_address,
             callback=functools.partial(show_status, screen=screen),
-            timeout=config.timeout,
+            timeout=timedelta(seconds=config.timeout),
             security_config=config.security,
         )
         subscriber.run()
@@ -58,7 +68,7 @@ def poke(screen, config: TopConfig):
         backend.destroy()
 
 
-def show_status(status: BaseMessage, screen):
+def show_status(status: BaseMessage, screen: curses.window) -> None:
     if not isinstance(status, StateScheduler):
         return
 
@@ -124,6 +134,7 @@ def show_status(status: BaseMessage, screen):
                 "lag": worker.lagMicroseconds,
                 "last": worker.lastSeenSeconds,
                 "ITL": worker.itl,
+                "state": worker.state.name,
             }
             for worker in status.workerManager.workers
         ],
@@ -148,13 +159,18 @@ def show_status(status: BaseMessage, screen):
     try:
         screen.addstr(new_row, 0, "-" * max_cols)
         screen.addstr(new_row + 1, 0, "Shortcuts: " + " ".join([f"{v}[{chr(k)}]" for k, v in SORT_BY_OPTIONS.items()]))
-        total_pending = sum(d.pendingWorkers for d in status.scalingManager.workerManagerDetails)
-        pending_str = f", {total_pending} pending" if total_pending > 0 else ""
+        details = status.scalingManager.workerManagerDetails
+        units = UnitCounts(
+            pending=sum(d.units.pending for d in details),
+            active=sum(d.units.active for d in details),
+            draining=sum(d.units.draining for d in details),
+            stopping=sum(d.units.stopping for d in details),
+        )
         screen.addstr(
             new_row + 3,
             0,
             f"Total {len(status.scalingManager.managedWorkers)} manager(s) "
-            f"with {len(status.workerManager.workers)} worker(s){pending_str}",
+            f"with {len(status.workerManager.workers)} worker(s), units: {format_unit_counts(units)}",
         )
         _ = __print_table(screen, new_row + 4, table3)
     except curses.error:
@@ -163,10 +179,12 @@ def show_status(status: BaseMessage, screen):
     screen.refresh()
 
 
-def __generate_keyword_data(title, data, key_col_length: int = 0, format_integer_flag: bool = False):
+def __generate_keyword_data(
+    title: str, data: Dict[str, Any], key_col_length: int = 0, format_integer_flag: bool = False
+) -> List[List[Any]]:
     table = [[title, ""]]
 
-    def format_integer_func(value):
+    def format_integer_func(value: Any) -> Any:
         if format_integer_flag:
             return format_integer(value)
 
@@ -176,14 +194,14 @@ def __generate_keyword_data(title, data, key_col_length: int = 0, format_integer
     return table
 
 
-def __generate_worker_manager_table(wm_data: List[Dict], manager_length: int, worker_length: int) -> List[List[str]]:
+def __generate_worker_manager_table(
+    wm_data: List[Dict[str, Any]], manager_length: int, worker_length: int
+) -> List[List[str]]:
     if not wm_data:
         headers = [["No workers"]]
         return headers
 
-    wm_data = sorted(
-        wm_data, key=lambda item: item[SORT_BY_STATE["sort_by"]], reverse=bool(SORT_BY_STATE["sort_reverse"])
-    )
+    wm_data = sorted(wm_data, key=lambda item: item[SORT_BY_STATE["sort_by"]], reverse=SORT_BY_STATE["sort_reverse"])
 
     for row in wm_data:
         row["manager"] = __truncate(row["manager"], manager_length, how="left")
@@ -203,10 +221,7 @@ def __generate_worker_manager_table(wm_data: List[Dict], manager_length: int, wo
     return worker_manager_table
 
 
-def __print_table(screen, line_number, data, padding: int = 1):
-    if not data:
-        return
-
+def __print_table(screen: curses.window, line_number: int, data: List[List[Any]], padding: int = 1) -> Tuple[int, int]:
     col_widths = [max(len(str(row[i])) for row in data) for i in range(len(data[0]))]
 
     for i, header in enumerate(data[0]):
@@ -219,7 +234,7 @@ def __print_table(screen, line_number, data, padding: int = 1):
     return line_number + len(data), sum(col_widths) + (padding * len(col_widths))
 
 
-def __merge_tables(left: List[List], right: List[List], padding: str = "") -> List[List]:
+def __merge_tables(left: List[List[Any]], right: List[List[Any]], padding: str = "") -> List[List[Any]]:
     if not left:
         return right
 
@@ -247,19 +262,6 @@ def __merge_tables(left: List[List], right: List[List], padding: str = "") -> Li
     return result
 
 
-def __concat_tables(up: List[List], down: List[List], padding: int = 1) -> List[List]:
-    max_cols = max([len(row) for row in up] + [len(row) for row in down])
-    for row in up:
-        row.extend([""] * (max_cols - len(row)))
-
-    padding_rows = [[""] * max_cols] * padding
-
-    for row in down:
-        row.extend([""] * (max_cols - len(row)))
-
-    return up + padding_rows + down
-
-
 def __truncate(string: str, number: int, how: Literal["left", "right"] = "left") -> str:
     if number <= 0:
         return string
@@ -273,13 +275,13 @@ def __truncate(string: str, number: int, how: Literal["left", "right"] = "left")
         return f"+{string[-number:]}"
 
 
-def __print_too_small(screen):
+def __print_too_small(screen: curses.window) -> None:
     screen.clear()
     screen.addstr(0, 0, "Your terminal is too small to show")
     screen.refresh()
 
 
-def __change_option_state(option: int):
+def __change_option_state(option: int) -> None:
     if option not in SORT_BY_OPTIONS.keys():
         return
 

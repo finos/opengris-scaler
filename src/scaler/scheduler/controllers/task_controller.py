@@ -1,9 +1,8 @@
 import asyncio
 import contextlib
 import logging
-import sys
 from collections import deque
-from typing import AsyncGenerator, Deque, Dict, List, Literal, Optional, Set, Tuple
+from typing import AsyncGenerator, Deque, Dict, List, Literal, Optional, Set, Tuple, assert_never
 
 from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher
 from scaler.protocol.capnp import (
@@ -47,11 +46,6 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.serialization import serialize_failure
 
-if sys.version_info >= (3, 11):
-    from typing import assert_never
-else:
-    from typing_extensions import assert_never
-
 logger = logging.getLogger(__name__)
 
 
@@ -61,8 +55,8 @@ logger = logging.getLogger(__name__)
 # rather than resurfacing later as a worker or client being declared dead. If it ever fires, fix the cycle.
 LOCK_ACQUIRE_TIMEOUT_SECONDS = 10
 
-# The state that each action can produce. mypy checks every return against these, so the behavior of an action cannot
-# widen without its annotation widening too.
+# The state that each action can produce. pyrefly checks every return against these, so the behavior of an action
+# cannot widen without its annotation widening too.
 DispatchTargetStates = Literal[TaskState.inactive, TaskState.running]
 HasCapacityTargetStates = Literal[TaskState.running]
 TaskCancelTargetStates = Literal[TaskState.canceled, TaskState.canceling, TaskState.canceledNotFound]
@@ -97,17 +91,17 @@ def task_result_target(result_type: TaskResultType) -> TaskResultTargetStates:
 
 
 class VanillaTaskController(TaskController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
-        self._binder: Optional[AsyncBinder] = None
-        self._binder_monitor: Optional[AsyncPublisher] = None
-        self._connector_storage: Optional[AsyncObjectStorageConnector] = None
+        self._binder: AsyncBinder
+        self._binder_monitor: AsyncPublisher
+        self._connector_storage: AsyncObjectStorageConnector
 
-        self._client_controller: Optional[ClientController] = None
-        self._object_controller: Optional[ObjectController] = None
-        self._worker_controller: Optional[WorkerController] = None
+        self._client_controller: ClientController
+        self._object_controller: ObjectController
+        self._worker_controller: WorkerController
 
-        self._graph_controller: Optional[GraphTaskController] = None
+        self._graph_controller: GraphTaskController
 
         self._task_id_to_task: Dict[TaskID, Task] = dict()
         # Live tasks naming each object, counted as tasks arrive and leave: a status report reads it per object.
@@ -125,7 +119,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         object_controller: ObjectController,
         worker_controller: WorkerController,
         graph_controller: GraphTaskController,
-    ):
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
         self._connector_storage = connector_storage
@@ -135,7 +129,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         self._worker_controller = worker_controller
         self._graph_controller = graph_controller
 
-    async def routine(self):
+    async def routine(self) -> None:
         # TODO: we don't need loop task anymore, but I will leave this routine API here in case we need in the future
         pass
 
@@ -143,7 +137,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         """How many live tasks name this object as their function or as an argument."""
         return self._object_task_counts.get(object_id, 0)
 
-    async def on_task_new(self, task: Task):
+    async def on_task_new(self, task: Task) -> None:
         task.capabilities = capabilities_to_dict(task.capabilities)
         if self._task_state_manager.get_state_machine(task.taskId) is not None:
             logger.error(
@@ -167,7 +161,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
 
         await self.__route(HasCapacity(task_id=task.taskId, worker_id=worker_id))
 
-    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel):
+    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel) -> None:
         if self._task_state_manager.get_state_machine(task_cancel.taskId) is None:
             logger.error(f"{task_cancel.taskId!r}: task not exists while received TaskCancel, send TaskCancelConfirm")
 
@@ -185,10 +179,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             TaskCancelRequested(task_id=task_cancel.taskId, client_id=client_id, task_cancel=task_cancel)
         )
 
-    async def on_task_balance_cancel(self, task_id: TaskID):
+    async def on_task_balance_cancel(self, task_id: TaskID) -> None:
         await self.__route(BalanceCancelRequested(task_id=task_id))
 
-    async def on_task_cancel_confirm(self, worker_id: WorkerID, task_cancel_confirm: TaskCancelConfirm):
+    async def on_task_cancel_confirm(self, worker_id: WorkerID, task_cancel_confirm: TaskCancelConfirm) -> None:
         task_id = task_cancel_confirm.taskId
         cancel_confirm_type = TaskCancelConfirmType(task_cancel_confirm.cancelConfirmType.value)
 
@@ -211,13 +205,13 @@ class VanillaTaskController(TaskController, Looper, Reporter):
 
         await self.__route(event)
 
-    async def on_task_result(self, worker_id: WorkerID, task_result: TaskResult):
-        await self.__route(TaskResultReceived(task_id=task_result.taskId, worker_id=worker_id, task_result=task_result))
+    async def on_task_result(self, worker_id: WorkerID, result: TaskResult) -> None:
+        await self.__route(TaskResultReceived(task_id=result.taskId, worker_id=worker_id, task_result=result))
 
-    async def on_worker_connect(self, worker_id: WorkerID):
+    async def on_worker_connect(self, worker_id: WorkerID) -> None:
         await self.__retry_unassignable()
 
-    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID):
+    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID) -> None:
         await self.__route(WorkerDisconnected(task_id=task_id, worker_id=worker_id))
 
     def get_status(self) -> TaskManagerStatus:
@@ -243,18 +237,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             return None
 
         # not wait_for: before Python 3.12 it drops a cancel landing as the lock is taken, and the routine never stops
-        acquire = asyncio.ensure_future(state_machine.lock.acquire())
         try:
-            await asyncio.wait({acquire}, timeout=LOCK_ACQUIRE_TIMEOUT_SECONDS)
-        except asyncio.CancelledError:
-            if acquire.done():
-                state_machine.lock.release()  # taken as the cancel landed, and this event will not release it
-            else:
-                acquire.cancel()
-            raise
-
-        if not acquire.done():
-            acquire.cancel()
+            async with asyncio.timeout(LOCK_ACQUIRE_TIMEOUT_SECONDS):
+                await state_machine.lock.acquire()
+        except TimeoutError:
             logger.error(
                 f"{event.task_id!r}: lock not acquired in {LOCK_ACQUIRE_TIMEOUT_SECONDS}s, dropping "
                 f"{type(event).__name__}, path: {state_machine.get_path()}"
@@ -761,7 +747,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
     def __task_object_bytes(self, task_id: TaskID) -> int:
         """Payload bytes a task's function and arguments move, 0 if the task is already gone."""
         task = self._task_id_to_task.get(task_id)
-        if task is None or self._object_controller is None:
+        if task is None:
             return 0
 
         return sum(self._object_controller.get_object_size(object_id) for object_id in task_object_ids(task))
@@ -784,7 +770,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             else:
                 self._object_task_counts.pop(object_id)
 
-    async def __retry_unassignable(self):
+    async def __retry_unassignable(self) -> None:
         futures = [
             self.__route(HasCapacity(task_id=task_id, worker_id=worker_id))
             for task_id, worker_id in self.__acquire_workers()

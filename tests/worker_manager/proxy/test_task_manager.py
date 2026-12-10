@@ -3,6 +3,8 @@ import unittest
 from typing import Any, List, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
+from typing_extensions import override
+
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import (
     ObjectInstruction,
@@ -29,6 +31,7 @@ UPLOAD_TIMEOUT_SECONDS = 1.0
 class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
     BASE_CONCURRENCY = 1
 
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -36,7 +39,7 @@ class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
         self.connector_external = AsyncMock(spec=AsyncConnector)
         self.connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
         self.heartbeat_manager = MagicMock(spec=HeartbeatManager)
-        self.tm = TaskManager(self.BASE_CONCURRENCY, self.backend)
+        self.tm = TaskManager(self.BASE_CONCURRENCY, self.backend, on_drained=MagicMock())
         self.tm.register(self.connector_external, self.connector_storage, self.heartbeat_manager)
 
     async def _settle(self) -> None:
@@ -53,8 +56,8 @@ class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0)
                 idle_yields += 1
 
-    async def _start_task(self, task: Task) -> asyncio.Future:
-        future: asyncio.Future = asyncio.get_running_loop().create_future()
+    async def _start_task(self, task: Task) -> asyncio.Future[Any]:
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self.backend.execute = AsyncMock(return_value=future)
         await self.tm.on_task_new(task)
         await self._settle()
@@ -72,13 +75,14 @@ class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
 
 
 class TestTaskManagerRegister(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.backend = _make_backend()
 
     def test_register_calls_backend_register_with_callable(self) -> None:
-        tm = TaskManager(1, self.backend)
+        tm = TaskManager(1, self.backend, on_drained=MagicMock())
         connector_external = AsyncMock(spec=AsyncConnector)
         connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
         heartbeat_manager = MagicMock(spec=HeartbeatManager)
@@ -245,6 +249,7 @@ class TestTaskManagerOnObjectInstruction(_TaskManagerTestCase):
 
 
 class TestExecutionBackendSentinel(unittest.IsolatedAsyncioTestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -262,7 +267,7 @@ class TestExecutionBackendSentinel(unittest.IsolatedAsyncioTestCase):
             async def load_task_inputs(self, task: Task) -> Tuple[Any, List[Any]]:
                 return await self._loader(task)
 
-            async def execute(self, task: Task) -> asyncio.Future:
+            async def execute(self, task: Task) -> asyncio.Future[Any]:
                 return asyncio.get_running_loop().create_future()
 
             async def on_cancel(self, task_cancel: TaskCancel) -> None:

@@ -1,7 +1,7 @@
 import enum
 
 
-class ContainerInstanceLifecycleState(str, enum.Enum):
+class ContainerInstanceLifecycleState(enum.StrEnum):
     CREATING = "CREATING"
     ACTIVE = "ACTIVE"
     INACTIVE = "INACTIVE"

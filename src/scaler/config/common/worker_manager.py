@@ -3,6 +3,7 @@ from typing import Optional
 
 from scaler.config import defaults
 from scaler.config.config_class import ConfigClass
+from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.network_util import resolve_port_zero
@@ -51,6 +52,18 @@ class WorkerManagerConfig(ConfigClass):
         ),
     )
 
+    drain_timeout_seconds: int = dataclasses.field(
+        default=defaults.DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS,
+        metadata=dict(
+            short="-drt",
+            help=(
+                "seconds a unit may take to finish its running tasks after it is told to drain, before the "
+                "worker manager destroys it by force. 0 ends a drain at once, "
+                "-1 lets a drain run until the running tasks finish"
+            ),
+        ),
+    )
+
     unit_timeout_seconds: int = dataclasses.field(
         default=defaults.DEFAULT_WORKER_MANAGER_UNIT_TIMEOUT_SECONDS,
         metadata=dict(
@@ -89,5 +102,7 @@ class WorkerManagerConfig(ConfigClass):
             raise ValueError("max_task_concurrency must be -1 (no limit) or a non-negative integer.")
         if self.scale_down_cooldown_seconds < 0:
             raise ValueError("scale_down_cooldown_seconds must be a non-negative number.")
+        if self.drain_timeout_seconds < NO_LIMIT:
+            raise ValueError("drain_timeout_seconds must be -1 (no deadline) or a non-negative number.")
         if self.unit_timeout_seconds <= 0:
             raise ValueError("unit_timeout_seconds must be a positive number.")

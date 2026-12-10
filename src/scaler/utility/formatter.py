@@ -1,40 +1,36 @@
+from scaler.protocol.capnp import UnitCounts
+
 STORAGE_SIZE_MODULUS = 1024.0
 TIME_MODULUS = 1000
 
 
-def format_bytes(number) -> str:
-    for unit in ["B", "K", "M", "G", "T"]:
-        if number >= STORAGE_SIZE_MODULUS:
-            number /= STORAGE_SIZE_MODULUS
-            continue
+def format_bytes(number: float) -> str:
+    for unit in ["B", "K", "M", "G"]:
+        if number < STORAGE_SIZE_MODULUS:
+            return f"{int(number)}{unit}" if unit in {"B", "K"} else f"{number:.1f}{unit}"
 
-        if unit in {"B", "K"}:
-            return f"{int(number)}{unit}"
+        number /= STORAGE_SIZE_MODULUS
 
-        return f"{number:.1f}{unit}"
-
-    raise ValueError("This should not happen")
+    return f"{number:.1f}T"
 
 
-def format_integer(number):
+def format_integer(number: int) -> str:
     return f"{number:,}"
 
 
-def format_percentage(number: int):
+def format_percentage(number: int) -> str:
     return f"{(number / 1000):.1%}"
 
 
-def format_microseconds(number: int):
-    for unit in ["us", "ms", "s"]:
-        if number >= TIME_MODULUS:
-            number = int(number / TIME_MODULUS)
-            continue
+def format_microseconds(number: int) -> str:
+    if number < TIME_MODULUS:
+        return f"{number / TIME_MODULUS:.1f}ms"
 
-        if unit == "us":
-            return f"{number / TIME_MODULUS:.1f}ms"
+    milliseconds = number // TIME_MODULUS
+    if milliseconds < TIME_MODULUS:
+        return f"{milliseconds}ms"
 
-        too_big_sign = "+" if unit == "s" and number > TIME_MODULUS else ""
-        return f"{int(number)}{too_big_sign}{unit}"
+    return f"{milliseconds // TIME_MODULUS}s"
 
 
 def format_seconds(number: int) -> str:
@@ -47,3 +43,9 @@ def format_seconds(number: int) -> str:
 
     hours, minutes = divmod(minutes, 60)
     return f"{hours}h{minutes}m" if minutes else f"{hours}h"
+
+
+def format_unit_counts(units: UnitCounts) -> str:
+    """The non-zero states, such as "1 active, 3 draining", or "none"."""
+    counts = {"pending": units.pending, "active": units.active, "draining": units.draining, "stopping": units.stopping}
+    return ", ".join(f"{count} {state}" for state, count in counts.items() if count) or "none"

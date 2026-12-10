@@ -12,6 +12,8 @@ import unittest
 from typing import Any
 from unittest.mock import Mock
 
+from typing_extensions import override
+
 from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
@@ -100,6 +102,7 @@ class ScalerFutureEmscriptenResultTest(unittest.TestCase):
     so the behaviour can be exercised on a regular CPython interpreter.
     """
 
+    @override
     def setUp(self) -> None:
         import sys as _sys
 
@@ -117,7 +120,7 @@ class ScalerFutureEmscriptenResultTest(unittest.TestCase):
         import types as _types
 
         def _fake_run_sync(awaitable: Any) -> Any:
-            holder: dict = {}
+            holder: dict[str, Any] = {}
 
             def _runner() -> None:
                 try:
@@ -142,6 +145,7 @@ class ScalerFutureEmscriptenResultTest(unittest.TestCase):
         _sys.modules["pyodide"] = fake_pkg
         _sys.modules["pyodide.ffi"] = fake_ffi
 
+    @override
     def tearDown(self) -> None:
         import sys as _sys
 

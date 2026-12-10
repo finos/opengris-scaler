@@ -6,11 +6,11 @@ from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
 
 
-def sleep_print(sec: int):
+def sleep_print(sec: int) -> int:
     return sec * 1
 
 
-def main():
+def main() -> None:
     setup_logger()
 
     address = "tcp://127.0.0.1:2345"

@@ -4,6 +4,7 @@ import math
 from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.local_process import (
+    LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
     local_children_address,
     stop_local_process,
@@ -27,6 +28,14 @@ class OCIJobsWorkerProvisioner(UnitProvisioner):
     async def create_unit(self, unit_id: str) -> UnitHandle:
         config = self._config
         container_instance_config = config.container_instance_config
+        assert (
+            container_instance_config.compartment_id is not None
+            and container_instance_config.availability_domain is not None
+            and container_instance_config.subnet_id is not None
+            and container_instance_config.container_image is not None
+            and config.object_storage_namespace is not None
+            and config.object_storage_bucket is not None
+        )
         worker = create_oci_worker(
             name=f"oci-hpc-{unit_id}",
             address=config.worker_manager_config.effective_worker_scheduler_address,
@@ -73,6 +82,9 @@ class OCIJobsWorkerProvisioner(UnitProvisioner):
 
     def startup_timeout_seconds(self) -> int:
         return LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS
+
+    def drain_deadline_margin_seconds(self) -> int:
+        return LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS
 
 
 class OCIJobsWorkerManager:

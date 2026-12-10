@@ -1,11 +1,11 @@
 from typing import Dict, List, Optional
 
-from scaler.protocol.capnp import WorkerManagerCommand, WorkerManagerHeartbeat
+from scaler.config.constants import NO_LIMIT
+from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
-from scaler.scheduler.policies.scaling.types import WorkerManagerSnapshot
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
-from scaler.utility.identifiers import WorkerID, WorkerManagerID
-from scaler.utility.snapshot import InformationSnapshot
+from scaler.scheduler.types import ClusterState
+from scaler.utility.identifiers import WorkerManagerID
 
 
 class StaticScalingPolicy(ScalingPolicy):
@@ -13,23 +13,25 @@ class StaticScalingPolicy(ScalingPolicy):
 
     A manager named in `task_concurrency_by_manager` gets its own count, any other gets `task_concurrency`.
     With no count, a manager is asked for the maximum task concurrency it advertises, which also caps every count.
+    A manager that advertises no limit has no maximum to ask for, so it needs a count.
     """
 
-    def __init__(self, task_concurrency: Optional[int], task_concurrency_by_manager: Dict[WorkerManagerID, int]):
+    def __init__(
+        self, task_concurrency: Optional[int], task_concurrency_by_manager: Dict[WorkerManagerID, int]
+    ) -> None:
         self._task_concurrency = task_concurrency
         self._task_concurrency_by_manager = task_concurrency_by_manager
 
     def get_scaling_commands(
-        self,
-        information_snapshot: InformationSnapshot,
-        worker_manager_heartbeat: WorkerManagerHeartbeat,
-        managed_worker_ids: List[WorkerID],
-        worker_manager_snapshots: Dict[WorkerManagerID, WorkerManagerSnapshot],
+        self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
     ) -> List[WorkerManagerCommand]:
-        desired = worker_manager_heartbeat.maxTaskConcurrency
-        task_concurrency = self._task_concurrency_by_manager.get(
-            worker_manager_heartbeat.workerManagerID, self._task_concurrency
-        )
+        info = cluster_state.managers[worker_manager_id]
+        task_concurrency = self._task_concurrency_by_manager.get(worker_manager_id, self._task_concurrency)
+        if task_concurrency is None and info.max_task_concurrency == NO_LIMIT:
+            raise ValueError(
+                f"{worker_manager_id!r} advertises no task concurrency limit, so static scaling has no maximum"
+            )
+        desired = info.max_task_concurrency
         if task_concurrency is not None:
-            desired = min(task_concurrency, desired)
+            desired = task_concurrency if desired == NO_LIMIT else min(task_concurrency, desired)
         return [build_set_desired_command([({}, desired)])]

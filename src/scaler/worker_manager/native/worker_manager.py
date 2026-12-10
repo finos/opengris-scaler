@@ -4,6 +4,7 @@ from scaler.config.section.native_worker_manager import NativeWorkerManagerConfi
 from scaler.config.types.address import AddressConfig
 from scaler.worker.worker import Worker
 from scaler.worker_manager.local_process import (
+    LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
     local_children_address,
     stop_local_process,
@@ -25,7 +26,6 @@ class NativeWorkerProvisioner(UnitProvisioner):
         self._task_queue_size = config.worker_config.per_worker_task_queue_size
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
         self._heartbeat_interval_seconds = config.worker_config.heartbeat_interval_seconds
-        self._task_timeout_seconds = config.worker_config.task_timeout_seconds
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
@@ -48,7 +48,6 @@ class NativeWorkerProvisioner(UnitProvisioner):
             io_threads=self._io_threads,
             task_queue_size=self._task_queue_size,
             heartbeat_interval_seconds=self._heartbeat_interval_seconds,
-            task_timeout_seconds=self._task_timeout_seconds,
             death_timeout_seconds=self._death_timeout_seconds,
             garbage_collect_interval_seconds=self._garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=self._trim_memory_threshold_bytes,
@@ -82,6 +81,9 @@ class NativeWorkerProvisioner(UnitProvisioner):
     def startup_timeout_seconds(self) -> int:
         return LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS
 
+    def drain_deadline_margin_seconds(self) -> int:
+        return LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS
+
 
 class NativeWorkerManager:
     def __init__(self, config: NativeWorkerManagerConfig) -> None:
@@ -103,5 +105,6 @@ class NativeWorkerManager:
             security_config=self._config.security,
             parent_address=self._config.parent_address,
             unit_id=self._config.unit_id,
+            ready_file=self._config.ready_file,
         )
         runner.run()

@@ -21,7 +21,7 @@ class TaskStateMachine:
     ``VanillaTaskController.__route``.
     """
 
-    def __init__(self, debug: bool):
+    def __init__(self, debug: bool) -> None:
         self._debug = debug
         self._paths: List[Tuple[TaskState, str]] = list()
 

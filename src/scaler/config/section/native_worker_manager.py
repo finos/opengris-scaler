@@ -2,6 +2,8 @@ import argparse
 import dataclasses
 from typing import ClassVar, Optional
 
+from typing_extensions import override
+
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker import WorkerConfig
@@ -38,10 +40,22 @@ class NativeWorkerManagerConfig(ConfigClass):
         metadata=dict(help="identity of this worker manager on the parent link, required with parent_address"),
     )
 
+    ready_file: Optional[str] = dataclasses.field(
+        default=None,
+        metadata=dict(
+            help=(
+                "path of a file that holds the pid of this worker manager while it is in service: written on the "
+                "first command from its parent, removed once a shutdown has drained every worker and before the "
+                "parent is notified, and on every exit"
+            )
+        ),
+    )
+
     def __post_init__(self) -> None:
         if (self.parent_address is None) != (self.unit_id is None):
             raise ValueError("parent_address and unit_id must be set together.")
 
+    @override
     @classmethod
     def configure_parser(cls, parser: argparse.ArgumentParser) -> None:
         super().configure_parser(parser)

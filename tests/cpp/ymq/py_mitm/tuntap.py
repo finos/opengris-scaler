@@ -4,7 +4,7 @@ from typing import List
 from scapy.all import TunTapInterface
 
 
-def echo_call(cmd: List[str]):
+def echo_call(cmd: List[str]) -> None:
     print(f"+ {' '.join(cmd)}")
     subprocess.check_call(cmd)
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+from typing import List, Tuple
 from unittest.mock import create_autospec, patch
 
 from scaler.config import defaults
@@ -15,7 +16,7 @@ from scaler.scheduler.controllers.mixins import ClientController, WorkerControll
 from scaler.scheduler.controllers.object_controller import VanillaObjectController
 from scaler.utility.identifiers import ClientID, ObjectID
 
-# asyncio.wait_for on Python 3.10 drops a cancel landing 0 to 2 loop iterations after the answer
+# asyncio.wait_for on Python 3.11 drops a cancel landing 0 to 2 loop iterations after the answer
 LOOP_ITERATIONS_AFTER_THE_ANSWER = 5
 
 SHORT_TIMEOUT_SECONDS = 0.01
@@ -30,7 +31,7 @@ def make_config_controller() -> VanillaConfigController:
     )
 
 
-def make_object_controller(sizes) -> VanillaObjectController:
+def make_object_controller(sizes: List[Tuple[bytes, ObjectID, int]]) -> VanillaObjectController:
     controller = VanillaObjectController(config_controller=make_config_controller())
     client_id = ClientID.generate_client_id()
     for name, object_id, size in sizes:
@@ -92,7 +93,8 @@ class StorageServerStub:
 
     def __init__(self) -> None:
         self.requested = asyncio.Event()
-        self.answer: asyncio.Future = asyncio.get_running_loop().create_future()  # the latest request's
+        # the latest request's
+        self.answer: asyncio.Future[ObjectStorageTotals] = asyncio.get_running_loop().create_future()
 
     async def info_get_total(self) -> ObjectStorageTotals:
         self.answer = asyncio.get_running_loop().create_future()

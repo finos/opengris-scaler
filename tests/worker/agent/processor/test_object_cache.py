@@ -3,6 +3,8 @@ import unittest
 from typing import Any
 from unittest.mock import Mock
 
+from typing_extensions import override
+
 from scaler.client.serializer.mixins import Serializer
 from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
 from scaler.utility.exceptions import DeserializeObjectError
@@ -29,6 +31,7 @@ class ObjectCacheDeserializeFailureTest(unittest.TestCase):
     failure and ``get_object`` must surface it as ``DeserializeObjectError``
     rather than allowing the processor to crash with an unbound local."""
 
+    @override
     def setUp(self) -> None:
         self.client = ClientID(b"Client|test")
         self.object_id = _make_object_id()

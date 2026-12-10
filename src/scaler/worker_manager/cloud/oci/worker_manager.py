@@ -12,6 +12,7 @@ from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConf
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
+    CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -66,21 +67,32 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
     def startup_timeout_seconds(self) -> int:
         return self._config.cloud_children_config.unit_startup_timeout_seconds
 
+    def drain_deadline_margin_seconds(self) -> int:
+        return CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS
+
     async def _start_instance(self, unit_id: str) -> Optional[str]:
         config = self._config
         container_instance_config = config.container_instance_config
         num_workers = max(1, int(config.instance_ocpus))
         worker_config = config.worker_config
         scheduler_address = str(config.worker_manager_config.effective_worker_scheduler_address)
-        requirements_content = load_requirements_content(config.python_worker_environment.requirements_txt)
+        requirements_txt = config.python_worker_environment.requirements_txt
+        assert requirements_txt is not None and container_instance_config.container_image is not None
+        requirements_content = load_requirements_content(requirements_txt)
+        link_arguments = child_link_arguments(
+            self._children_address,
+            config.cloud_children_config,
+            unit_id,
+            num_workers,
+            config.worker_manager_config.drain_timeout_seconds,
+        )
 
         command = f"""scaler_worker_manager baremetal_native {scheduler_address!r} \
-{child_link_arguments(self._children_address, config.cloud_children_config, unit_id, num_workers)} \
+{link_arguments} \
 --worker-type OCI_RAW \
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \
 --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \
---task-timeout-seconds {worker_config.task_timeout_seconds} \
 --garbage-collect-interval-seconds {worker_config.garbage_collect_interval_seconds} \
 --death-timeout-seconds {worker_config.death_timeout_seconds} \
 --trim-memory-threshold-bytes {worker_config.trim_memory_threshold_bytes} \
@@ -179,6 +191,8 @@ class OCIInstancesWorkerManager:
         workers_per_instance = max(1, int(config.instance_ocpus))
         mtc = config.worker_manager_config.max_task_concurrency
         max_instances = math.ceil(mtc / workers_per_instance) if mtc != -1 else -1
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
         self._runner = WorkerManagerRunner(
             name="worker_manager_oci_raw",
             worker_manager_config=config.worker_manager_config,
@@ -187,7 +201,7 @@ class OCIInstancesWorkerManager:
             create_provisioner=lambda children_address: OCIInstancesWorkerProvisioner(
                 config, max_instances, children_address
             ),
-            children_address=config.worker_manager_config.children_address,
+            children_address=children_address,
             io_threads=config.worker_config.io_threads,
         )
 

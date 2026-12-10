@@ -131,7 +131,7 @@ TESTS = {
 }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="AWS HPC Worker Manager Test Harness")
     parser.add_argument("--scheduler", default="tcp://127.0.0.1:2345", help="Scheduler address")
     parser.add_argument("--test", default="all", choices=["all"] + list(TESTS.keys()), help="Test to run")

@@ -1,11 +1,10 @@
 """ConfigClass reconstruction helpers.
 
-There are two distinct data sources that a ConfigClass can be built from, each
-handled by a separate function family:
+A ConfigClass is built from two data sources, which meet in _from_args():
 
-  TOML dict  ->  _from_toml(cls, dict)
   argparse   ->  _from_args(cls, kwargs)          (no subcommands)
                _from_args_with_subcommands(cls, kwargs, dest)   (with subcommands)
+  TOML dict  ->  _from_section(cls, section, dict)   (flattens the dict, then calls _from_args)
 
 Call-graph summary
 ------------------
@@ -14,15 +13,13 @@ ConfigClass.from_args()
        +- _from_args_with_subcommands()   # recurse for nested subcommands
        +- _from_args()              # for non-subcommand fields at each level
   +- _from_args()                  # no subcommands - direct path
-       +- _from_toml()             # for every field that carries section= metadata
-
-_from_toml() only calls itself (for nested ConfigClass fields inside a TOML
-section).  It never calls _from_args or _from_args_with_subcommands.
+       +- _from_section()          # for every field that carries section= metadata
 """
 
 import dataclasses
 from typing import Any, Dict, Optional, Type, TypeVar
 
+from scaler.config.loading import _toml_section_defaults, _warn_about_unknown_keys
 from scaler.config.type_utils import (
     get_list_type,
     get_optional_type,
@@ -37,7 +34,7 @@ from scaler.config.type_utils import (
 T = TypeVar("T")
 
 
-def _from_toml(config_cls: Type[T], data: Dict[str, Any]) -> T:
+def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any]) -> T:
     """Build a ConfigClass instance from a raw TOML section dict.
 
     This is the TOML-only reconstruction path.  It is called by _from_args
@@ -62,8 +59,8 @@ def _from_toml(config_cls: Type[T], data: Dict[str, Any]) -> T:
         - Nested (explicit sub-table): the value at ``data[field.name]`` is a
           dict, which is passed down recursively.
         - Flat: the field name is absent from ``data`` (or its value is not a
-          dict), so the *same* ``data`` dict is passed down and the composed
-          class pulls its own fields from it.  This lets multiple composed
+          dict), so the composed class pulls its own fields from the
+          *same* ``data`` dict.  This lets multiple composed
           classes share a single flat TOML section.
 
     * Type coercion: the same precedence as ``_from_args`` is used - the
@@ -72,39 +69,10 @@ def _from_toml(config_cls: Type[T], data: Dict[str, Any]) -> T:
       e.g. enum fields with an explicit ``type`` constructor and
       ConfigType address fields work identically in both entry points.
 
-    Note: this function reads ``data`` without mutating it.  Multiple composed
-    ConfigClass fields inside the same parent can therefore all receive the
-    same dict safely.
+    Note: this function reads ``data`` without mutating it.
     """
-    normalized = {k.replace("-", "_"): v for k, v in data.items()}
-    result_kwargs: Dict[str, Any] = {}
-    for field in dataclasses.fields(config_cls):  # type: ignore[arg-type]
-        if is_config_class(field.type):
-            if field.name in normalized and isinstance(normalized[field.name], dict):
-                # Explicitly nested sub-table in TOML (e.g. [scheduler.zmq])
-                result_kwargs[field.name] = _from_toml(field.type, normalized[field.name])  # type: ignore[arg-type]
-            else:
-                # Flat layout: let the composed class pick its own fields from parent data
-                result_kwargs[field.name] = _from_toml(field.type, normalized)  # type: ignore[arg-type]
-        else:
-            # Look up using the long name (e.g. "logging_level" for a field with
-            # long="--logging-level"), falling back to the field name when no explicit
-            # long name is set.  This mirrors _toml_section_defaults, which only
-            # accepts the long CLI name as a TOML key.
-            long_key = field.metadata.get("long", f"--{field.name.replace('_', '-')}").lstrip("-").replace("-", "_")
-            if long_key not in normalized:
-                # Field not present in this TOML section - leave it out so the
-                # dataclass default is used when config_cls(**result_kwargs) is called.
-                continue
-            value = normalized[long_key]
-            # Apply type conversion using the same precedence as _from_args: explicit
-            # metadata type first, then the type derived from the field's annotation.
-            if isinstance(value, str):
-                type_fn = field.metadata.get("type") or get_type_args(field.type).get("type")
-                if type_fn and type_fn is not str:
-                    value = type_fn(value)
-            result_kwargs[field.name] = value
-    return config_cls(**result_kwargs)
+    _warn_about_unknown_keys(section, data, config_cls)
+    return _from_args(config_cls, _toml_section_defaults(data, config_cls))
 
 
 def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[Dict[str, Any]] = None) -> T:
@@ -132,7 +100,7 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
 
     1. ``section=`` metadata - value comes from TOML, not from argparse.
        The raw TOML section is located by name and reconstructed via
-       _from_toml().  Handles three TOML shapes:
+       _from_section().  Handles three TOML shapes:
          a. Discriminated union list: each item has a ``type`` key (or
             whatever ``discriminator`` names) that selects the concrete class.
          b. Single dict (``[section]`` table): reconstructed as a single
@@ -154,7 +122,7 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
             raw = (toml_data or {}).get(section_name)
 
             # Unwrap List[X] or Optional[X] to get the inner ConfigClass type
-            # that _from_toml will be called with.
+            # that _from_section will be called with.
             inner_type: Any
             if is_list(field.type):
                 inner_type = get_list_type(field.type)
@@ -177,14 +145,21 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
                 discriminator = field.metadata["discriminator"]
                 tag_map = {m._tag: m for m in get_union_args(inner_type)}
                 items = raw if isinstance(raw, list) else [raw]
-                result_kwargs[field.name] = [_from_toml(tag_map[item[discriminator]], item) for item in items]
+                result_kwargs[field.name] = []
+                for item_i, item in enumerate(items):
+                    # The discriminator chooses the class, so it is no field of that class.
+                    fields = {key: value for key, value in item.items() if key != discriminator}
+                    # Items can share a type, so a warning names the item by its position.
+                    label = f"{section_name} #{item_i + 1}"
+                    result_kwargs[field.name].append(_from_section(tag_map[item[discriminator]], label, fields))
             elif isinstance(raw, dict):
                 # Single TOML table [section]: reconstruct one instance.
                 # If the field expects a list, wrap the single instance.
-                instance: Any = _from_toml(inner_type, raw)
+                instance: Any = _from_section(inner_type, section_name, raw)  # pyrefly: ignore[bad-argument-type]
                 result_kwargs[field.name] = [instance] if is_list(field.type) else instance
             else:  # list of dicts - TOML [[array of tables]]
-                result_kwargs[field.name] = [_from_toml(inner_type, item) for item in raw]
+                # pyrefly: ignore[bad-argument-type]
+                result_kwargs[field.name] = [_from_section(inner_type, section_name, item) for item in raw]
         elif is_config_class(field.type):
             # Nested ConfigClass with no section= - recurse, sharing the same
             # mutable kwargs so the nested class pops its own fields out.

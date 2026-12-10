@@ -26,23 +26,23 @@ class _ProcessProfiler:
 
 
 class VanillaProfilingManager(ProfilingManager, Looper):
-    def __init__(self):
+    def __init__(self) -> None:
         self._process_profiler_by_pid: Dict[int, _ProcessProfiler] = {}
 
-    def on_process_start(self, pid: int):
+    def on_process_start(self, pid: int) -> None:
         if pid in self._process_profiler_by_pid:
             raise ValueError(f"process {pid=} is already registered.")
 
         self._process_profiler_by_pid[pid] = _ProcessProfiler(psutil.Process(pid))
 
-    def on_process_end(self, pid: int):
+    def on_process_end(self, pid: int) -> None:
         if pid not in self._process_profiler_by_pid:
             logger.error(f"process {pid=} is not registered.")
             return
 
         self._process_profiler_by_pid.pop(pid)
 
-    def on_task_start(self, pid: int, task_id: TaskID):
+    def on_task_start(self, pid: int, task_id: TaskID) -> None:
         process_profiler = self._process_profiler_by_pid.get(pid)
 
         if process_profiler is None:
@@ -67,6 +67,7 @@ class VanillaProfilingManager(ProfilingManager, Looper):
             raise ValueError(f"task {task_id=!r} is not the current task task_id={process_profiler.current_task_id!r}.")
 
         assert process_profiler.start_time is not None
+        assert process_profiler.start_cpu_time is not None
         assert process_profiler.init_memory_rss is not None
         assert process_profiler.peak_memory_rss is not None
 
@@ -90,9 +91,10 @@ class VanillaProfilingManager(ProfilingManager, Looper):
 
         return ProfileResult(time_delta, memory_delta, cpu_time_delta)
 
-    async def routine(self):
+    async def routine(self) -> None:
         for process_profiler in self._process_profiler_by_pid.values():
             if process_profiler.current_task_id is not None:
+                assert process_profiler.peak_memory_rss is not None
                 try:
                     process_profiler.peak_memory_rss = max(
                         process_profiler.peak_memory_rss, self.__process_memory_rss(process_profiler.process)
@@ -101,7 +103,7 @@ class VanillaProfilingManager(ProfilingManager, Looper):
                     logger.warning(f"profiling missing process: pid={process_profiler.process.pid}")
 
     @staticmethod
-    def __process_time():
+    def __process_time() -> float:
         return time.monotonic()
 
     @staticmethod

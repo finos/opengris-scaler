@@ -5,6 +5,9 @@ import sys
 import time
 import unittest
 from concurrent.futures import CancelledError, TimeoutError
+from typing import List
+
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
@@ -30,7 +33,7 @@ _GRACEFUL_SHUTDOWN_MAX_SECONDS = 30
 _HEARTBEAT_TIMEOUT_SECONDS = 120
 
 
-def noop_sleep(sec: int):
+def noop_sleep(sec: int) -> int:
     time.sleep(sec)
     return sec
 
@@ -51,7 +54,6 @@ def _build_worker_manager(combo: SchedulerClusterCombo, manager_id: str) -> Nati
                 per_worker_capabilities=WorkerCapabilities({}),
                 per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                 heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
-                task_timeout_seconds=base_worker_config.task_timeout_seconds,
                 death_timeout_seconds=base_worker_config.death_timeout_seconds,
                 garbage_collect_interval_seconds=base_worker_config.garbage_collect_interval_seconds,
                 trim_memory_threshold_bytes=base_worker_config.trim_memory_threshold_bytes,
@@ -69,17 +71,19 @@ def _build_worker_manager(combo: SchedulerClusterCombo, manager_id: str) -> Nati
 
 
 class TestClusterDisconnect(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
         pass
 
-    def test_cluster_disconnect(self):
+    def test_cluster_disconnect(self) -> None:
         dying_manager = _build_worker_manager(self.combo, "test_manager")
         dying_process = multiprocessing.get_context("spawn").Process(target=dying_manager.run)
         dying_process.start()
@@ -99,7 +103,7 @@ class TestClusterDisconnect(unittest.TestCase):
         "hangs on Windows: client teardown blocks forever waiting on a killed peer's socket "
         "shutdown; see https://github.com/finos/opengris-scaler/issues/912",
     )
-    def test_scheduler_disconnect_raises_disconnected_error(self):
+    def test_scheduler_disconnect_raises_disconnected_error(self) -> None:
         """When the scheduler connection drops with tasks in flight, the futures fail with a descriptive
         DisconnectedError naming the scheduler -- not a bare TimeoutError() that reads as if the task
         itself timed out. n_workers=0, so the task stays in flight until the scheduler vanishes."""
@@ -111,6 +115,7 @@ class TestClusterDisconnect(unittest.TestCase):
             future = client.submit(noop_sleep, 30)
             time.sleep(2)  # let the task register on the scheduler
 
+            assert self.combo._scheduler is not None
             self.combo._scheduler.kill()  # scheduler vanishes: crash / network partition
 
             with self.assertRaises((DisconnectedError, TimeoutError)):
@@ -128,6 +133,7 @@ class TestClusterDisconnect(unittest.TestCase):
     "graceful shutdown via SIGINT is POSIX-only.",
 )
 class TestGracefulWorkerShutdown(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -136,8 +142,9 @@ class TestGracefulWorkerShutdown(unittest.TestCase):
         )
         self.address = self.combo.get_address()
         self.client = Client(self.address)
-        self._manager_processes: list = []
+        self._manager_processes: List[multiprocessing.Process] = []
 
+    @override
     def tearDown(self) -> None:
         for proc in self._manager_processes:
             if proc.is_alive():
@@ -163,6 +170,7 @@ class TestGracefulWorkerShutdown(unittest.TestCase):
         # Graceful SIGINT: manager sends SIGTERM to worker -> worker sends WDN -> scheduler
         # re-queues the task immediately. Without WDN the task would stay assigned to the
         # dead worker until the heartbeat timeout (_HEARTBEAT_TIMEOUT_SECONDS).
+        assert proc_a.pid is not None
         os.kill(proc_a.pid, signal.SIGINT)
 
         self._start_manager("manager_b")  # worker B picks up the re-queued task

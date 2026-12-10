@@ -13,6 +13,9 @@ logger = logging.getLogger(__name__)
 # A worker process imports scaler and dials its manager in seconds; one that has not reported by now never will.
 LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS = 60
 
+# A worker process has no fleet of its own to destroy once its drain timeout passes.
+LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS = 0
+
 # A worker tears down in about 8 seconds: 5 to notify the scheduler, 3 to stop its processors.
 LOCAL_PROCESS_STOP_TIMEOUT_SECONDS = 30
 LOCAL_PROCESS_EXIT_POLL_SECONDS = 0.1

@@ -1,12 +1,6 @@
 import dataclasses
 import enum
-import sys
-from typing import Optional
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
+from typing import Optional, Self, Set
 
 from scaler.config.mixins import ConfigType
 
@@ -20,7 +14,7 @@ class SocketType(enum.Enum):
     wss = "wss"
 
     @staticmethod
-    def allowed_types():
+    def allowed_types() -> Set[str]:
         return {t.value for t in SocketType}
 
 
@@ -35,7 +29,7 @@ class AddressConfig(ConfigType):
     port: Optional[int] = None
     path: Optional[str] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not isinstance(self.type, SocketType):
             raise TypeError(f"Invalid socket type {self.type}, available types are: {SocketType.allowed_types()}")
 

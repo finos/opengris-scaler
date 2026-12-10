@@ -2,6 +2,8 @@ import gc
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError
@@ -29,6 +31,7 @@ class YMQSyncConnectorConnectFailureTest(unittest.TestCase):
 
 
 class YMQConnectorShutDownTest(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.context = ymq.IOContext()
         self.binder = ymq.BinderSocket(self.context, "binder")

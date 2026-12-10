@@ -111,7 +111,6 @@ address.
          instance_type = "t3.medium"
          aws_region = "us-east-1"
          logging_level = "INFO"
-         task_timeout_seconds = 60
 
       Run command:
 
@@ -133,8 +132,7 @@ address.
              --requirements-txt /path/to/requirements.txt \
              --instance-type t3.medium \
              --aws-region us-east-1 \
-             --logging-level INFO \
-             --task-timeout-seconds 60
+             --logging-level INFO
 
 After services are up, you should be good to go and can use the client to
 submit tasks to workers provisioned on AWS.

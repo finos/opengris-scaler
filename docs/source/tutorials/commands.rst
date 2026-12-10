@@ -28,8 +28,10 @@ Command Arguments/Config Conventions
 All commands support either command line or ``--config <toml config>``/``-c <toml config>``. In practice, most deployments use TOML files.
 
 - Precedence: ``Command-line flags > TOML settings > built-in defaults``.
+- A config file can hold every argument of a command, also the required ones.
 - Key naming: long CLI flags converted to snake case (for example, ``--max-task-concurrency`` -> ``max_task_concurrency``).
-- Unified launcher: ``scaler`` reads ``[scheduler]``, ``[[worker_manager]]``, ``[object_storage_server]``, ``[top]``, and ``[gui]`` sections.
+- A command ignores a key or a section that it does not know, and prints a warning with the name that comes closest.
+- Unified launcher: ``scaler`` reads the ``[object_storage_server]``, ``[scheduler]``, ``[[worker_manager]]``, and ``[gui]`` sections.
 
 .. list-table:: Command to TOML mapping
    :header-rows: 1
@@ -222,7 +224,7 @@ Scheduler examples
 
         .. code-block:: bash
 
-            scaler_scheduler --config scheduler.toml tcp://127.0.0.1:6378
+            scaler_scheduler --config scheduler.toml
 
     .. group-tab:: command line
 
@@ -262,14 +264,10 @@ Scheduler arguments
      - No
      - Auto from bind address
      - Monitor endpoint, defaults to ``bind_address.port + 2``, or port 0 when the scheduler binds port 0.
-   * - ``-p``, ``--protected``
+   * - ``-p``, ``--protected``, ``--no-protected``
      - No
-     - ``False``
+     - ``True``
      - Protect scheduler/workers from client shutdown requests.
-   * - ``-mt``, ``--max-number-of-tasks-waiting``
-     - No
-     - ``-1``
-     - Max queued tasks while workers are saturated (``-1`` means unlimited).
    * - ``-ct``, ``--client-timeout-seconds``
      - No
      - ``60``
@@ -278,10 +276,6 @@ Scheduler arguments
      - No
      - ``60``
      - Worker heartbeat timeout.
-   * - ``-ot``, ``--object-retention-seconds``
-     - No
-     - ``60``
-     - Object retention timeout.
    * - ``-ls``, ``--load-balance-seconds``
      - No
      - ``1``
@@ -363,11 +357,13 @@ Scheduler behavior notes
 Protected mode
 ^^^^^^^^^^^^^^
 
-When ``--protected`` is enabled, client shutdown requests cannot stop the scheduler and workers.
+The scheduler is protected by default: :py:func:`~Client.shutdown()` raises ``ValueError``, and only disconnects the client that called it.
+
+With ``--no-protected``, or ``protected = false`` in ``[scheduler]``, every client can stop the scheduler and the workers.
 
 .. code-block:: bash
 
-    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --protected
+    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --no-protected
 
 .. _object-storage-addresses:
 
@@ -457,8 +453,12 @@ Arguments (shared by all subcommands)
      - Object storage server address (required for some remote worker setups).
    * - ``-mtc``, ``--max-task-concurrency``
      - No
-     - ``os.cpu_count() - 1``
+     - ``os.cpu_count() or 1``
      - Max workers/jobs (``-1`` means no limit where supported).
+   * - ``-drt``, ``--drain-timeout-seconds``
+     - No
+     - ``-1``
+     - Seconds a unit may take to finish its running tasks after it is told to drain, before it is destroyed by force. ``0`` ends a drain at once: the worker manager starts to destroy the unit within a second; ``-1`` lets a drain run until the running tasks finish.
    * - ``-uts``, ``--unit-timeout-seconds``
      - No
      - ``60``
@@ -490,10 +490,6 @@ Arguments (shared by all subcommands)
      - No
      - ``2``
      - Worker heartbeat interval.
-   * - ``-tts``, ``--task-timeout-seconds``
-     - No
-     - ``0``
-     - Task timeout (``0`` means no timeout).
    * - ``-dts``, ``--death-timeout-seconds``
      - No
      - ``300``
@@ -620,6 +616,10 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
      - With ``--parent-address``
      - ``None``
      - Identity of this worker manager on the parent link.
+   * - ``--ready-file``
+     - No
+     - ``None``
+     - Path of a file that holds the manager's pid while it is in service. See :doc:`worker_managers/baremetal_native`.
 
 Subcommand: ``symphony``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -692,6 +692,10 @@ AWS ECS (Fargate) worker manager.
             ecs_cluster = "scaler-cluster"
             ecs_task_definition = "scaler-task-definition"
             aws_region = "us-east-1"
+            python_version = "3.12"
+            requirements_txt = """
+            opengris-scaler
+            """
 
         Run command:
 
@@ -709,7 +713,9 @@ AWS ECS (Fargate) worker manager.
                 --ecs-subnets subnet-0abc123,subnet-0def456 \
                 --ecs-cluster scaler-cluster \
                 --ecs-task-definition scaler-task-definition \
-                --aws-region us-east-1
+                --aws-region us-east-1 \
+                --python-version 3.12 \
+                --requirements-txt "opengris-scaler"
 
 .. list-table::
    :header-rows: 1
@@ -742,14 +748,14 @@ AWS ECS (Fargate) worker manager.
      - No
      - ``public.ecr.aws/v4u8j8r6/scaler:latest``
      - Container image used for workers.
-   * - ``--ecs-python-requirements``
-     - No
-     - ``tomli;pargraph;parfun;pandas``
-     - Python dependency string passed to task runtime.
-   * - ``--ecs-python-version``
-     - No
-     - ``3.12.11``
+   * - ``--python-version``
+     - Yes
+     - -
      - Python runtime version for ECS task.
+   * - ``--requirements-txt``
+     - Yes
+     - -
+     - Packages to install in the task at startup, newline-separated or a path to a file. Must include ``opengris-scaler``.
    * - ``--ecs-task-definition``
      - No
      - ``scaler-task-definition``
@@ -953,7 +959,7 @@ Object storage examples
 
         .. code-block:: bash
 
-            scaler_object_storage_server --config object_storage.toml tcp://127.0.0.1:6379
+            scaler_object_storage_server --config object_storage.toml
 
     .. group-tab:: command line
 
@@ -1007,7 +1013,7 @@ Top examples
 
         .. code-block:: bash
 
-            scaler_top --config top.toml tcp://127.0.0.1:6380
+            scaler_top --config top.toml
 
     .. group-tab:: command line
 
@@ -1068,7 +1074,7 @@ UI examples
 
         .. code-block:: bash
 
-            scaler_gui --config gui.toml tcp://127.0.0.1:6380
+            scaler_gui --config gui.toml
 
     .. group-tab:: command line
 

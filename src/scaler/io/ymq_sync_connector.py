@@ -19,8 +19,8 @@ class YMQSyncConnector(SyncConnector):
         identity: bytes,
         address: AddressConfig,
         security_config: Optional[SecurityConfig] = None,
-    ):
-        self._ymq_context = context
+    ) -> None:
+        self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address = address
 
@@ -29,10 +29,10 @@ class YMQSyncConnector(SyncConnector):
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -49,7 +49,7 @@ class YMQSyncConnector(SyncConnector):
     def identity(self) -> bytes:
         return self._identity
 
-    def send(self, message: BaseMessage):
+    def send(self, message: BaseMessage) -> None:
         # one read of self._socket: destroy() on another thread may clear it between a check and a use
         socket = self._socket
         if socket is None:

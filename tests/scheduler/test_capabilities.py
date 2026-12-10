@@ -3,6 +3,8 @@ import unittest
 from concurrent.futures import TimeoutError
 from typing import Dict
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
@@ -30,6 +32,7 @@ def task_capabilities() -> Dict[str, int]:
 
 
 class TestCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -41,10 +44,11 @@ class TestCapabilities(unittest.TestCase):
         )
         self.address = self.combo.get_address()
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 
-    def test_capabilities(self):
+    def test_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
@@ -69,7 +73,6 @@ class TestCapabilities(unittest.TestCase):
                         per_worker_capabilities=WorkerCapabilities({"gpu": -1}),
                         per_worker_task_queue_size=base_config.worker_config.per_worker_task_queue_size,
                         heartbeat_interval_seconds=base_config.worker_config.heartbeat_interval_seconds,
-                        task_timeout_seconds=base_config.worker_config.task_timeout_seconds,
                         death_timeout_seconds=base_config.worker_config.death_timeout_seconds,
                         garbage_collect_interval_seconds=base_config.worker_config.garbage_collect_interval_seconds,
                         trim_memory_threshold_bytes=base_config.worker_config.trim_memory_threshold_bytes,
@@ -92,7 +95,7 @@ class TestCapabilities(unittest.TestCase):
             gpu_process.terminate()
             gpu_process.join()
 
-    def test_graph_capabilities(self):
+    def test_graph_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
@@ -118,7 +121,6 @@ class TestCapabilities(unittest.TestCase):
                         per_worker_capabilities=WorkerCapabilities({"gpu": -1}),
                         per_worker_task_queue_size=base_config.worker_config.per_worker_task_queue_size,
                         heartbeat_interval_seconds=base_config.worker_config.heartbeat_interval_seconds,
-                        task_timeout_seconds=base_config.worker_config.task_timeout_seconds,
                         death_timeout_seconds=base_config.worker_config.death_timeout_seconds,
                         garbage_collect_interval_seconds=base_config.worker_config.garbage_collect_interval_seconds,
                         trim_memory_threshold_bytes=base_config.worker_config.trim_memory_threshold_bytes,
@@ -143,6 +145,7 @@ class TestCapabilities(unittest.TestCase):
 
 
 class TestWorkerReceivesCapabilities(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
@@ -153,6 +156,7 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 

@@ -7,17 +7,10 @@ including remote function execution, object referencing, and waiting for task co
 import atexit
 import concurrent.futures
 import inspect
-import sys
-from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, Tuple, TypeVar, Union, cast
+from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
-import psutil
 import ray._private.worker
-
-if sys.version_info >= (3, 10):
-    from typing import ParamSpec
-else:
-    from typing_extensions import ParamSpec
 
 from scaler.client.client import Client
 from scaler.client.future import ScalerFuture
@@ -35,10 +28,8 @@ from scaler.config.defaults import (
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
-    DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
-    DEFAULT_OBJECT_RETENTION_SECONDS,
+    DEFAULT_MAX_TASK_CONCURRENCY,
     DEFAULT_PER_WORKER_QUEUE_SIZE,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
@@ -46,7 +37,7 @@ from scaler.config.defaults import (
 from scaler.config.section.scheduler import PolicyConfig
 
 
-def _not_implemented(*args, **kwargs) -> None:
+def _not_implemented(*args: Any, **kwargs: Any) -> None:
     raise NotImplementedError
 
 
@@ -55,7 +46,7 @@ def _no_op(*_args, **_kwargs) -> None:
 
 
 class NotImplementedMock(Mock):
-    def __getattr__(self, _name):
+    def __getattr__(self, name: str) -> Any:
         raise NotImplementedError("this module is not supported in Scaler compatibility layer.")
 
 
@@ -97,18 +88,15 @@ client: Optional[Client] = None
 def scaler_init(
     address: Optional[str] = None,
     *,
-    n_workers: Optional[int] = psutil.cpu_count(),
+    n_workers: int = DEFAULT_MAX_TASK_CONCURRENCY,
     object_storage_address: Optional[str] = None,
     monitor_address: Optional[str] = None,
     per_worker_capabilities: Optional[Dict[str, int]] = None,
     worker_io_threads: int = DEFAULT_IO_THREADS,
     scheduler_io_threads: int = DEFAULT_IO_THREADS,
-    max_number_of_tasks_waiting: int = DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
     heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     client_timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
     worker_timeout_seconds: int = DEFAULT_WORKER_TIMEOUT_SECONDS,
-    object_retention_seconds: int = DEFAULT_OBJECT_RETENTION_SECONDS,
-    task_timeout_seconds: int = DEFAULT_TASK_TIMEOUT_SECONDS,
     death_timeout_seconds: int = DEFAULT_WORKER_DEATH_TIMEOUT,
     load_balance_seconds: int = DEFAULT_LOAD_BALANCE_SECONDS,
     load_balance_trigger_times: int = DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
@@ -154,12 +142,9 @@ def scaler_init(
             per_worker_capabilities=per_worker_capabilities,
             worker_io_threads=worker_io_threads,
             scheduler_io_threads=scheduler_io_threads,
-            max_number_of_tasks_waiting=max_number_of_tasks_waiting,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             client_timeout_seconds=client_timeout_seconds,
             worker_timeout_seconds=worker_timeout_seconds,
-            object_retention_seconds=object_retention_seconds,
-            task_timeout_seconds=task_timeout_seconds,
             death_timeout_seconds=death_timeout_seconds,
             load_balance_seconds=load_balance_seconds,
             load_balance_trigger_times=load_balance_trigger_times,
@@ -216,7 +201,7 @@ def is_initialized() -> bool:
 patch("ray.is_initialized", new=is_initialized).start()
 
 
-def ensure_init():
+def ensure_init() -> None:
     """
     This is an internal function that ensures the Scaler client is initialized, calling `init()` with
     default parameters if it is not already initialized.
@@ -322,7 +307,7 @@ class RayRemote(Generic[P, T]):
 
     _num_returns: int
 
-    def __init__(self, fn: Callable[P, T], num_returns: int = 1, **kwargs) -> None:
+    def __init__(self, fn: Callable[P, T], num_returns: int = 1, **kwargs: Any) -> None:
         """
         Initializes the remote function wrapper.
 
@@ -335,7 +320,7 @@ class RayRemote(Generic[P, T]):
         self._set_options(num_returns=num_returns)
         self._fn = fn
 
-    def _set_options(self, **kwargs) -> None:
+    def _set_options(self, **kwargs: Any) -> None:
         if "num_returns" in kwargs:
             self._set_num_returns(kwargs["num_returns"])
 
@@ -348,7 +333,7 @@ class RayRemote(Generic[P, T]):
 
         self._num_returns = num_returns
 
-    def remote(self, *args: P.args, **kwargs: P.kwargs) -> Union[RayObjectReference, List[RayObjectReference]]:
+    def remote(self, *args: P.args, **kwargs: P.kwargs) -> Union[RayObjectReference[T], List[RayObjectReference[Any]]]:
         """
         Executes the wrapped function remotely.
 
@@ -361,6 +346,7 @@ class RayRemote(Generic[P, T]):
             or a list of RayObjectReferences if num_returns > 1.
         """
         ensure_init()
+        assert client is not None
 
         # Ray supports passing object references into other remote functions
         # so we must take special care to get their values
@@ -374,7 +360,7 @@ class RayRemote(Generic[P, T]):
 
         return [RayObjectReference(future, index=i) for i in range(self._num_returns)]
 
-    def options(self, *args, **kwargs) -> "RayRemote[P, T]":
+    def options(self, *args: Any, **kwargs: Any) -> "RayRemote[P, T]":
         return RayRemote(self._fn, *args, **kwargs)
 
 
@@ -412,13 +398,16 @@ def put(obj: Any) -> ObjectReference:
         An ObjectReference that can be used to retrieve the object.
     """
     ensure_init()
+    assert client is not None
     return client.send_object(obj)
 
 
 patch("ray.put", new=put).start()
 
 
-def remote(*args, **kwargs) -> Union[RayRemote, Callable]:
+def remote(
+    *args: Any, **kwargs: Any
+) -> Union[RayRemote[..., Any], Callable[[Callable[..., Any]], RayRemote[..., Any]]]:
     """
     A decorator that creates a `RayRemote` instance from a regular function.
 
@@ -432,7 +421,7 @@ def remote(*args, **kwargs) -> Union[RayRemote, Callable]:
         that produces a RayRemote instance.
     """
 
-    def _decorator(fn: Callable) -> RayRemote:
+    def _decorator(fn: Callable[P, T]) -> RayRemote[P, T]:
         if isinstance(fn, type):  # Check if 'fn' is a class
             raise NotImplementedError(
                 "Decorating classes with @ray.remote is not yet supported in Scaler compatibility layer."
@@ -450,7 +439,7 @@ def remote(*args, **kwargs) -> Union[RayRemote, Callable]:
 patch("ray.remote", new=remote).start()
 
 
-def cancel(ref: RayObjectReference) -> None:
+def cancel(ref: RayObjectReference[Any]) -> None:
     """
     Attempts to cancel the execution of a task. Mimics `ray.cancel()`.
 
@@ -473,8 +462,7 @@ class _RayUtil:
         for future in concurrent.futures.as_completed(future_to_ref.keys()):
             yield future_to_ref[cast(ScalerFuture, future)]
 
-    # python3.8 cannot handle giving real type hints to `fn`
-    def map_unordered(self, fn: RayRemote, values: List[V]) -> Iterator[T]:
+    def map_unordered(self, fn: RayRemote[[V], T], values: List[V]) -> Iterator[T]:
         """
         Applies a remote function to each value in a list and yields the results
         as they become available. Mimics `ray.util.map_unordered()`.
@@ -487,7 +475,7 @@ class _RayUtil:
         if fn._num_returns > 1:
             raise TypeError("map_unordered only supports remote functions with num_returns=1")
 
-        refs = [cast(RayObjectReference, fn.remote(v)) for v in values]
+        refs = [cast(RayObjectReference[T], fn.remote(v)) for v in values]
         for ref in self.as_completed(refs):
             yield ref.get()
 
@@ -526,7 +514,7 @@ def wait(
 
             if num_returns is not None and len(done) == num_returns:
                 break
-    except concurrent.futures.TimeoutError:
+    except TimeoutError:
         pass
 
     return list(done), [ref for ref in refs if ref not in done]

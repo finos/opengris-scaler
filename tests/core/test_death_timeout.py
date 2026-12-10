@@ -3,6 +3,8 @@ import socket
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import (
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -11,7 +13,6 @@ from scaler.config.defaults import (
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
     DEFAULT_PER_WORKER_QUEUE_SIZE,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig
@@ -25,15 +26,15 @@ from tests.utility.utility import logging_test_name
 
 
 class TestDeathTimeout(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_no_scheduler(self):
+    def test_no_scheduler(self) -> None:
         """A worker that never reaches a scheduler quits once its death timeout passes."""
         # a bound socket that never listens refuses every connection, and no other process can take its port
-        refusing_socket = socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM)
-        self.addCleanup(refusing_socket.close)
+        refusing_socket = self.enterContext(socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM))
         refusing_socket.bind(("127.0.0.1", OS_PICKED_PORT))
         refusing_port = refusing_socket.getsockname()[1]
 
@@ -49,7 +50,6 @@ class TestDeathTimeout(unittest.TestCase):
             heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
             garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
             trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
-            task_timeout_seconds=DEFAULT_TASK_TIMEOUT_SECONDS,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
             logging_paths=DEFAULT_LOGGING_PATHS,
@@ -61,7 +61,7 @@ class TestDeathTimeout(unittest.TestCase):
         worker.start()
         worker.join()
 
-    def test_shutdown(self):
+    def test_shutdown(self) -> None:
         logging.info("test with explicitly shutdown")
         # Test 2: Running the Combo and sending shutdown
         cluster = SchedulerClusterCombo(
@@ -78,17 +78,17 @@ class TestDeathTimeout(unittest.TestCase):
         # this is combo cluster, client only shutdown clusters, not scheduler, so scheduler need be shutdown also
         cluster.shutdown()
 
-    def test_no_timeout_if_suspended(self):
+    def test_no_timeout_if_suspended(self) -> None:
         """
         Client and scheduler shouldn't time out a client if it is running inside a suspended processor.
         """
 
         client_timeout_seconds = 3
 
-        def parent(c: Client):
+        def parent(c: Client) -> str:
             return c.submit(child).result()
 
-        def child():
+        def child() -> str:
             time.sleep(client_timeout_seconds + 1)  # prevents the parent task to execute.
             return "OK"
 

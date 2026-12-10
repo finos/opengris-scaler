@@ -62,6 +62,7 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModStatus, ProcessorStatus);
     REG_STRUCT(kModStatus, WorkerStatus);
     REG_STRUCT(kModStatus, WorkerManagerStatus);
+    REG_STRUCT(kModStatus, UnitCounts);
     REG_STRUCT(kModStatus, ScalingManagerStatus);
     REG_STRUCT(kModStatus, BinderStatus);
 
@@ -93,6 +94,8 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModMessage, InformationRequest);
     REG_STRUCT(kModMessage, InformationResponse);
     REG_STRUCT(kModMessage, WorkerDisconnectNotification);
+    REG_STRUCT(kModMessage, UnitShutdown);
+    REG_STRUCT(kModMessage, WorkerManagerDisconnectNotification);
     REG_STRUCT(kModMessage, Message);
 
     REG_STRUCT(kModObjectStorage, ObjectRequestHeader);

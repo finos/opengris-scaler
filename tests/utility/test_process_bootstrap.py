@@ -4,17 +4,21 @@ import tempfile
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.utility.process_bootstrap import bootstrap_process
 
 
 class TestBootstrapProcessEnablesFaulthandler(unittest.TestCase):
+    @override
     def setUp(self) -> None:
-        self.mock_enable = mock.patch("scaler.utility.process_bootstrap.faulthandler.enable").start()
-        mock.patch("scaler.utility.process_bootstrap.setup_logger").start()
-        self.addCleanup(mock.patch.stopall)
+        self.mock_enable = self.enterContext(mock.patch("scaler.utility.process_bootstrap.faulthandler.enable"))
+        self.enterContext(mock.patch("scaler.utility.process_bootstrap.setup_logger"))
 
     def _mock_resolved_log_path(self, log_path: str) -> None:
-        mock.patch("scaler.utility.process_bootstrap.get_logger_info", return_value=("", "INFO", (log_path,))).start()
+        self.enterContext(
+            mock.patch("scaler.utility.process_bootstrap.get_logger_info", return_value=("", "INFO", (log_path,)))
+        )
 
     def test_dash_sentinel_targets_stdout(self) -> None:
         self._mock_resolved_log_path("-")

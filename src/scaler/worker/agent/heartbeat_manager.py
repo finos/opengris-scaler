@@ -6,7 +6,7 @@ import psutil
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
-from scaler.protocol.capnp import ProcessorStatus, Resource, WorkerHeartbeat, WorkerHeartbeatEcho
+from scaler.protocol.capnp import ProcessorStatus, Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
 from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
@@ -28,7 +28,7 @@ def _host_network_counters() -> Tuple[int, int]:
         return 0, 0
     if counters is None:
         return 0, 0
-    return int(counters.bytes_sent), int(counters.bytes_recv)
+    return counters.bytes_sent, counters.bytes_recv
 
 
 class VanillaHeartbeatManager(Looper, HeartbeatManager):
@@ -39,19 +39,19 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         task_queue_size: int,
         worker_manager_id: WorkerManagerID,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         self._agent_process = psutil.Process()
         self._capabilities = capabilities
         self._task_queue_size = task_queue_size
         self._worker_manager_id = worker_manager_id
         self._security_config = security_config
 
-        self._connector_external: Optional[AsyncConnector] = None
-        self._connector_manager: Optional[AsyncConnector] = None
-        self._connector_storage: Optional[AsyncObjectStorageConnector] = None
-        self._worker_task_manager: Optional[TaskManager] = None
-        self._timeout_manager: Optional[TimeoutManager] = None
-        self._processor_manager: Optional[ProcessorManager] = None
+        self._connector_external: AsyncConnector
+        self._connector_manager: AsyncConnector
+        self._connector_storage: AsyncObjectStorageConnector
+        self._worker_task_manager: TaskManager
+        self._timeout_manager: TimeoutManager
+        self._processor_manager: ProcessorManager
 
         self._start_timestamp_nanoseconds = 0
         self._latency_microseconds = 0
@@ -66,7 +66,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         worker_task_manager: TaskManager,
         timeout_manager: TimeoutManager,
         processor_manager: ProcessorManager,
-    ):
+    ) -> None:
         self._connector_external = connector_external
         self._connector_manager = connector_manager
         self._connector_storage = connector_storage
@@ -74,7 +74,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         self._timeout_manager = timeout_manager
         self._processor_manager = processor_manager
 
-    async def on_heartbeat_echo(self, heartbeat: WorkerHeartbeatEcho):
+    async def on_heartbeat_echo(self, heartbeat: WorkerHeartbeatEcho) -> None:
         if self._start_timestamp_nanoseconds == 0:
             # not handling echo if we didn't send out heartbeat
             return
@@ -89,7 +89,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
             self._object_storage_address = AddressConfig(scheme, address_message.host, address_message.port)
             await self._connector_storage.connect(self._object_storage_address, security_config=self._security_config)
 
-    async def routine(self):
+    async def routine(self) -> None:
         processors = self._processor_manager.processors()
 
         for processor_holder in processors:
@@ -125,6 +125,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
             hostname=get_hostname(),
             netSentBytes=net_sent,
             netRecvBytes=net_recv,
+            state=WorkerState.draining if self._worker_task_manager.is_draining() else WorkerState.active,
         )
         # The manager judges liveness by these heartbeats, so they never wait on the scheduler's echo.
         await self._connector_manager.send(heartbeat, detached=True)

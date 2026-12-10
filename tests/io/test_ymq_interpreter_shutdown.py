@@ -14,13 +14,15 @@ process where it crosses a ``noexcept`` frame, and leaves it hanging where it do
 
 These reproduce on CPython up to 3.13 only. 3.14 narrowed the window in which it refuses the GIL to a
 foreign thread, so the scenarios happen to survive it and the tests pass without proving anything.
-The CI test job pins 3.10, which is affected, so they still have teeth there; if that pin ever moves
+The CI test job pins 3.11, which is affected, so they still have teeth there; if that pin ever moves
 past 3.13, this file stops being a regression test.
 """
 
 import subprocess
 import sys
 import unittest
+
+from typing_extensions import override
 
 from scaler.utility.logging.utility import setup_logger
 from tests.io import interpreter_shutdown_subject
@@ -32,6 +34,7 @@ INTERPRETER_EXIT_TIMEOUT_SECONDS = 60
 class TestYMQInterpreterShutdown(unittest.TestCase):
     """A ymq socket still alive at interpreter exit must not hang or abort the process."""
 
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)

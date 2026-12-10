@@ -12,7 +12,7 @@ from PIL import Image, UnidentifiedImageError
 from scaler import Client, SchedulerClusterCombo
 
 
-def process_image(source: str, dest: str):
+def process_image(source: str, dest: str) -> None:
     try:
         im = Image.open(source)
     except UnidentifiedImageError:
@@ -29,7 +29,7 @@ def process_image(source: str, dest: str):
     print(f"Saved processed image into {dest}")
 
 
-def main():
+def main() -> None:
     script_path = os.path.dirname(os.path.abspath(__file__))
 
     if len(sys.argv) != 2:

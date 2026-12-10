@@ -6,7 +6,7 @@ import psutil
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
-from scaler.protocol.capnp import Resource, WorkerHeartbeat, WorkerHeartbeatEcho
+from scaler.protocol.capnp import Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
 from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
@@ -37,11 +37,11 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
 
         self._agent_process = psutil.Process()
 
-        self._connector_external: Optional[AsyncConnector] = None
-        self._connector_manager: Optional[AsyncConnector] = None
-        self._connector_storage: Optional[AsyncObjectStorageConnector] = None
-        self._task_manager: Optional["TaskManager"] = None
-        self._timeout_manager: Optional[TimeoutManager] = None
+        self._connector_external: AsyncConnector
+        self._connector_manager: AsyncConnector
+        self._connector_storage: AsyncObjectStorageConnector
+        self._task_manager: "TaskManager"
+        self._timeout_manager: TimeoutManager
 
         self._start_timestamp_nanoseconds = 0
         self._latency_microseconds = 0
@@ -101,6 +101,7 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
             processors=self._processor_status_provider.get_processor_statuses(),
             capabilities=dict_to_capabilities(self._capabilities),
             workerManagerID=self._worker_manager_id,
+            state=WorkerState.draining if self._task_manager.is_draining() else WorkerState.active,
         )
         # The manager judges liveness by these heartbeats, so they never wait on the scheduler's echo.
         await self._connector_manager.send(heartbeat, detached=True)

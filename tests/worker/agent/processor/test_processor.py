@@ -4,10 +4,12 @@ from typing import Any, Optional
 from unittest import mock
 from unittest.mock import Mock
 
+from typing_extensions import override
+
 import scaler.worker.agent.processor.processor as processor_module
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
-from scaler.io.ymq import SocketStopRequestedError
+from scaler.io.ymq import ConnectionLostError, SocketStopRequestedError
 from scaler.protocol.capnp import Task, TaskResultType
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
@@ -50,6 +52,7 @@ class ProcessorLogExitTest(unittest.TestCase):
     """__log_exit is the processor's only report of why its main loop stopped, so it must name the orphaned task,
     keep the traceback for genuine faults, and stay quiet for a teardown the agent itself requested."""
 
+    @override
     def setUp(self) -> None:
         self.processor = _make_processor()
 
@@ -73,7 +76,7 @@ class ProcessorLogExitTest(unittest.TestCase):
         record = self.__log_exit("object storage error", exception=exception)
 
         self.assertEqual(record.levelno, logging.ERROR)
-        self.assertIsNotNone(record.exc_info)
+        assert record.exc_info
         self.assertIs(record.exc_info[1], exception)
 
     def test_in_flight_task_is_named_when_an_exception_is_present(self) -> None:
@@ -130,6 +133,7 @@ class ProcessorSendResultTest(unittest.TestCase):
     """_current_task must stay set until the result is fully handed off, so a failure part-way through can still
     report which task was orphaned."""
 
+    @override
     def setUp(self) -> None:
         self.processor = _make_processor()
         self.processor._connector_agent = Mock()
@@ -139,9 +143,7 @@ class ProcessorSendResultTest(unittest.TestCase):
         self.processor._current_task = self.task
 
         # a failing hand-off is retried with a backoff; the retries themselves are covered below
-        patcher = mock.patch.object(processor_module.time, "sleep")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(processor_module.time, "sleep"))
 
     def __send_result(self) -> None:
         self.processor._Processor__send_result(
@@ -167,6 +169,7 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
     """A finished task's result is unreproducible work, so a transport that drops under the hand-off must be
     retried instead of unwinding the main loop, which exits the processor and loses the result."""
 
+    @override
     def setUp(self) -> None:
         self.processor = _make_processor()
         self.processor._connector_agent = Mock()
@@ -176,9 +179,7 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
         self.processor._current_task = self.task
 
         # the retries sleep between attempts; nothing here depends on wall-clock time
-        patcher = mock.patch.object(processor_module.time, "sleep")
-        self.sleep = patcher.start()
-        self.addCleanup(patcher.stop)
+        self.sleep = self.enterContext(mock.patch.object(processor_module.time, "sleep"))
 
     def __send_result(self) -> None:
         self.processor._Processor__send_result(
@@ -186,8 +187,8 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
         )
 
     @staticmethod
-    def __canceled_send() -> SocketStopRequestedError:
-        return SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "connection aborted mid-write")
+    def __canceled_send() -> ConnectionLostError:
+        return ConnectionLostError(ymq.ErrorCode.ConnectionLost, "connection aborted mid-write")
 
     def test_a_dropped_storage_write_is_retried_until_it_lands(self) -> None:
         storage: Any = self.processor._connector_storage
@@ -245,6 +246,17 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
         self.assertEqual(storage.set_object.call_count, 1)
         self.sleep.assert_not_called()
 
+    def test_a_stopped_agent_connector_is_not_retried(self) -> None:
+        # Only a lost connection comes back: a socket that stopped stays stopped, so a retry can only fail again.
+        agent: Any = self.processor._connector_agent
+        agent.send.side_effect = SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "socket shut down")
+
+        with self.assertRaises(SocketStopRequestedError):
+            self.__send_result()
+
+        self.assertEqual(agent.send.call_count, 1)
+        self.sleep.assert_not_called()
+
     def test_backoff_grows_between_attempts(self) -> None:
         storage: Any = self.processor._connector_storage
         storage.set_object.side_effect = [self.__canceled_send(), self.__canceled_send(), None]
@@ -265,6 +277,7 @@ class ProcessorRunForeverTest(unittest.TestCase):
     """SystemExit must reach multiprocessing's _bootstrap, otherwise the processor exits 0 and the exit code
     the task asked for is lost."""
 
+    @override
     def setUp(self) -> None:
         self.processor = _make_processor()
         self.processor._connector_agent = Mock()

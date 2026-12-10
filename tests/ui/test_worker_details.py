@@ -5,7 +5,7 @@ The processors name what is on a core, and everything else the worker holds is w
 """
 
 import unittest
-from typing import Any, Collection, Dict, List
+from typing import Any, Collection, Dict, List, Sequence
 
 from scaler.config.types.address import AddressConfig
 from scaler.protocol.capnp import (
@@ -20,6 +20,7 @@ from scaler.protocol.capnp import (
     StateWorker,
     TaskManagerStatus,
     TaskState,
+    UnitCounts,
     WorkerManagerStatus,
     WorkerState,
     WorkerStatus,
@@ -56,6 +57,8 @@ def report(
     worker: bytes = WORKER,
     suspended: Collection[int] = (),
     rss_bytes: int = 1_000_000,
+    state: WorkerState = WorkerState.active,
+    manager_details: Sequence[ScalingManagerStatus.WorkerManagerDetail] = (),
 ) -> bool:
     """One status frame in which `worker` has a processor per running task, `suspended` naming the held ones.
 
@@ -98,10 +101,11 @@ def report(
                     hostname="box-1",
                     netSentBytes=0,
                     netRecvBytes=0,
+                    state=state,
                 )
             ]
         ),
-        scalingManager=ScalingManagerStatus(managedWorkers=[], workerManagerDetails=[]),
+        scalingManager=ScalingManagerStatus(managedWorkers=[], workerManagerDetails=list(manager_details)),
     )
     return app._process_scheduler(StateScheduler.from_bytes(status.to_bytes()))
 
@@ -319,3 +323,26 @@ class TestTaskStatus(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDrainOnBothTabs(unittest.TestCase):
+    def test_a_draining_worker_and_the_units_of_its_manager_reach_both_tabs(self) -> None:
+        """The Overview rows and the Workers tab card show the state and unit counts the scheduler reports."""
+        app = make_app()
+        manager = ScalingManagerStatus.WorkerManagerDetail(
+            workerManagerID=b"manager",
+            identity="manager-source",
+            lastSeenSeconds=1,
+            maxTaskConcurrency=4,
+            capabilities="",
+            units=UnitCounts(pending=1, active=2, draining=3, stopping=4),
+        )
+        report(app, running=[], state=WorkerState.draining, manager_details=[manager])
+
+        self.assertEqual(app._workers_data[WORKER.decode()]["state"], "draining")
+        section = app._worker_details_section(BrowserView(), _RenderCache())
+        (card,) = [worker for group in section["worker_details"] for worker in group["workers"]]
+        self.assertEqual(card["state"], "draining")
+        manager_row = app._worker_managers_data["manager"]
+        units = [manager_row[field] for field in ("pending_units", "active_units", "draining_units", "stopping_units")]
+        self.assertEqual(units, [1, 2, 3, 4])

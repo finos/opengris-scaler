@@ -3,6 +3,8 @@ import socket
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.types.address import AddressConfig
@@ -14,11 +16,12 @@ TASK_TIMEOUT_SECONDS = 30
 
 
 class TestCluster(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_manual_storage_address(self):
+    def test_manual_storage_address(self) -> None:
         N_TASKS = 8
         N_WORKERS = N_TASKS
 
@@ -32,7 +35,7 @@ class TestCluster(unittest.TestCase):
 
         combo.shutdown()
 
-    def test_workers_dial_the_port_their_worker_manager_bound(self):
+    def test_workers_dial_the_port_their_worker_manager_bound(self) -> None:
         """The worker manager binds its children address on port 0, and its workers reach it and run a task."""
         combo = SchedulerClusterCombo(n_workers=1)
         try:
@@ -41,16 +44,17 @@ class TestCluster(unittest.TestCase):
         finally:
             combo.shutdown()
 
-    def test_scheduler_listens_once_constructed(self):
+    def test_scheduler_listens_once_constructed(self) -> None:
         """The combo returns only after its scheduler accepts connections, so a client with a short timeout fits."""
         combo = SchedulerClusterCombo(n_workers=1)
         try:
             port = AddressConfig.from_string(combo.get_address()).port
+            assert port is not None
             socket.create_connection(("127.0.0.1", port)).close()
         finally:
             combo.shutdown()
 
-    def test_failed_startup_stops_started_processes(self):
+    def test_failed_startup_stops_started_processes(self) -> None:
         """A scheduler that fails to bind makes the combo raise and stop the object storage server it started."""
         with socket.socket() as taken:
             taken.bind(("127.0.0.1", 0))
@@ -66,7 +70,7 @@ class TestCluster(unittest.TestCase):
             process.join()
         self.assertEqual(leaked, [])
 
-    def test_failed_scheduler_start_stops_started_processes(self):
+    def test_failed_scheduler_start_stops_started_processes(self) -> None:
         """A scheduler that fails to start makes the combo raise that error and stop the object storage server."""
         try:
             with mock.patch.object(SchedulerProcess, "start", side_effect=RuntimeError("scheduler failed to start")):
@@ -79,7 +83,7 @@ class TestCluster(unittest.TestCase):
                 process.join()
         self.assertEqual(leaked, [])
 
-    def test_wait_until_ready_returns_the_bound_address_again(self):
+    def test_wait_until_ready_returns_the_bound_address_again(self) -> None:
         """A second wait_until_ready on a running process returns the address the first one got."""
         combo = SchedulerClusterCombo(n_workers=1)
         try:

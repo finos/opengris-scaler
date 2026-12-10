@@ -1,17 +1,22 @@
 import argparse
 import dataclasses
 import sys
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, Self
 
 import argcomplete
 
-from scaler.config.loading import _env_defaults, _find_config_arg, _load_toml, _toml_section_defaults
+from scaler.config.loading import (
+    _env_defaults,
+    _find_config_arg,
+    _load_toml,
+    _toml_section_defaults,
+    _warn_about_unknown_keys,
+)
 from scaler.config.reconstruction import _from_args, _from_args_with_subcommands
+from scaler.config.section import SECTIONS
 
 # Re-export parse_bool so existing imports from this module continue to work.
 from scaler.config.type_utils import get_optional_type, get_type_args, is_config_class, is_optional
-
-T = TypeVar("T", bound="ConfigClass")
 
 
 class ConfigClass:
@@ -251,8 +256,8 @@ class ConfigClass:
             if field.default_factory is not dataclasses.MISSING:
                 kwargs["default"] = field.default_factory()
 
-            # when store_true or store_false is set, setting the type raises a type error
-            if kwargs.get("action") not in ("store_true", "store_false"):
+            # an action that takes no value raises a type error when the type is set
+            if kwargs.get("action") not in ("store_true", "store_false", argparse.BooleanOptionalAction):
                 # sometimes the user will set the type manually
                 if "type" not in kwargs:
                     for key, value in get_type_args(field.type).items():
@@ -264,7 +269,7 @@ class ConfigClass:
             parser.add_argument(*args, **kwargs)
 
     @classmethod
-    def parse(cls: Type[T], program_name: str, section: str, disable_config_flag: bool = False) -> T:
+    def parse(cls, program_name: str, section: str, disable_config_flag: bool = False) -> Self:
         subcommand_fields = [
             field
             for field in dataclasses.fields(cls)  # type: ignore[arg-type]
@@ -279,7 +284,7 @@ class ConfigClass:
             # Pre-scan for --config before building the subparser tree so TOML
             # defaults can be injected into each subparser during construction.
             config_path = _find_config_arg(sys.argv)
-            toml_data = _load_toml(config_path) if config_path else {}
+            toml_data = _load_toml(config_path, SECTIONS) if config_path else {}
 
             _build_subparser_tree(cls, parser, parent_cls=cls, sections=[section], dest="_sub", toml_data=toml_data)
             argcomplete.autocomplete(parser)
@@ -296,15 +301,15 @@ class ConfigClass:
         cls.configure_parser(parser)
         argcomplete.autocomplete(parser)
 
-        # Pass 1: locate --config without failing on unrecognised args.
-        config_path_str: Optional[str] = vars(parser.parse_known_args()[0]).get("config")
-
         # Load TOML and inject section values as defaults (below CLI, above hardcoded).
+        config_path = cls.find_config_path(disable_config_flag=disable_config_flag)
         toml_data: Dict[str, Any] = {}  # type: ignore[no-redef]
         injected_dests: Dict[str, Any] = {}
-        if config_path_str:
-            toml_data = _load_toml(config_path_str)
-            toml_defs = _toml_section_defaults(toml_data.get(section, {}), cls)
+        if config_path:
+            toml_data = _load_toml(config_path, SECTIONS)
+            section_data = toml_data.get(section, {})
+            _warn_about_unknown_keys(section, section_data, cls)
+            toml_defs = _toml_section_defaults(section_data, cls)
             if toml_defs:
                 parser.set_defaults(**toml_defs)
                 injected_dests.update(toml_defs)
@@ -322,7 +327,7 @@ class ConfigClass:
             if action.required and action.dest in injected_dests:
                 action.required = False
 
-        # Pass 2: full parse - CLI wins.
+        # CLI wins.
         kwargs = vars(parser.parse_args())
         if not disable_config_flag:
             kwargs.pop("config", None)
@@ -334,20 +339,38 @@ class ConfigClass:
         return _from_args(cls, kwargs, full_toml)
 
     @classmethod
+    def find_config_path(cls, argv: Optional[List[str]] = None, disable_config_flag: bool = False) -> Optional[str]:
+        """Return the path of the config file, which may hold required arguments and the defaults that --help prints.
+
+        The parser knows every option of the class: argparse reads a -ca that it does not know as -c with the value "a".
+        """
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument("--help", "-h", action="store_true")
+        if not disable_config_flag:
+            parser.add_argument("--config", "-c")
+        cls.configure_parser(parser)
+        for action in parser._actions:
+            action.required = False
+
+        return vars(parser.parse_known_args(argv)[0]).get("config")
+
+    @classmethod
     def parse_with_section(
-        cls: Type[T], program_name: str, section_data: Dict[str, Any], argv: Optional[List[str]] = None
-    ) -> T:
+        cls, program_name: str, section_data: Dict[str, Any], argv: Optional[List[str]] = None
+    ) -> Self:
         """Parse CLI args using section_data as pre-loaded TOML defaults.
 
         Unlike parse(), this method does not load any config file - the caller
         is responsible for pre-loading the relevant TOML section and passing it
-        as section_data.  argv defaults to sys.argv[1:] when None.
+        as section_data.
+        argv defaults to sys.argv[1:] when None, and may name the config file that the caller has loaded.
 
         This is used by entry points that do their own TOML lookup (for example
         scaler_worker_manager, which scans [[worker_manager]] entries by type)
         before delegating field parsing to the appropriate config class.
         """
         parser = argparse.ArgumentParser(prog=program_name, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+        parser.add_argument("--config", "-c", metavar="FILE", help="Path to the TOML configuration file.")
         cls.configure_parser(parser)
         argcomplete.autocomplete(parser)
 
@@ -367,6 +390,7 @@ class ConfigClass:
                 action.required = False
 
         kwargs = vars(parser.parse_args(argv))
+        kwargs.pop("config")
         return _from_args(cls, kwargs)
 
 

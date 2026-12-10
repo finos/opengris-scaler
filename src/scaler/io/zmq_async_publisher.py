@@ -12,7 +12,7 @@ from scaler.protocol.capnp import BaseMessage
 
 
 class ZMQAsyncPublisher(AsyncPublisher):
-    def __init__(self, context: zmq.asyncio.Context, identity: bytes):
+    def __init__(self, context: zmq.asyncio.Context, identity: bytes) -> None:
         self._zmq_context = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
@@ -33,10 +33,10 @@ class ZMQAsyncPublisher(AsyncPublisher):
         assert isinstance(endpoint, bytes)
         self._address = AddressConfig.from_string(endpoint.decode())
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -53,7 +53,7 @@ class ZMQAsyncPublisher(AsyncPublisher):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def send(self, message: BaseMessage):
+    async def send(self, message: BaseMessage) -> None:
         if self._socket is None:
             return
 

@@ -118,10 +118,12 @@ max_task_concurrency
 ``max_task_concurrency`` defines the rule-level capacity cap for a manager.
 
 * Type: integer.
-* The effective cap is ``min(rule.max_task_concurrency, heartbeat.max_task_concurrency)``.
+* The effective cap is ``min(rule.max_task_concurrency, heartbeat.max_task_concurrency)`` over the finite values.
+* A heartbeat ``max_task_concurrency`` of ``-1`` means no limit: an online manager with no effective cap absorbs all
+  remaining demand at its priority, while a finite rule cap still caps it.
 * A lower-priority manager only scales above its floor after all higher-priority managers reach their effective caps.
 * A higher-priority manager only scales down after lower-priority managers are drained to their floors.
-* A manager's worker count includes serving workers only: a draining worker takes no new task.
+* A manager's worker count includes active workers only: a draining worker takes no new task.
 * Omitted or empty: the cap is the manager's heartbeat ``max_task_concurrency``.
 
 min_task_concurrency
@@ -131,7 +133,8 @@ min_task_concurrency
 
 * Type: non-negative integer, at most the rule's ``max_task_concurrency``.
 * Omitted: the floor is ``0``.
-* The effective floor is ``min(rule.min_task_concurrency, heartbeat.max_task_concurrency)``.
+* The effective floor is ``min(rule.min_task_concurrency, heartbeat.max_task_concurrency)`` for finite heartbeat caps.
+* A heartbeat cap of ``-1`` leaves the floor unchanged.
 * The manager never gets fewer than its floor, even with no tasks.
 * The floor applies to tasks without capabilities only; capability requests stay driven by demand.
 * Every floor counts toward the demand first: only demand beyond the sum of the floors fills tiers in priority order.

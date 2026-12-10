@@ -2,6 +2,8 @@ import ipaddress
 import unittest
 from unittest import mock
 
+from typing_extensions import override
+
 from scaler.config.types.address import AddressConfig
 from scaler.utility.network_util import get_hostname, resolve_port_zero
 
@@ -9,6 +11,7 @@ BOUND = AddressConfig.from_string("tcp://0.0.0.0:45605")
 
 
 class TestGetHostname(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         get_hostname.cache_clear()
         self.addCleanup(get_hostname.cache_clear)
