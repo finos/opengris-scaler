@@ -140,8 +140,8 @@ class VanillaTaskManager(Looper, TaskManager):
             await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.cancelNotFound)
             return
 
-        if entry.state != _TaskState.WAITING and not task_cancel.flags.force:
-            # a task on a processor, running or suspended, is cancelled only by force
+        if entry.state == _TaskState.ENDING or (entry.state != _TaskState.WAITING and not task_cancel.flags.force):
+            # an ending task's result is on its way; a task on a processor, running or suspended, needs force
             await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.cancelFailed)
             return
 
