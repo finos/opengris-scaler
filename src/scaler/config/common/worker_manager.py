@@ -75,6 +75,16 @@ class WorkerManagerConfig(ConfigClass):
         ),
     )
 
+    liveness_file: Optional[str] = dataclasses.field(
+        default=None,
+        metadata=dict(
+            help=(
+                "path of a file that the worker manager touches every heartbeat interval, for a liveness probe: "
+                "a file that stops changing means the worker manager hangs"
+            )
+        ),
+    )
+
     children_address: Optional[AddressConfig] = dataclasses.field(
         default=None,
         metadata=dict(
@@ -83,7 +93,8 @@ class WorkerManagerConfig(ConfigClass):
                 "address this worker manager binds for its units to dial. "
                 "Defaults to 127.0.0.1 on port 0. On port 0, the units dial the port the OS picked. "
                 "A worker manager whose units are remote resources "
-                "(EC2 instances, ECS tasks, OCI container instances) needs an address those resources can reach."
+                "(EC2 instances, ECS tasks, OCI container instances, EKS pods) "
+                "needs an address those resources can reach."
             ),
         ),
     )

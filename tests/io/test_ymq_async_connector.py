@@ -1,0 +1,74 @@
+import asyncio
+import socket
+import subprocess
+import sys
+import unittest
+from unittest.mock import AsyncMock
+
+from typing_extensions import override
+
+from scaler.config.types.address import AddressConfig
+from scaler.io.mixins import ConnectorRemoteType
+from scaler.io.ymq import IOContext
+from scaler.io.ymq_async_connector import YMQAsyncConnector
+from scaler.io.ymq_async_object_storage_connector import YMQAsyncObjectStorageConnector
+from scaler.utility.network_util import OS_PICKED_PORT
+from tests.io import peer_identity_subject
+
+TIMEOUT_SECONDS = 0.5
+
+# The subject waits up to 30 s for the receive to fail, and exits at once when it grows too much.
+PEER_IDENTITY_SUBJECT_TIMEOUT_SECONDS = 60
+
+
+class TestConnect(unittest.IsolatedAsyncioTestCase):
+    """A connector tries for 51 s to reach its peer. The event loop must stay free meanwhile."""
+
+    @override
+    def setUp(self) -> None:
+        # a bound socket that never listens refuses every connection, and no other process can take its port
+        refusing_socket = self.enterContext(socket.socket(socket.AddressFamily.AF_INET, socket.SocketKind.SOCK_STREAM))
+        refusing_socket.bind(("127.0.0.1", OS_PICKED_PORT))
+        self.address = AddressConfig.from_string(f"tcp://127.0.0.1:{refusing_socket.getsockname()[1]}")
+
+    async def test_a_connector_leaves_the_event_loop_free(self) -> None:
+        connector = YMQAsyncConnector(IOContext(), identity=b"connector", callback=AsyncMock())
+
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                await connector.connect(self.address, ConnectorRemoteType.Binder)
+
+    async def test_an_object_storage_connector_leaves_the_event_loop_free(self) -> None:
+        connector = YMQAsyncObjectStorageConnector(IOContext(), identity=b"connector")
+
+        with self.assertRaises(TimeoutError):
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                await connector.connect(self.address)
+
+        self.assertFalse(connector.is_connected())
+
+
+@unittest.skipIf(sys.platform == "win32", "needs SIGSTOP to keep the peer from reading its socket")
+class TestPeerIdentity(unittest.TestCase):
+    def test_a_peer_back_under_another_identity_ends_the_connection(self) -> None:
+        """A peer that dies with unread bytes resets the link, and another process then listens at its address.
+
+        The pending receive fails with ConnectorSocketClosedByRemoteEnd.
+        The connector does not reconnect to the stranger in a loop.
+        The scenario runs in a subprocess, which ends itself if it grows past 512 MiB.
+        """
+        completed = subprocess.run(
+            [sys.executable, "-m", peer_identity_subject.SUBJECT_MODULE],
+            capture_output=True,
+            text=True,
+            timeout=PEER_IDENTITY_SUBJECT_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(
+            completed.returncode,
+            peer_identity_subject.EXIT_CLOSED_BY_REMOTE_END,
+            f"stdout: {completed.stdout}\nstderr: {completed.stderr[-2000:]}",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

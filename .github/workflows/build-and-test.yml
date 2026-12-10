@@ -161,3 +161,74 @@ jobs:
         env:
           RUN_JUPYTERLITE_TEST: '1'
         run: python -m unittest tests.wasm.test_jupyterlite -v
+
+  eks-tests:
+    name: EKS Worker Manager Tests (floci)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      FLOCI_IMAGE: floci/floci:2.5.0
+      KUBECTL_VERSION: v1.34.1
+      EKS_CLUSTER: e2e
+      WORKER_IMAGE: scaler-eks-worker:e2e
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@8d3c67de8e2fe68ef647c8db1e6a09f647780f40 # v2.19.0
+        with:
+          egress-policy: audit
+
+      - name: 'Checkout Repository'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - uses: ./.github/actions/setup-env
+        with:
+          os: ${{ runner.os }}
+          python-version: '3.11'
+
+      - uses: ./.github/actions/3rd-party-libraries
+        with:
+          os: ${{ runner.os }}
+
+      - uses: ./.github/actions/install-wheel
+
+      - name: Install the test dependency group
+        run: uv pip install --system --group test
+
+      - name: Install kubectl
+        run: |
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -fsSLo "${RUNNER_TEMP}/bin/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          chmod +x "${RUNNER_TEMP}/bin/kubectl"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      # floci starts each EKS cluster as a k3s container on this runner's Docker.
+      - name: Start floci
+        run: |
+          docker run -d --name floci -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock "${FLOCI_IMAGE}"
+          for attempt in $(seq 60); do curl -fs http://localhost:4566/_floci/health > /dev/null && break; sleep 1; done
+
+      # The image carries this runner's Python with the wheel installed, so it builds in seconds.
+      - name: Build the worker image
+        run: python -m tests.worker_manager.cloud.aws_eks.worker_image "$(ls dist/*.whl | head -n 1)" "${WORKER_IMAGE}" ubuntu:24.04
+
+      - name: Create the EKS cluster
+        run: |
+          python -m tests.worker_manager.cloud.aws_eks.floci_cluster up "${EKS_CLUSTER}" "${RUNNER_TEMP}/eks"
+          python -m tests.worker_manager.cloud.aws_eks.floci_cluster load-image "${EKS_CLUSTER}" "${WORKER_IMAGE}"
+
+      - name: Run the EKS tests
+        env:
+          SCALER_EKS_E2E: '1'
+          SCALER_EKS_E2E_CLUSTER: ${{ env.EKS_CLUSTER }}
+          SCALER_EKS_E2E_IMAGE: ${{ env.WORKER_IMAGE }}
+        run: |
+          export SCALER_EKS_E2E_DIRECTORY="${RUNNER_TEMP}/eks"
+          python -m pytest -v tests/worker_manager/cloud/aws_eks/test_cluster.py
+
+      # A node under disk pressure schedules no pod.
+      - name: Dump the node and floci on failure
+        if: failure()
+        run: |
+          kubectl --kubeconfig "${RUNNER_TEMP}/eks/kubeconfig" describe nodes || true
+          docker logs floci 2>&1 | tail -n 100 || true

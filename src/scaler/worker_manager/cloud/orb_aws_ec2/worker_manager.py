@@ -28,6 +28,7 @@ from scaler.worker_manager.cloud.child_command import (
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +143,9 @@ class ORBWorkerProvisioner(UnitProvisioner):
         await self._sdk.delete_template(template_id=template_id)
         logger.info(f"returned instance {instance_id}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        return False  # a lost instance says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 
@@ -241,8 +245,8 @@ class ORBAWSEC2WorkerManager:
         if self._config.debug_dump_path is not None:
             self._dump_debug_state(self._config.debug_dump_path, resource_id, template_kwargs)
 
-        def create_provisioner(children_address: AddressConfig) -> ORBWorkerProvisioner:
-            return ORBWorkerProvisioner(
+        def create_fleet_controller(children_address: AddressConfig) -> UnitController:
+            provisioner = ORBWorkerProvisioner(
                 max_instances=max_instances,
                 sdk=sdk,
                 template_kwargs=template_kwargs,
@@ -252,6 +256,11 @@ class ORBAWSEC2WorkerManager:
                 workers_per_instance=workers_per_instance,
                 startup_timeout_seconds=self._config.cloud_children_config.unit_startup_timeout_seconds,
             )
+            return UnitController(
+                provisioner,
+                self._config.worker_config.per_worker_capabilities.capabilities,
+                self._config.worker_manager_config,
+            )
 
         children_address = self._config.worker_manager_config.children_address
         assert children_address is not None
@@ -259,8 +268,7 @@ class ORBAWSEC2WorkerManager:
             name="worker_manager_orb_aws_ec2",
             worker_manager_config=self._config.worker_manager_config,
             heartbeat_interval_seconds=self._config.worker_config.heartbeat_interval_seconds,
-            capabilities=self._config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=create_provisioner,
+            create_fleet_controller=create_fleet_controller,
             children_address=children_address,
             io_threads=self._config.worker_config.io_threads,
         )

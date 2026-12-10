@@ -138,7 +138,7 @@ How It Works
 
 The worker manager connects to the scheduler and waits for scaling commands. On every heartbeat the scheduler sends a ``setDesiredTaskConcurrency`` command that declares the desired worker count per capability set. The worker manager spawns worker subprocesses to converge toward that target, and replaces a worker that dies on its own.
 
-A worker that exits tells its manager, which replaces it at once. A worker that is killed or hangs sends nothing, and is replaced once it misses heartbeats for ``--unit-timeout-seconds``.
+A worker that exits, also one that is killed, is replaced at once. A worker that hangs is replaced once it misses heartbeats for ``--unit-timeout-seconds``.
 
 To shed a worker, the manager drains it: the worker takes no new task, the scheduler takes back its queued tasks, and the worker exits once its running task finishes. With ``--drain-timeout-seconds``, a worker that has not finished in time is terminated, and its task runs again elsewhere; ``0`` starts to terminate a shed worker within a second.
 
@@ -149,8 +149,8 @@ With ``--ready-file``, the manager marks itself in service with a file that hold
 
 1. On start, the manager removes the file, in case a killed manager left it behind.
 2. On the first ``WorkerManagerCommand`` from its parent, the manager writes the file, also for a desired task concurrency of zero.
-3. On ``UnitShutdown``, the file stays while the workers drain.
-4. Once the last worker is gone, the manager removes the file, then sends ``WorkerManagerDisconnectNotification`` to its parent.
+3. On ``UnitShutdown``, or on SIGTERM with ``--unit-id``, the file stays while the workers drain.
+4. Once the last worker is gone, the manager removes the file, then sends ``WorkerManagerDisconnectNotification`` to its parent, unless a SIGTERM sent it already.
 5. On any other exit, the manager removes the file.
 
 A manager that is told to shut down before its first command never writes the file.
@@ -176,7 +176,8 @@ Baremetal Native Parameters
 * ``--max-task-concurrency`` (``-mtc``): Maximum number of worker subprocesses. Set to ``-1`` for no limit (default: number of CPUs − 1).
 * ``--num-of-workers`` (``-n``): Alias for ``--max-task-concurrency``.
 * ``--preload``: Python module path to preload in each worker before it accepts tasks (e.g., ``my_package.preload``).
-* ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler.
+* ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it tells the parent that it is gone and sends it no more heartbeats, lets its workers finish their running tasks, and exits. SIGINT stops it at once.
+  An ECS, EC2 or OCI parent destroys the unit's resource as soon as it is told, which ends the running tasks: only an EKS parent leaves the pod to Kubernetes.
 * ``--ready-file``: Path of a file that holds the pid of the manager while it is in service. It lets a platform that hosts the manager, such as a Kubernetes pod, tell a retired manager from one in service. See `Ready File`_.
 
 Common Parameters

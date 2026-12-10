@@ -1,7 +1,86 @@
+import dataclasses
 from abc import ABC, abstractmethod
-from typing import Hashable
+from typing import Dict, Hashable, List
+
+from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
+from scaler.utility.mixins import Looper, Reporter
 
 UnitHandle = Hashable  # opaque to the controller: each provisioner picks its own type
+
+
+@dataclasses.dataclass(frozen=True)
+class FleetStatus:
+    """What a worker manager reports to its parent in each heartbeat."""
+
+    max_task_concurrency: int  # NO_LIMIT = unlimited
+    capabilities: Dict[str, int]
+    active_task_concurrency: int
+    assigned_tasks: int
+    units: UnitCounts
+
+
+class FleetController(Looper, Reporter):
+    """The units of a worker manager: the runner passes it every message about them, and asks it what each unit does.
+
+    It sends no message itself: the runner answers each unit heartbeat from the state the controller keeps.
+    """
+
+    @abstractmethod
+    def on_command(self, requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest]) -> None:
+        """The parent asks for these task concurrencies, each for the tasks that need its capabilities."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def on_unit_heartbeat(self, unit_id: str, active_task_concurrency: int, assigned_tasks: int) -> None:
+        raise NotImplementedError()
+
+    @abstractmethod
+    def on_unit_disconnect(self, unit_id: str) -> None:
+        """The unit is about to exit."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def is_unit_serving(self, unit_id: str) -> bool:
+        """True for a unit that runs the task concurrency it is told: False for one that waits or must drain."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def is_unit_waiting(self, unit_id: str) -> bool:
+        """True for a unit that gets no order yet. A unit that neither serves nor waits must drain and exit."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def get_unit_task_concurrency(self, unit_id: str) -> int:
+        """The task concurrency a serving unit runs: always that of a whole unit."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def get_connected_unit_ids(self) -> List[str]:
+        """The units that sent a heartbeat and that a message can reach."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def get_status(self) -> FleetStatus:
+        raise NotImplementedError()
+
+    @abstractmethod
+    def begin_shutdown(self) -> None:
+        """Drain every unit and ignore new commands. A repeated call does nothing."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def is_shutting_down(self) -> bool:
+        raise NotImplementedError()
+
+    @abstractmethod
+    async def wait_until_shut_down(self) -> None:
+        """Return once the shutdown has begun and the fleet is gone."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    async def terminate(self) -> None:
+        """The worker manager exits now: release what must not outlive it."""
+        raise NotImplementedError()
 
 
 class UnitProvisioner(ABC):
@@ -19,6 +98,11 @@ class UnitProvisioner(ABC):
     @abstractmethod
     async def destroy_unit(self, handle: UnitHandle) -> None:
         """Release the unit, and return once it is gone."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        """True once the unit ended without notice, such as a killed local process. False when that cannot be seen."""
         raise NotImplementedError()
 
     @abstractmethod

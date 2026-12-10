@@ -1,6 +1,9 @@
 # sentinel for a quantity or count with no upper limit
 NO_LIMIT = -1
 
+# the value of a capability given by name only, such as "gpu"
+NAME_ONLY_CAPABILITY_VALUE = -1
+
 # how long a parent waits for a scheduler or object storage process it started to listen
 READINESS_TIMEOUT_SECONDS = 30
 
@@ -18,11 +21,18 @@ DEFAULT_MONITOR_PORT_OFFSET = 2
 VANILLA_LOWER_TASK_RATIO = 1
 VANILLA_UPPER_TASK_RATIO = 10
 
+# a client or worker sends its next heartbeat after the last one's echo, or after this long: a cut can lose the echo
+HEARTBEAT_ECHO_TIMEOUT_SECONDS = 5
+
 # how often a worker manager's unit controller reconciles; it reads only state that messages wrote
 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS = 1
 
-# a child worker manager that hears no echo from its parent for this long drains its fleet and exits
-WORKER_MANAGER_PARENT_TIMEOUT_SECONDS = 60
+# a worker manager that lost its parent dials it again this often, and gives each dial this long
+WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS = 1
+WORKER_MANAGER_PARENT_DIAL_TIMEOUT_SECONDS = 5
+
+# a link silent from the parent this long is dropped and dialed again: a busy scheduler answers in 21 s (measured)
+WORKER_MANAGER_PARENT_RELINK_SECONDS = 30
 
 # seconds a worker manager waits before it creates a unit after losing one; doubles on each consecutive loss
 WORKER_MANAGER_RESTART_BACKOFF_SECONDS = 1
@@ -32,3 +42,23 @@ WORKER_MANAGER_UNIT_STABLE_SECONDS = 60
 
 # the crash-loop backoff doubles on each consecutive loss, up to this many times
 WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
+
+# an EKS worker manager reads its Deployments again on a command once the last read is this old, to see new ones
+WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS = 60
+
+# an EKS worker manager reads and writes its Deployments at most this often, and this long after a failed call
+WORKER_MANAGER_EKS_SYNC_INTERVAL_SECONDS = 2
+WORKER_MANAGER_EKS_RETRY_SECONDS = 10
+
+# how long one call to the Kubernetes API, and one run of the AWS credentials command, may take
+WORKER_MANAGER_EKS_HTTP_TIMEOUT_SECONDS = 30
+WORKER_MANAGER_EKS_CREDENTIALS_COMMAND_TIMEOUT_SECONDS = 60
+
+# the credentials command runs again once its credentials expire within this long
+WORKER_MANAGER_EKS_CREDENTIALS_REFRESH_MARGIN_SECONDS = 300
+
+# Kubernetes deletes a finished Job, and its pod, this long after it ends
+WORKER_MANAGER_EKS_JOB_TTL_SECONDS = 600
+
+# a lost unit's pod gets this grace period, not its terminationGracePeriodSeconds: a hung unit drains nothing
+WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS = 30

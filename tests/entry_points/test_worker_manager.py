@@ -1376,3 +1376,96 @@ class TestWorkerSchedulerAddress(unittest.TestCase):
         self.assertEqual(
             repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
         )
+
+
+_EKS_BASE_ARGV = [
+    "tcp://127.0.0.1:6378",
+    "--worker-manager-id",
+    "wm-test",
+    "--children-address",
+    "tcp://0.0.0.0:8516",
+    "--eks-cluster",
+    "cluster",
+    "--deployment-annotation",
+    "scaler/worker-manager=wm-test",
+]
+
+
+class TestEKSWorkerManagerConfig(unittest.TestCase):
+    """Tests that EKSWorkerManagerConfig parses its fields from CLI and TOML, and refuses what only the pods take."""
+
+    def test_required_fields_and_defaults(self) -> None:
+        from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
+
+        config = EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_EKS_BASE_ARGV)
+        self.assertEqual(config.eks_cluster, "cluster")
+        self.assertEqual(config.deployment_annotation_key_and_value(), ("scaler/worker-manager", "wm-test"))
+        self.assertEqual(config.namespace, "default")
+        self.assertEqual(config.aws_region, "us-east-1")
+        self.assertEqual(config.unit_kind, EKSUnitKind.replica)
+        self.assertEqual(config.capabilities_annotation, "scaler/capabilities")
+        self.assertEqual(config.workers_per_unit_annotation, "scaler/workers-per-unit")
+        self.assertEqual(config.scale_down_hysteresis_annotation, "scaler/scale-down-hysteresis-units")
+        self.assertIsNone(config.aws_credentials_command)
+        self.assertIsNone(config.https_proxy)
+
+    def test_from_toml(self) -> None:
+        from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
+
+        section_data = {
+            "type": "aws_eks",
+            "scheduler_address": "tcp://127.0.0.1:6378",
+            "worker_manager_id": "wm-test",
+            "children_address": "tcp://0.0.0.0:8516",
+            "eks_cluster": "cluster",
+            "deployment_annotation": "scaler/worker-manager=wm-test",
+            "namespace": "scaler",
+            "unit_kind": "job",
+            "aws_credentials_command": "print-aws-credentials --role scaler",
+            "https_proxy": "http://proxy.internal:3128",
+            "no_proxy": ".internal,10.0.0.0",
+        }
+        config = EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
+        self.assertEqual(config.namespace, "scaler")
+        self.assertEqual(config.unit_kind, EKSUnitKind.job)
+        self.assertEqual(config.aws_credentials_command, "print-aws-credentials --role scaler")
+        self.assertEqual(config.https_proxy, "http://proxy.internal:3128")
+        self.assertEqual(config.no_proxy, ".internal,10.0.0.0")
+
+    def test_invalid_combinations_raise(self) -> None:
+        from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
+
+        invalid_options = {
+            "an annotation without a value": ["--deployment-annotation", "scaler/worker-manager"],
+            "a key without its secret": ["--aws-access-key-id", "AKIA"],
+            "a session token without a key": ["--aws-session-token", "token"],
+            "a key and a command": [
+                "--aws-access-key-id",
+                "AKIA",
+                "--aws-secret-access-key",
+                "secret",
+                "--aws-credentials-command",
+                "print-aws-credentials",
+            ],
+            "a worker option of the pods": ["--per-worker-task-queue-size", "4"],
+            "the scheduler address of the pods' workers": ["--worker-scheduler-address", "tcp://scheduler:6378"],
+            "the drain timeout of the pods": ["--drain-timeout-seconds", "60"],
+        }
+        for case, options in invalid_options.items():
+            with self.subTest(case), self.assertRaises(ValueError):
+                EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=[*_EKS_BASE_ARGV, *options])
+
+    def test_the_cluster_name_is_optional(self) -> None:
+        from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
+
+        argv = [option for option in _EKS_BASE_ARGV if option not in ("--eks-cluster", "cluster")]
+        self.assertIsNone(EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv).eks_cluster)
+        with self.assertRaisesRegex(ValueError, "eks_cluster cannot be empty"):
+            EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=[*argv, "--eks-cluster", ""])
+
+    def test_missing_children_address_raises(self) -> None:
+        from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
+
+        argv = [option for option in _EKS_BASE_ARGV if option not in ("--children-address", "tcp://0.0.0.0:8516")]
+        with self.assertRaises(ValueError):
+            EKSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
