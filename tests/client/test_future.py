@@ -21,6 +21,9 @@ from scaler.utility.logging.utility import setup_logger
 from scaler.utility.serialization import deserialize_failure
 from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
+# outlasts the cancel request, which a task that returns at once can beat once the workers are ready
+CANCELLED_TASK_SECONDS = 60
+
 
 def noop_sleep(sec: int) -> None:
     time.sleep(sec)
@@ -70,7 +73,7 @@ class TestFuture(unittest.TestCase):
 
     def test_cancel(self) -> None:
         with Client(address=self.address) as client:
-            fut = client.submit(math.sqrt, 100.0)
+            fut = client.submit(noop_sleep, CANCELLED_TASK_SECONDS)
             self.assertTrue(fut.cancel())
 
             self.assertTrue(fut.cancelled())
