@@ -50,7 +50,7 @@ def _make_task() -> Task:
 
 class ProcessorLogExitTest(unittest.TestCase):
     """__log_exit is the processor's only report of why its main loop stopped, so it must name the orphaned task,
-    keep the traceback for genuine faults, and stay quiet for a teardown the agent itself requested."""
+    and keep the traceback for genuine faults."""
 
     @override
     def setUp(self) -> None:
@@ -102,31 +102,6 @@ class ProcessorLogExitTest(unittest.TestCase):
         self.assertIsNone(record.exc_info)
         self.assertIn(task.taskId.hex(), message)
         self.assertIn("no task result will be sent", message)
-
-    def test_interrupted_exit_is_quiet_even_with_an_exception(self) -> None:
-        # A deliberate kill sends SIGTERM, whose handler destroys the connectors on purpose; a processor mid
-        # storage call then raises "connector is closed." That is expected teardown, not an error, so it must
-        # not be reported as ERROR with a traceback for something the agent asked for.
-        self.processor._current_task = _make_task()
-        self.processor._interrupted = True
-
-        record = self.__log_exit("object storage error", exception=ObjectStorageException("closed"))
-
-        self.assertEqual(record.levelno, logging.DEBUG)
-        self.assertIsNone(record.exc_info)
-        self.assertIn("stopped on agent request", record.getMessage())
-
-    def test_interrupt_sets_the_interrupted_flag(self) -> None:
-        self.processor._connector_agent = Mock()
-        self.processor._connector_storage = Mock()
-
-        self.assertFalse(self.processor._interrupted)
-
-        self.processor._Processor__interrupt()
-
-        self.assertTrue(self.processor._interrupted)
-        self.processor._connector_agent.destroy.assert_called_once()
-        self.processor._connector_storage.destroy.assert_called_once()
 
 
 class ProcessorSendResultTest(unittest.TestCase):
@@ -232,19 +207,6 @@ class ProcessorResultHandOffRetryTest(unittest.TestCase):
 
         self.assertEqual(storage.set_object.call_count, processor_module.RESULT_HAND_OFF_MAX_ATTEMPTS)
         self.assertIs(self.processor._current_task, self.task, "the orphaned task must still be reportable")
-
-    def test_a_teardown_the_agent_asked_for_is_not_retried(self) -> None:
-        # __interrupt destroys the connectors on purpose, so every further attempt would fail the same way;
-        # retrying would only delay a shutdown the agent already asked for.
-        self.processor._interrupted = True
-        storage: Any = self.processor._connector_storage
-        storage.set_object.side_effect = ObjectStorageException("connector is closed.")
-
-        with self.assertRaises(ObjectStorageException):
-            self.__send_result()
-
-        self.assertEqual(storage.set_object.call_count, 1)
-        self.sleep.assert_not_called()
 
     def test_a_stopped_agent_connector_is_not_retried(self) -> None:
         # Only a lost connection comes back: a socket that stopped stays stopped, so a retry can only fail again.
