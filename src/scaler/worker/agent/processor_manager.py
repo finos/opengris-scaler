@@ -6,6 +6,7 @@ import tblib.pickling_support
 
 # from scaler.utility.logging.utility import setup_logger
 from scaler.config.common.security import SecurityConfig
+from scaler.config.defaults import DEFAULT_PROCESSOR_KILL_DELAY_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder, AsyncConnector, AsyncObjectStorageConnector
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError
@@ -23,8 +24,9 @@ from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.serialization import serialize_failure
-from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
+from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager
 from scaler.worker.agent.processor_holder import ProcessorHolder
+from scaler.worker.agent.task_manager import VanillaTaskManager
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +61,7 @@ class VanillaProcessorManager(ProcessorManager):
         self._logging_level = logging_level
 
         self._heartbeat_manager: HeartbeatManager
-        self._task_manager: TaskManager
+        self._task_manager: VanillaTaskManager
         self._profiling_manager: ProfilingManager
         self._connector_external: AsyncConnector
         self._connector_storage: AsyncObjectStorageConnector
@@ -77,7 +79,7 @@ class VanillaProcessorManager(ProcessorManager):
     def register(
         self,
         heartbeat_manager: HeartbeatManager,
-        task_manager: TaskManager,
+        task_manager: VanillaTaskManager,
         profiling_manager: ProfilingManager,
         connector_external: AsyncConnector,
         binder_internal: AsyncBinder,
@@ -164,6 +166,7 @@ class VanillaProcessorManager(ProcessorManager):
         task = holder.task()
         if task is not None:
             self._suspended_holders_by_task_id.pop(task.taskId, None)
+            self._task_manager.on_task_ending(task.taskId)
             profile_result = self.__end_task(holder)  # profiling the task should happen before killing the processor
         else:
             profile_result = None
@@ -239,9 +242,7 @@ class VanillaProcessorManager(ProcessorManager):
             return False
 
         suspended_holder = self._suspended_holders_by_task_id.pop(task_id, None)
-
-        if suspended_holder is None:
-            return False
+        assert suspended_holder is not None, f"resuming a task with no suspended processor: {task_id!r}"
 
         # A suspended processor that died (e.g. killed by the OS' OOM killer) cannot be resumed. Clean it and keep the
         # current healthy processor.
@@ -274,6 +275,7 @@ class VanillaProcessorManager(ProcessorManager):
 
             holder = self._suspended_holders_by_task_id.pop(task_id)
             assert holder.processor_id() == processor_id
+            self._task_manager.on_task_ending(task_id)
 
             profile_result = self.__end_task(holder)
 
@@ -380,9 +382,13 @@ class VanillaProcessorManager(ProcessorManager):
 
     async def __stop_processor(self, holder: ProcessorHolder) -> None:
         try:
-            await self._binder_internal.send(holder.processor_id(), ProcessorStop(), detached=False)
-        except ConnectorSocketClosedByRemoteEndError:
-            pass  # the processor already left; join_or_kill() reaps it
+            # bounded: YMQ holds a send to a reset connection until a reconnect a dead processor never makes
+            await asyncio.wait_for(
+                self._binder_internal.send(holder.processor_id(), ProcessorStop(), detached=False),
+                DEFAULT_PROCESSOR_KILL_DELAY_SECONDS,
+            )
+        except (ConnectorSocketClosedByRemoteEndError, TimeoutError):
+            pass  # the processor already left or cannot be reached; join_or_kill() reaps or kills it
 
         holder.join_or_kill()
 

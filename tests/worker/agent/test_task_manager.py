@@ -66,6 +66,16 @@ class TestTaskTable(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.table.waiting_count(), 1)
         self.assertEqual(len(self.table), 2)
 
+    async def test_an_ending_task_is_held_but_not_next(self) -> None:
+        """A suspended task whose processor ends is never resumed, and stays held until its result arrives."""
+        ending = self.table.add(_task("ending", HIGH_PRIORITY), HIGH_PRIORITY)
+        self.table.set_state(ending, _TaskState.SUSPENDED)
+        self.table.set_state(ending, _TaskState.ENDING)
+        waiting = self.table.add(_task("waiting", LOW_PRIORITY), LOW_PRIORITY)
+
+        self.assertEqual(await self.__next_task_id(), waiting.task.taskId)
+        self.assertIs(self.table.get(ending.task.taskId), ending)
+
     async def test_wait_for_next_waits_until_a_task_can_run(self) -> None:
         next_entry = asyncio.ensure_future(self.table.wait_for_next())
         await asyncio.sleep(0.01)
