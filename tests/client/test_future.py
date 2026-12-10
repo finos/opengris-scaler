@@ -107,6 +107,13 @@ class TestFuture(unittest.TestCase):
         with self.assertRaises(CancelledError):
             fut.result()
 
+
+class TestMockedFuture(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+
     def test_mocked_success(self) -> None:
         task_result = "Task result"
         client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=task_result)
