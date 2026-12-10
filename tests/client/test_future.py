@@ -19,9 +19,7 @@ from scaler.utility.exceptions import WorkerDiedError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.serialization import deserialize_failure
-from tests.utility.utility import logging_test_name, wait_until_workers_ready
-
-CLUSTER_READY_TIMEOUT_SECONDS = 60
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 
 def noop_sleep(sec: int) -> None:

@@ -9,6 +9,9 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import BaseMessage, StateScheduler
 
+# how long a test waits for a new cluster's workers to have an initialized processor
+CLUSTER_READY_TIMEOUT_SECONDS = 60
+
 # Global variable to test preload functionality
 PRELOAD_VALUE: Optional[str] = None
 
