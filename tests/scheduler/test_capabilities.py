@@ -17,7 +17,7 @@ from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor.processor import Processor
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 
 def task_capabilities() -> Dict[str, int]:
@@ -42,18 +42,14 @@ class TestCapabilities(unittest.TestCase):
             event_loop="builtin",
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
+        self.addCleanup(self.combo.shutdown)
+        wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
         self.address = self.combo.get_address()
-
-    @override
-    def tearDown(self) -> None:
-        self.combo.shutdown()
 
     def test_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
-            client.submit(round, 3.14).result()  # Ensures the cluster is ready
-
             future = client.submit_verbose(round, args=(3.14,), kwargs={}, capabilities={"gpu": 1})
 
             # No worker can accept the task, should timeout
@@ -99,8 +95,6 @@ class TestCapabilities(unittest.TestCase):
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
-            client.submit(round, 3.14).result()  # Ensures the cluster is ready
-
             graph = {"a": 2.3, "b": 3.1, "c": (round, "a"), "d": (round, "b"), "e": (pow, "c", "d")}
 
             future = client.get(graph, keys=["e"], capabilities={"gpu": 1}, block=False)["e"]
