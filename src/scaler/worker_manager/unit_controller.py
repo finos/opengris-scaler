@@ -247,6 +247,7 @@ class UnitController(Looper, Reporter):
         per_unit = self._provisioner.task_concurrency_per_unit()
         desired_units = math.ceil(self._desired_task_concurrency / per_unit)
         if self._shutting_down:
+            self._stop_unbooted_units()
             desired_units = 0
         elif self._provisioner.max_units() != -1:
             desired_units = min(desired_units, self._provisioner.max_units())
@@ -268,12 +269,14 @@ class UnitController(Looper, Reporter):
         for unit in self._select_units_to_shed(supply - desired_units):
             self._shed(unit)
 
-    def _shed(self, unit: Unit) -> None:
-        if unit.last_heartbeat is None:
-            logger.info(f"destroying unit {unit.unit_id!r}: it has not booted, so it holds no task to drain")
-            self._set_state(unit, UnitState.stopping)
-            return
+    def _stop_unbooted_units(self) -> None:
+        """Destroy each created unit that never sent a heartbeat: it was given no work, so it has nothing to drain."""
+        for unit in self._units_in(UnitState.pending):
+            if unit.handle is not None and unit.last_heartbeat is None:
+                logger.info(f"destroying unit {unit.unit_id!r}: it had not booted when the shutdown began")
+                self._set_state(unit, UnitState.stopping)
 
+    def _shed(self, unit: Unit) -> None:
         logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
         self._set_state(unit, UnitState.draining)
         if self._drain_timeout_seconds != NO_LIMIT:
@@ -301,13 +304,12 @@ class UnitController(Looper, Reporter):
         unit.handle = task.result()
         if self._terminating:
             self._set_state(unit, UnitState.stopping)
-        self._drive_destroys()  # destroys the unit now if it stopped while its create was in flight
+            self._drive_destroys()
 
     def _drive_destroys(self) -> None:
-        """Destroy each stopping unit whose create returned, and retry each destroy that failed."""
+        """Destroy each stopping unit, and retry each destroy that failed."""
         for unit in self._units_in(UnitState.stopping):
-            if unit.handle is None:
-                continue  # its create is in flight: the unit is destroyed when the create returns
+            assert unit.handle is not None, "only a created unit can stop"
             self._set_state(unit, UnitState.destroying)
             self._start_task(
                 self._provisioner.destroy_unit(unit.handle), functools.partial(self._on_destroy_done, unit)
@@ -345,19 +347,14 @@ class UnitController(Looper, Reporter):
             self._shut_down.set()
 
     def _select_units_to_shed(self, count: int) -> List[Unit]:
-        """The `count` units that hold the least work.
+        """The `count` active units with the fewest assigned tasks.
 
-        First come the units not booted yet, newest first, which are destroyed at once.
-        Then come the active units with the fewest assigned tasks, which drain.
-
-        A scaling policy can lower the count while a new unit boots: the working unit must not drain for it.
         Emptying whole units, rather than one worker from each, is what releases a resource that costs money.
         """
-        not_booted = [unit for unit in reversed(self._units_in(UnitState.pending)) if unit.last_heartbeat is None]
         least_loaded_first = sorted(
             self._units_in(UnitState.active), key=lambda unit: (unit.assigned_tasks, unit.state_since)
         )
-        return (not_booted + least_loaded_first)[:count]
+        return least_loaded_first[:count]
 
     def _set_state(self, unit: Unit, state: UnitState) -> None:
         unit.state = state
