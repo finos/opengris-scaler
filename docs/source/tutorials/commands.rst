@@ -465,12 +465,17 @@ Arguments (shared by all subcommands)
      - Seconds a unit may take to finish its running tasks after it is told to drain, before it is destroyed by force. ``0`` ends a drain at once: the worker manager starts to destroy the unit within a second; ``-1`` lets a drain run until the running tasks finish.
    * - ``-uts``, ``--unit-timeout-seconds``
      - No
-     - ``60``
+     - ``600``
      - Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it.
+       Also how long the worker manager keeps its units without a message from its parent before it drains them and exits.
    * - ``-usts``, ``--unit-startup-timeout-seconds``
      - No
      - ``600``
      - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: seconds a unit may take to send its first heartbeat before the worker manager counts it as lost.
+   * - ``--liveness-file``
+     - No
+     - ``None``
+     - File the worker manager touches every heartbeat interval, for a liveness probe: a file that stops changing means the worker manager hangs. See :doc:`worker_managers/common_parameters`.
    * - ``-ca``, ``--children-address``
      - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``
      - ``127.0.0.1`` on port 0
