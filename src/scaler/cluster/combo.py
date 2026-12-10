@@ -199,8 +199,11 @@ class SchedulerClusterCombo:
         logger.info(f"{self.__get_prefix()} started")
 
     def __del__(self) -> None:
-        if not self._shutdown_called and not sys.is_finalizing():
-            self.shutdown()
+        # __init__ can raise before it sets _shutdown_called, and then nothing has started
+        if "_shutdown_called" not in self.__dict__ or self._shutdown_called or sys.is_finalizing():
+            return
+
+        self.shutdown()
 
     def shutdown(self) -> None:
         self._shutdown_called = True
