@@ -1,3 +1,4 @@
+import gc
 import multiprocessing
 import socket
 import unittest
@@ -20,6 +21,15 @@ class TestCluster(unittest.TestCase):
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
+
+    def test_a_constructor_that_raises_leaves_no_error_on_collection(self) -> None:
+        """A combo whose constructor raised before starting anything is collected without its __del__ raising."""
+        with mock.patch("sys.unraisablehook") as unraisable_hook:
+            with self.assertRaises(TypeError):
+                SchedulerClusterCombo(n_workers=1, unknown_argument=1)  # type: ignore[call-arg]
+            gc.collect()
+
+        unraisable_hook.assert_not_called()
 
     def test_manual_storage_address(self) -> None:
         N_TASKS = 8
