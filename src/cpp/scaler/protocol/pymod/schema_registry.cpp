@@ -89,6 +89,7 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModMessage, StateTask);
     REG_STRUCT(kModMessage, StateGraphTask);
     REG_STRUCT(kModMessage, ProcessorInitialized);
+    REG_STRUCT(kModMessage, ProcessorStop);
     REG_STRUCT(kModMessage, InformationRequest);
     REG_STRUCT(kModMessage, InformationResponse);
     REG_STRUCT(kModMessage, WorkerDisconnectNotification);

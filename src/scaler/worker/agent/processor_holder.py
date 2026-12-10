@@ -1,4 +1,3 @@
-import ctypes
 import logging
 import multiprocessing
 import os
@@ -42,17 +41,13 @@ class ProcessorHolder:
         self._task_started_at: Optional[float] = None
         self._suspended = False
 
-        context = multiprocessing.get_context("spawn")
-        # the processor stops itself when this is set, so it exits through its own teardown on every platform; a
-        # lock-free flag, since setting a multiprocessing.Event blocks on a waiter that died
-        self._stop_requested = context.RawValue(ctypes.c_bool, False)
-
         self._hard_suspend = hard_suspend
         self._suspend_trigger = None
         if hard_suspend:
             self._resume_event = None
             self._resumed_event = None
         else:
+            context = multiprocessing.get_context("spawn")
             self._resume_event = context.Event()
             self._resumed_event = context.Event()
             if sys.platform == "win32":
@@ -68,7 +63,6 @@ class ProcessorHolder:
             resume_event=self._resume_event,
             resumed_event=self._resumed_event,
             suspend_trigger=self._suspend_trigger,
-            stop_requested=self._stop_requested,
             garbage_collect_interval_seconds=garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=trim_memory_threshold_bytes,
             logging_paths=logging_paths,
@@ -181,22 +175,23 @@ class ProcessorHolder:
 
         return True
 
-    def kill(self):
-        """Ask the processor to stop, and kill it if it has not exited in time.
-
-        Its stop listener destroys its connectors, as its SIGTERM handler does on POSIX, so an idle processor exits
-        through its own teardown. A signal would not do on Windows, where terminate() is TerminateProcess.
-        """
-        self._stop_requested.value = True
+    def join_or_kill(self):
+        """Waits for the processor to exit after it was sent ProcessorStop, and kills it if it has not in time."""
         self._processor.join(DEFAULT_PROCESSOR_KILL_DELAY_SECONDS)
 
-        if self._processor.exitcode is None:
-            # a processor busy in user code or suspended does not reach its teardown in time
-            logger.warning(f"Processor[{self.pid()}] does not stop in time, killing it.")
-            try:
-                self._process.kill()
-            except psutil.NoSuchProcess:
-                pass
-            self._processor.join()
+        if self._processor.exitcode is not None:
+            self.set_task(None)
+            return
 
+        # a processor busy in user code or suspended does not read ProcessorStop in time
+        logger.warning(f"Processor[{self.pid()}] does not stop in time, killing it.")
+        self.kill()
+
+    def kill(self):
+        try:
+            self._process.kill()
+        except psutil.NoSuchProcess:
+            pass
+
+        self._processor.join()
         self.set_task(None)

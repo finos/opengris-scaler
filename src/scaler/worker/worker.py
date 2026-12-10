@@ -347,19 +347,25 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         # through, so some of these may never have been created.
         await self.__notify_of_exit()
 
+        failed_to_destroy = []
+        if self._processor_manager is not None:
+            # before binder_internal goes, so ProcessorStop still reaches the processors
+            try:
+                await self._processor_manager.destroy("quit")
+            except Exception as e:
+                logger.exception(f"{self.identity!r}: failed to destroy processor_manager: {e}")
+                failed_to_destroy.append("processor_manager")
+
         destroyables: List[Tuple[str, Callable[[], None]]] = []
         if self._connector_external is not None:
             destroyables.append(("connector_external", self._connector_external.destroy))
         if self._connector_manager is not None:
             destroyables.append(("connector_manager", self._connector_manager.destroy))
-        if self._processor_manager is not None:
-            destroyables.append(("processor_manager", lambda: self._processor_manager.destroy("quit")))
         if self._binder_internal is not None:
             destroyables.append(("binder_internal", self._binder_internal.destroy))
         if self._connector_storage is not None:
             destroyables.append(("connector_storage", self._connector_storage.destroy))
 
-        failed_to_destroy = []
         for name, destroy in destroyables:
             try:
                 destroy()

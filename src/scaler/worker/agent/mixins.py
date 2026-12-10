@@ -95,7 +95,7 @@ class ProcessorManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def destroy(self, reason: str):
+    async def destroy(self, reason: str):
         raise NotImplementedError()
 
     @abc.abstractmethod

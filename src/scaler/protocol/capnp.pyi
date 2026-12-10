@@ -339,6 +339,7 @@ class StateGraphTask(BaseMessage):
         target = 1
 
 class ProcessorInitialized(BaseMessage): ...
+class ProcessorStop(BaseMessage): ...
 
 class InformationRequest(BaseMessage):
     request: bytes
@@ -374,6 +375,7 @@ class Message(CapnpUnionStruct):
     workerManagerHeartbeatEcho: WorkerManagerHeartbeatEcho
     workerManagerCommand: WorkerManagerCommand
     workerDisconnectNotification: WorkerDisconnectNotification
+    processorStop: ProcessorStop
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]

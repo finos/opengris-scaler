@@ -212,6 +212,9 @@ struct StateGraphTask {
 struct ProcessorInitialized {
 }
 
+struct ProcessorStop {
+}
+
 struct InformationRequest {
     request @0 :Data;
 }
@@ -259,5 +262,7 @@ struct Message {
         workerManagerCommand @25 :WorkerManagerCommand;
 
         workerDisconnectNotification @26 :WorkerDisconnectNotification;
+
+        processorStop @27 :ProcessorStop;
     }
 }
