@@ -153,7 +153,6 @@ class VanillaTaskManager(Looper, TaskManager):
         self.__notify_if_drained()
 
     def on_task_ending(self, task_id: TaskID) -> None:
-        """The task left its processor and its result follows: it must not be resumed meanwhile."""
         entry = self._tasks.get(task_id)
         assert entry is not None, f"ending a task this worker does not hold: {task_id!r}"
         self._tasks.set_state(entry, _TaskState.ENDING)

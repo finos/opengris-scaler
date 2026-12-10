@@ -24,9 +24,8 @@ from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.serialization import serialize_failure
-from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager
+from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
 from scaler.worker.agent.processor_holder import ProcessorHolder
-from scaler.worker.agent.task_manager import VanillaTaskManager
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +60,7 @@ class VanillaProcessorManager(ProcessorManager):
         self._logging_level = logging_level
 
         self._heartbeat_manager: HeartbeatManager
-        self._task_manager: VanillaTaskManager
+        self._task_manager: TaskManager
         self._profiling_manager: ProfilingManager
         self._connector_external: AsyncConnector
         self._connector_storage: AsyncObjectStorageConnector
@@ -79,7 +78,7 @@ class VanillaProcessorManager(ProcessorManager):
     def register(
         self,
         heartbeat_manager: HeartbeatManager,
-        task_manager: VanillaTaskManager,
+        task_manager: TaskManager,
         profiling_manager: ProfilingManager,
         connector_external: AsyncConnector,
         binder_internal: AsyncBinder,

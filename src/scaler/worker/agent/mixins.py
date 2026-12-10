@@ -45,6 +45,11 @@ class TaskManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
     @abc.abstractmethod
+    def on_task_ending(self, task_id: TaskID) -> None:
+        """The task left its processor and its result follows: it must not be resumed meanwhile."""
+        raise NotImplementedError()
+
+    @abc.abstractmethod
     def get_queued_size(self) -> int:
         raise NotImplementedError()
 
