@@ -43,7 +43,7 @@ class TestCapabilities(unittest.TestCase):
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
         self.addCleanup(self.combo.shutdown)
-        wait_until_workers_ready(self.combo.get_monitor_address(), self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
+        wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
         self.address = self.combo.get_address()
 
     def test_capabilities(self) -> None:

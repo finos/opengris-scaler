@@ -282,7 +282,8 @@ class SchedulerClusterCombo:
     def get_address(self) -> str:
         return repr(self._address)
 
-    def get_monitor_address(self) -> str:
+    @property
+    def monitor_address(self) -> str:
         assert self._monitor_address is not None
         return repr(self._monitor_address)
 

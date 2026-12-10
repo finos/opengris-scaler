@@ -41,7 +41,7 @@ class TestDeadWorker(unittest.TestCase):
         self.addCleanup(combo.shutdown)
 
         with Client(address=address) as client:
-            wait_until_workers_ready(combo.get_monitor_address(), N_WORKERS, CLUSTER_READY_TIMEOUT_SECONDS)
+            wait_until_workers_ready(combo.monitor_address, N_WORKERS, CLUSTER_READY_TIMEOUT_SECONDS)
 
             assert combo._worker_manager_process is not None and combo._worker_manager_process.pid is not None
             worker_processes = self.__wait_for_worker_processes(combo._worker_manager_process.pid, N_WORKERS)

@@ -33,7 +33,7 @@ class TestSchedulerShutdown(unittest.TestCase):
         self.addCleanup(cluster.shutdown)
 
         with Client(address=address) as client:
-            wait_until_workers_ready(cluster.get_monitor_address(), 1, CLUSTER_READY_TIMEOUT_SECONDS)
+            wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
             client.shutdown()
 
         assert cluster._scheduler is not None

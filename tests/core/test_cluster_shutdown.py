@@ -58,7 +58,7 @@ class TestClusterShutdown(unittest.TestCase):
 
         # The tasks belong to a client that stays connected: a shutting-down client cancels its own tasks first.
         with Client(address=address) as task_client:
-            wait_until_workers_ready(cluster.get_monitor_address(), 1, CLUSTER_READY_TIMEOUT_SECONDS)
+            wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
 
             for _ in range(QUEUED_TASK_COUNT):
                 task_client.submit(noop_sleep, TASK_SECONDS)
@@ -90,7 +90,7 @@ class TestClusterShutdown(unittest.TestCase):
         cluster = SchedulerClusterCombo(n_workers=1)
 
         with Client(address=cluster.get_address()) as task_client:
-            wait_until_workers_ready(cluster.get_monitor_address(), 1, CLUSTER_READY_TIMEOUT_SECONDS)
+            wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
 
             future = task_client.submit(noop_sleep, TASK_SECONDS)
             time.sleep(DISPATCH_SECONDS)
@@ -135,7 +135,7 @@ class TestClusterShutdown(unittest.TestCase):
         )
 
         with Client(address=cluster.get_address()) as task_client:
-            wait_until_workers_ready(cluster.get_monitor_address(), 1, CLUSTER_READY_TIMEOUT_SECONDS)
+            wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
 
             for _ in range(QUEUED_TASK_COUNT):
                 task_client.submit(noop_sleep, LONG_TASK_SECONDS)
