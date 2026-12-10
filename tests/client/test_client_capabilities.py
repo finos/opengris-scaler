@@ -46,7 +46,7 @@ class TestClientCapabilities(unittest.TestCase):
             event_loop="builtin",
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
-        self.address = self.combo.get_address()
+        self.address = self.combo.get_scheduler_address()
 
     @override
     def tearDown(self) -> None:

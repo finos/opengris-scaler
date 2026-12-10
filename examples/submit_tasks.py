@@ -62,7 +62,7 @@ def main() -> None:
     if args.url is None:
         print("No scheduler URL provided. Spinning up a local cluster...")
         cluster = SchedulerClusterCombo(n_workers=args.workers)
-        address = cluster.get_address()
+        address = cluster.get_scheduler_address()
     else:
         address = args.url
 

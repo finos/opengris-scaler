@@ -43,7 +43,7 @@ class TestGraph(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=3, event_loop="builtin")
-        self.address = self.combo.get_address()
+        self.address = self.combo.get_scheduler_address()
         # self.address = "tcp://127.0.0.1:2345"
 
     @override
@@ -230,7 +230,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=combo.get_address()) as client:
+        with Client(address=combo.get_scheduler_address()) as client:
             future = client.get(graph, ["c"], block=False)["c"]
 
             time.sleep(0.15)

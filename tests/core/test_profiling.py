@@ -27,7 +27,7 @@ class TestProfiling(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.cluster = SchedulerClusterCombo(n_workers=2, per_worker_task_queue_size=2, event_loop="builtin")
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.get_scheduler_address()
         self.client = Client(address=self.address, profiling=True)
         self.client_off = Client(address=self.address, profiling=False)
 

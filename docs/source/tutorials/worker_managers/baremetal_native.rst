@@ -18,7 +18,7 @@ The fastest way to get going is with ``SchedulerClusterCombo``, which starts a s
        return a + b
 
    if __name__ == "__main__":
-       cluster = SchedulerClusterCombo(address="tcp://127.0.0.1:8516", n_workers=4)
+       cluster = SchedulerClusterCombo(scheduler_address="tcp://127.0.0.1:8516", n_workers=4)
 
        with Client(address="tcp://127.0.0.1:8516") as client:
            future = client.submit(add, 2, 3)

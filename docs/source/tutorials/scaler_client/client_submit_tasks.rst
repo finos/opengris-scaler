@@ -72,7 +72,7 @@ wherever a positional argument is expected.
 
     def main():
         address = "tcp://127.0.0.1:2345"
-        cluster = SchedulerClusterCombo(address=address, n_workers=3)
+        cluster = SchedulerClusterCombo(scheduler_address=address, n_workers=3)
         heavy_map = b"1" * 10_000_000
         arguments = [random.randint(0, 100) for _ in range(100)]
 

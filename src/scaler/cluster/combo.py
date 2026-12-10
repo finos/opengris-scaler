@@ -58,7 +58,7 @@ class SchedulerClusterCombo:
     def __init__(
         self,
         n_workers: int,
-        address: Optional[str] = None,
+        scheduler_address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
         per_worker_capabilities: Optional[Dict[str, int]] = None,
@@ -89,13 +89,15 @@ class SchedulerClusterCombo:
         self._security_config = security_config if security_config is not None else SecurityConfig()
 
         # port 0 lets the OS pick each free port at bind time; the processes report back the ports they got
-        if address is None:
-            self._address = AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT)
+        if scheduler_address is None:
+            self._scheduler_address = AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT)
         else:
-            self._address = AddressConfig.from_string(address)
+            self._scheduler_address = AddressConfig.from_string(scheduler_address)
 
         if object_storage_address is None:
-            self._object_storage_address = AddressConfig(self._address.type, self._address.host, OS_PICKED_PORT)
+            self._object_storage_address = AddressConfig(
+                self._scheduler_address.type, self._scheduler_address.host, OS_PICKED_PORT
+            )
         else:
             self._object_storage_address = AddressConfig.from_string(object_storage_address)
 
@@ -124,7 +126,7 @@ class SchedulerClusterCombo:
             self._object_storage_address = self._object_storage.wait_until_ready()
 
             scheduler = SchedulerProcess(
-                bind_address=self._address,
+                bind_address=self._scheduler_address,
                 object_storage_address=self._object_storage_address,
                 advertised_object_storage_address=None,
                 monitor_address=self._monitor_address,
@@ -146,7 +148,7 @@ class SchedulerClusterCombo:
             self._scheduler = scheduler
             # the workers and a client connecting next need the address the scheduler bound
             bound_addresses = self._scheduler.wait_until_ready()
-            self._address = bound_addresses.bind_address
+            self._scheduler_address = bound_addresses.bind_address
             self._monitor_address = bound_addresses.monitor_address
 
             # shutdown() asks the scheduler to drain the cluster over this connection
@@ -154,14 +156,14 @@ class SchedulerClusterCombo:
             self._connector_scheduler = self._network_backend.create_sync_connector(
                 identity=generate_identity_from_name(self.__class__.__name__),
                 connector_remote_type=ConnectorRemoteType.Binder,
-                address=self._address,
+                address=self._scheduler_address,
                 security_config=self._security_config,
             )
 
             self._worker_manager = NativeWorkerManager(
                 NativeWorkerManagerConfig(
                     worker_manager_config=WorkerManagerConfig(
-                        scheduler_address=self._address,
+                        scheduler_address=self._scheduler_address,
                         worker_manager_id=WorkerManagerID.from_string(worker_manager_id),
                         object_storage_address=self._object_storage_address,
                         max_task_concurrency=n_workers,
@@ -279,8 +281,8 @@ class SchedulerClusterCombo:
             self._scheduler.terminate()
         self._scheduler.join()
 
-    def get_address(self) -> str:
-        return repr(self._address)
+    def get_scheduler_address(self) -> str:
+        return repr(self._scheduler_address)
 
     @property
     def monitor_address(self) -> str:

@@ -60,7 +60,7 @@ class TestClient(unittest.TestCase):
         logging_test_name(self)
         self._workers = 3
         self.combo = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
-        self.address = self.combo.get_address()
+        self.address = self.combo.get_scheduler_address()
         # self.address = f"tcp://127.0.0.1:2345"
 
     @override
@@ -133,7 +133,7 @@ class TestClient(unittest.TestCase):
         # Cancels a graph task that hasn't been assigned to a worker yet.
         combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
 
-        with Client(combo.get_address()) as client:
+        with Client(combo.get_scheduler_address()) as client:
             future = client.submit(round, 31.416)
 
             time.sleep(0.15)
@@ -384,7 +384,7 @@ class TestClientPreload(unittest.TestCase):
         preload_manager = NativeWorkerManager(
             NativeWorkerManagerConfig(
                 worker_manager_config=WorkerManagerConfig(
-                    scheduler_address=self.combo._address,
+                    scheduler_address=self.combo._scheduler_address,
                     worker_manager_id=WorkerManagerID.from_string("test_manager"),
                     object_storage_address=self.combo._object_storage_address,
                     max_task_concurrency=1,
@@ -417,7 +417,7 @@ class TestClientPreload(unittest.TestCase):
             preload_process.start()
             time.sleep(2)
 
-            with Client(self.combo.get_address()) as client:
+            with Client(self.combo.get_scheduler_address()) as client:
                 # Submit a task that should access the preloaded global value
                 future = client.submit(get_preloaded_value)
                 result = future.result()

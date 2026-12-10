@@ -26,10 +26,10 @@ class TestCluster(unittest.TestCase):
         N_WORKERS = N_TASKS
 
         combo = SchedulerClusterCombo(
-            address="tcp://127.0.0.1:0", object_storage_address="tcp://127.0.0.1:0", n_workers=N_WORKERS
+            scheduler_address="tcp://127.0.0.1:0", object_storage_address="tcp://127.0.0.1:0", n_workers=N_WORKERS
         )
 
-        with Client(address=combo.get_address()) as client:
+        with Client(address=combo.get_scheduler_address()) as client:
             future = client.submit(round, 3.14)
             self.assertEqual(future.result(), round(3.14))
 
@@ -39,7 +39,7 @@ class TestCluster(unittest.TestCase):
         """The worker manager binds its children address on port 0, and its workers reach it and run a task."""
         combo = SchedulerClusterCombo(n_workers=1)
         try:
-            with Client(address=combo.get_address()) as client:
+            with Client(address=combo.get_scheduler_address()) as client:
                 self.assertEqual(client.submit(abs, -3).result(timeout=TASK_TIMEOUT_SECONDS), 3)
         finally:
             combo.shutdown()
@@ -48,7 +48,7 @@ class TestCluster(unittest.TestCase):
         """The combo returns only after its scheduler accepts connections, so a client with a short timeout fits."""
         combo = SchedulerClusterCombo(n_workers=1)
         try:
-            port = AddressConfig.from_string(combo.get_address()).port
+            port = AddressConfig.from_string(combo.get_scheduler_address()).port
             assert port is not None
             socket.create_connection(("127.0.0.1", port)).close()
         finally:
@@ -62,7 +62,7 @@ class TestCluster(unittest.TestCase):
             port = taken.getsockname()[1]
 
             with self.assertRaises(RuntimeError):
-                SchedulerClusterCombo(address=f"tcp://127.0.0.1:{port}", n_workers=1)
+                SchedulerClusterCombo(scheduler_address=f"tcp://127.0.0.1:{port}", n_workers=1)
 
         leaked = multiprocessing.active_children()
         for process in leaked:
@@ -89,6 +89,6 @@ class TestCluster(unittest.TestCase):
         try:
             self.assertEqual(combo._object_storage.wait_until_ready(), combo._object_storage_address)
             assert combo._scheduler is not None
-            self.assertEqual(combo._scheduler.wait_until_ready().bind_address, combo._address)
+            self.assertEqual(combo._scheduler.wait_until_ready().bind_address, combo._scheduler_address)
         finally:
             combo.shutdown()

@@ -16,7 +16,7 @@ class TestProtected(unittest.TestCase):
 
     def test_protected_true(self) -> None:
         cluster = SchedulerClusterCombo(n_workers=2, per_worker_task_queue_size=2, event_loop="builtin", protected=True)
-        address = cluster.get_address()
+        address = cluster.get_scheduler_address()
         print("wait for 3 seconds")
         time.sleep(3)
 
@@ -32,7 +32,7 @@ class TestProtected(unittest.TestCase):
         cluster = SchedulerClusterCombo(
             n_workers=2, per_worker_task_queue_size=2, event_loop="builtin", protected=False
         )
-        address = cluster.get_address()
+        address = cluster.get_scheduler_address()
         print("wait for 3 seconds")
         time.sleep(3)
 

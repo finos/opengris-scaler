@@ -37,7 +37,7 @@ class TestDeadWorker(unittest.TestCase):
         N_TASKS = 10
 
         combo = SchedulerClusterCombo(n_workers=N_WORKERS, worker_timeout_seconds=WORKER_TIMEOUT_SECONDS)
-        address = combo.get_address()
+        address = combo.get_scheduler_address()
         self.addCleanup(combo.shutdown)
 
         with Client(address=address) as client:

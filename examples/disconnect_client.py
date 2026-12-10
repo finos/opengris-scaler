@@ -6,7 +6,7 @@ from scaler.cluster.combo import SchedulerClusterCombo
 
 def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
-    client = Client(address=cluster.get_address())
+    client = Client(address=cluster.get_scheduler_address())
     client.clear()
     client.disconnect()
 

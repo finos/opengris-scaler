@@ -38,7 +38,7 @@ class TestFuture(unittest.TestCase):
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
         self.addCleanup(self.cluster.shutdown)
         wait_until_workers_ready(self.cluster.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.get_scheduler_address()
 
     def test_callback(self) -> None:
         done_called_event = Event()

@@ -81,7 +81,7 @@ def main() -> None:
 
     cluster = SchedulerClusterCombo(n_workers=n_workers)
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(address=cluster.get_scheduler_address()) as client:
         results = client.map(get_option_close_prices_with_strike, range(strike_start, strike_end))
 
     cluster.shutdown()
