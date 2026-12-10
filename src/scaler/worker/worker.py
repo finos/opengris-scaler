@@ -373,16 +373,23 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         # The scheduler re-dispatches our tasks on this notification instead of waiting out the heartbeat timeout.
         await self.__send_exit_notification(self._connector_external, "scheduler")
 
+        failed_to_destroy: List[str] = []
+        if self._processor_manager is not None:
+            # before binder_internal goes, so ProcessorStop still reaches the processors
+            try:
+                await self._processor_manager.destroy("quit")
+            except Exception as e:
+                logger.exception(f"{self.identity!r}: failed to destroy processor_manager: {e}")
+                failed_to_destroy.append("processor_manager")
+
         destroyables: List[Tuple[str, Callable[[], None]]] = []
         if self._connector_external is not None:
             destroyables.append(("connector_external", self._connector_external.destroy))
-        if self._processor_manager is not None:
-            destroyables.append(("processor_manager", lambda: self._processor_manager.destroy("quit")))
         if self._binder_internal is not None:
             destroyables.append(("binder_internal", self._binder_internal.destroy))
         if self._connector_storage is not None:
             destroyables.append(("connector_storage", self._connector_storage.destroy))
-        failed_to_destroy = self.__destroy_each(destroyables)
+        failed_to_destroy += self.__destroy_each(destroyables)
 
         # The manager reaps this process on this notification, so it goes last: on Windows the reap is
         # TerminateProcess, which would orphan processors still running.
