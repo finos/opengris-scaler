@@ -73,7 +73,14 @@ class _FakeManager:
 
 def _live_children(pid: int) -> List[psutil.Process]:
     """The children of a process that have not exited."""
-    return psutil.Process(pid).children(recursive=True)
+    return [child for child in psutil.Process(pid).children(recursive=True) if _is_live(child)]
+
+
+def _is_live(process: psutil.Process) -> bool:
+    try:
+        return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
 
 
 def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
