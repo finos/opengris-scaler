@@ -73,7 +73,7 @@ class TestClientHeartbeat(unittest.TestCase):
         self.combo = SchedulerClusterCombo(
             n_workers=1, event_loop="builtin", client_timeout_seconds=SCHEDULER_CLIENT_TIMEOUT_SECONDS
         )
-        self.address = self.combo.get_scheduler_address()
+        self.address = self.combo.scheduler_address
 
     @override
     def tearDown(self) -> None:

@@ -44,7 +44,7 @@ class TestCapabilities(unittest.TestCase):
         )
         self.addCleanup(self.combo.shutdown)
         wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
-        self.address = self.combo.get_scheduler_address()
+        self.address = self.combo.scheduler_address
 
     def test_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
@@ -157,6 +157,6 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
     def test_worker_receives_task_capabilities(self) -> None:
         capabilities = {"gpu": 2, "memory": 1_000}
 
-        with Client(self.combo.get_scheduler_address()) as client:
+        with Client(self.combo.scheduler_address) as client:
             future = client.submit_verbose(task_capabilities, args=(), kwargs={}, capabilities=capabilities)
             self.assertEqual(future.result(), capabilities)

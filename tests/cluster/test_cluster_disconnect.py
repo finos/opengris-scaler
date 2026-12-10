@@ -76,7 +76,7 @@ class TestClusterDisconnect(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
-        self.address = self.combo.get_scheduler_address()
+        self.address = self.combo.scheduler_address
 
     @override
     def tearDown(self) -> None:
@@ -140,7 +140,7 @@ class TestGracefulWorkerShutdown(unittest.TestCase):
         self.combo = SchedulerClusterCombo(
             n_workers=0, event_loop="builtin", worker_timeout_seconds=_HEARTBEAT_TIMEOUT_SECONDS
         )
-        self.address = self.combo.get_scheduler_address()
+        self.address = self.combo.scheduler_address
         self.client = Client(self.address)
         self._manager_processes: List[multiprocessing.Process] = []
 

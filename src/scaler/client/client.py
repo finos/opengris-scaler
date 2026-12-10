@@ -60,7 +60,7 @@ class _CallNode:
 class Client:
     def __init__(
         self,
-        address: Optional[str] = None,
+        scheduler_address: Optional[str] = None,
         profiling: bool = False,
         timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
@@ -73,9 +73,9 @@ class Client:
         """
         The Scaler Client used to send tasks to a scheduler.
 
-        :param address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
+        :param scheduler_address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
                        when running inside a worker context.
-        :type address: Optional[str]
+        :type scheduler_address: Optional[str]
         :param profiling: If True, the returned futures will have the `task_duration()` property enabled.
         :type profiling: bool
         :param timeout_seconds: Seconds until heartbeat times out
@@ -95,7 +95,7 @@ class Client:
         :type capabilities: Optional[Dict[str, int]]
         """
         self.__initialize__(
-            address,
+            scheduler_address,
             profiling,
             timeout_seconds,
             heartbeat_interval_seconds,
@@ -108,7 +108,7 @@ class Client:
 
     def __initialize__(
         self,
-        address: Optional[str],
+        scheduler_address: Optional[str],
         profiling: bool,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
@@ -133,8 +133,8 @@ class Client:
 
         self._backend: NetworkBackend = get_network_backend_from_env()
 
-        self._scheduler_address = self.__resolve_scheduler_address(address)
-        object_storage_address = self.__resolve_object_storage_address(address, object_storage_address)
+        self._scheduler_address = self.__resolve_scheduler_address(scheduler_address)
+        object_storage_address = self.__resolve_object_storage_address(scheduler_address, object_storage_address)
         self._timeout_seconds = timeout_seconds
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
 
@@ -210,7 +210,7 @@ class Client:
         """
 
         return {
-            "address": repr(self._scheduler_address),
+            "scheduler_address": repr(self._scheduler_address),
             "profiling": self._profiling,
             "stream_output": self._stream_output,
             "timeout_seconds": self._timeout_seconds,
@@ -221,7 +221,7 @@ class Client:
     def __setstate__(self, state: Dict[str, Any]) -> None:
         # TODO: fix copy the serializer
         self.__initialize__(
-            address=state["address"],
+            scheduler_address=state["scheduler_address"],
             profiling=state["profiling"],
             stream_output=state["stream_output"],
             timeout_seconds=state["timeout_seconds"],
@@ -846,11 +846,11 @@ class Client:
 
         return capabilities_to_dict(current_task.capabilities)
 
-    def __resolve_scheduler_address(self, address: Optional[str]) -> AddressConfig:
+    def __resolve_scheduler_address(self, scheduler_address: Optional[str]) -> AddressConfig:
         """Resolve the scheduler address based on the provided address and worker context."""
         # Provided address always takes precedence
-        if address is not None:
-            return AddressConfig.from_string(address)
+        if scheduler_address is not None:
+            return AddressConfig.from_string(scheduler_address)
 
         # No address provided, check if we're running inside a worker context
         current_processor = Processor.get_current_processor() if Processor is not None else None

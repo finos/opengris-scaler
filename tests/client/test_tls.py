@@ -31,7 +31,7 @@ class TestClientTLS(unittest.TestCase):
             event_loop="builtin",
             security_config=SecurityConfig(tls_cert=_CERT_CHAIN, tls_key=_PRIVATE_KEY),
         )
-        self.address = self.combo.get_scheduler_address()
+        self.address = self.combo.scheduler_address
 
     @override
     def tearDown(self) -> None:

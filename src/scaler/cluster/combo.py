@@ -281,7 +281,8 @@ class SchedulerClusterCombo:
             self._scheduler.terminate()
         self._scheduler.join()
 
-    def get_scheduler_address(self) -> str:
+    @property
+    def scheduler_address(self) -> str:
         return repr(self._scheduler_address)
 
     @property

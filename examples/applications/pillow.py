@@ -40,7 +40,7 @@ def main() -> None:
 
     cluster = SchedulerClusterCombo(n_workers=cpu_count())
 
-    with Client(address=cluster.get_scheduler_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         with tempfile.TemporaryDirectory() as dest_dir:
             client.starmap(
                 process_image,

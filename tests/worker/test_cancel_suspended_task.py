@@ -53,7 +53,7 @@ class TestCancelSuspendedTask(unittest.TestCase):
             return log.readlines()
 
     def test_a_cancelled_suspended_task_never_starts_again(self) -> None:
-        with Client(address=self.cluster.get_scheduler_address()) as client:
+        with Client(scheduler_address=self.cluster.scheduler_address) as client:
             parent = client.submit(parent_task, self.log_path)
 
             deadline = time.monotonic() + START_TIMEOUT_SECONDS

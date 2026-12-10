@@ -41,7 +41,7 @@ class TestNativeWorkerSupervision(unittest.TestCase):
             target=NativeWorkerManager(
                 NativeWorkerManagerConfig(
                     worker_manager_config=WorkerManagerConfig(
-                        scheduler_address=AddressConfig.from_string(combo.get_scheduler_address()),
+                        scheduler_address=AddressConfig.from_string(combo.scheduler_address),
                         worker_manager_id=WorkerManagerID(b"supervision-test"),
                         max_task_concurrency=1,
                         unit_timeout_seconds=UNIT_TIMEOUT_SECONDS,
@@ -52,7 +52,7 @@ class TestNativeWorkerSupervision(unittest.TestCase):
         )
         try:
             manager_process.start()
-            with Client(address=combo.get_scheduler_address()) as client:
+            with Client(scheduler_address=combo.scheduler_address) as client:
                 processor_pid = client.submit(_processor_pid).result(timeout=REPLACEMENT_TIMEOUT_SECONDS)
                 agent = psutil.Process(processor_pid).parent()
                 assert agent is not None

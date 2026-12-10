@@ -29,10 +29,10 @@ class TestSchedulerShutdown(unittest.TestCase):
         log_directory = self.enterContext(tempfile.TemporaryDirectory())
         log_path = os.path.join(log_directory, "cluster.log")
         cluster = SchedulerClusterCombo(n_workers=1, protected=False, logging_paths=(log_path,))
-        address = cluster.get_scheduler_address()
+        address = cluster.scheduler_address
         self.addCleanup(cluster.shutdown)
 
-        with Client(address=address) as client:
+        with Client(scheduler_address=address) as client:
             wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
             client.shutdown()
 

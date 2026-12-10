@@ -30,6 +30,6 @@ def main(address: str) -> None:
 
 if __name__ == "__main__":
     combo = start_remote_cluster()
-    main(combo.get_scheduler_address())
+    main(combo.scheduler_address)
 
     combo.shutdown()

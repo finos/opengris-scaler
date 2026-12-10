@@ -60,7 +60,7 @@ class TestClient(unittest.TestCase):
         logging_test_name(self)
         self._workers = 3
         self.combo = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
-        self.address = self.combo.get_scheduler_address()
+        self.address = self.combo.scheduler_address
         # self.address = f"tcp://127.0.0.1:2345"
 
     @override
@@ -133,7 +133,7 @@ class TestClient(unittest.TestCase):
         # Cancels a graph task that hasn't been assigned to a worker yet.
         combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
 
-        with Client(combo.get_scheduler_address()) as client:
+        with Client(combo.scheduler_address) as client:
             future = client.submit(round, 31.416)
 
             time.sleep(0.15)
@@ -284,7 +284,7 @@ class TestClient(unittest.TestCase):
         def add(a: List[int], b: List[int]) -> List[int]:
             return a + b
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             ref = client.send_object([1, 2, 3, 4, 5], name="large_object")
 
             fut = client.submit(add, ref, [6])
@@ -297,7 +297,7 @@ class TestClient(unittest.TestCase):
     )
     def test_scheduler_crash(self) -> None:
         client_timeout_seconds = 5
-        with Client(address=self.address, timeout_seconds=client_timeout_seconds) as client:
+        with Client(scheduler_address=self.address, timeout_seconds=client_timeout_seconds) as client:
             future = client.submit(noop, 10)
 
             assert self.combo._scheduler is not None
@@ -417,7 +417,7 @@ class TestClientPreload(unittest.TestCase):
             preload_process.start()
             time.sleep(2)
 
-            with Client(self.combo.get_scheduler_address()) as client:
+            with Client(self.combo.scheduler_address) as client:
                 # Submit a task that should access the preloaded global value
                 future = client.submit(get_preloaded_value)
                 result = future.result()

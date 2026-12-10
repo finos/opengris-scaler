@@ -335,7 +335,7 @@ will be installed on each worker instance automatically.
        return float(np.sum(arr))
 
 
-   with Client(address="tcp://<EC2_PUBLIC_IP>:6788") as client:
+   with Client(scheduler_address="tcp://<EC2_PUBLIC_IP>:6788") as client:
        arrays = [np.random.rand(1000) for _ in range(100)]
        results = client.map(sum_array, arrays)
 
