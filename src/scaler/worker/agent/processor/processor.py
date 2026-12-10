@@ -102,9 +102,6 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self._current_task: Optional[Task] = None
 
-        # set by __interrupt so __log_exit can tell an agent-requested teardown apart from a real fault
-        self._interrupted = False
-
     def run(self) -> None:
         self.__initialize()
         self.__run_forever()
@@ -167,11 +164,6 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                 ) from e
 
     def __register_signals(self) -> None:
-        if sys.platform != "win32":
-            # Windows signal.signal() accepts SIGTERM but the OS does not deliver it from external commands,
-            # so the handler would never run. Skip registration to keep the Windows code path honest.
-            self.__register_signal("SIGTERM", self.__interrupt)
-
         if self._resume_event is None:
             return
 
@@ -183,11 +175,6 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             self._suspend_listener.start()
         else:
             self.__register_signal(SUSPEND_SIGNAL, self.__suspend)
-
-    def __interrupt(self, *args: object) -> None:
-        self._interrupted = True
-        self._connector_agent.destroy()  # interrupts any blocking socket.
-        self._connector_storage.destroy()
 
     def __suspend(self, *args: object) -> None:
         assert self._resume_event is not None
@@ -282,13 +269,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             f" while task_id={task.taskId.hex()} was in flight; no task result will be sent" if task is not None else ""
         )
 
-        if self._interrupted:
-            # __interrupt destroyed the connectors because the agent asked us to stop, so anything raised out
-            # of an in-flight call is expected teardown, not a fault worth an error and a traceback. Still name
-            # the exception, so a genuine fault that races with the teardown is not invisible at every level.
-            exception_context = f" ({exception!r})" if exception is not None else ""
-            logger.debug(f"Processor[{self.pid}]: stopped on agent request; {reason}{exception_context}{task_context}")
-        elif exception is not None:
+        if exception is not None:
             logger.error(f"Processor[{self.pid}]: {reason}{task_context}, shutting down", exc_info=exception)
         elif task is not None:
             logger.warning(f"Processor[{self.pid}]: {reason}{task_context}, shutting down")
@@ -422,7 +403,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         The work behind the result is already paid for, possibly hours of it, and cannot be redone, whereas
         letting the failure unwind the main loop exits the processor and loses it. Repeating a step is safe:
-        the agent has not been told about the result yet. A teardown the agent asked for is never retried.
+        the agent has not been told about the result yet.
 
         Replaying is the sender's job. A socket reconnects on its own, but a write that was in flight when
         the connection dropped is failed rather than resent, and a storage request is a header and a payload
@@ -436,7 +417,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             try:
                 return step()
             except (ymq.ConnectionLostError, ObjectStorageException) as e:
-                if self._interrupted or attempt >= RESULT_HAND_OFF_MAX_ATTEMPTS:
+                if attempt >= RESULT_HAND_OFF_MAX_ATTEMPTS:
                     raise
 
                 logger.warning(
