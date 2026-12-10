@@ -1,18 +1,27 @@
+import logging
 import multiprocessing
+import multiprocessing.connection
 import socket
+import threading
+import time
 import unittest
 from unittest import mock
 
+import psutil
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.cluster.scheduler import SchedulerProcess
+from scaler.config.constants import CLUSTER_SHUTDOWN_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 # a worker that cannot reach its worker manager never runs the task
 TASK_TIMEOUT_SECONDS = 30
+
+# the time a combo takes to stop processes it was told to stop, on a loaded machine
+SHUTDOWN_MARGIN_SECONDS = 10
 
 
 class TestCluster(unittest.TestCase):
@@ -34,6 +43,28 @@ class TestCluster(unittest.TestCase):
             self.assertEqual(future.result(), round(3.14))
 
         combo.shutdown()
+
+    def test_shutdown_stops_a_worker_manager_that_reached_the_scheduler_after_it_quit(self) -> None:
+        """A worker manager that links once its scheduler is gone is stopped, rather than awaited while it dials."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        assert combo._scheduler is not None and combo._worker_manager_process is not None
+        worker_manager = psutil.Process(combo._worker_manager_process.pid)
+        worker_manager.suspend()  # before its first heartbeat: the scheduler quits without knowing it
+        scheduler_sentinel = combo._scheduler.sentinel
+        resumer = threading.Thread(
+            target=lambda: (multiprocessing.connection.wait([scheduler_sentinel]), worker_manager.resume())
+        )
+        resumer.start()
+        try:
+            started_at = time.monotonic()
+            with self.assertLogs("scaler.cluster.combo", logging.WARNING) as logs:
+                combo.shutdown()
+            self.assertLess(time.monotonic() - started_at, CLUSTER_SHUTDOWN_TIMEOUT_SECONDS + SHUTDOWN_MARGIN_SECONDS)
+            self.assertIn("worker manager outlived the shutdown", "\n".join(logs.output))
+        finally:
+            resumer.join()
+            if worker_manager.is_running():
+                worker_manager.kill()
 
     def test_workers_dial_the_port_their_worker_manager_bound(self) -> None:
         """The worker manager binds its children address on port 0, and its workers reach it and run a task."""

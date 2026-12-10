@@ -1,14 +1,19 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.aws_hpc_worker_manager import AWSHPCBackend
 from scaler.config.types.address import AddressConfig
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.aws_batch.worker_manager import AWSBatchWorkerManager, AWSBatchWorkerProvisioner
+from scaler.worker_manager.unit_controller import UnitController
 
 
 def _provisioner(runner: MagicMock) -> AWSBatchWorkerProvisioner:
-    """The provisioner the manager's runner creates once it binds its children address."""
-    return runner.call_args.kwargs["create_provisioner"](AddressConfig.from_string("tcp://127.0.0.1:2"))
+    """The provisioner of the fleet controller that the manager's runner creates once it binds its children address."""
+    controller = runner.call_args.kwargs["create_fleet_controller"](AddressConfig.from_string("tcp://127.0.0.1:2"))
+    assert isinstance(controller, UnitController) and isinstance(controller._provisioner, AWSBatchWorkerProvisioner)
+    return controller._provisioner
 
 
 class TestAWSBatchWorkerProvisioner(unittest.TestCase):
@@ -26,7 +31,11 @@ class TestAWSBatchWorkerManagerMaxTaskConcurrency(unittest.TestCase):
         config.backend = AWSHPCBackend.batch
         config.max_concurrent_jobs = 100
         config.worker_config.per_worker_capabilities.capabilities = dict[str, int]()
-        config.worker_manager_config.max_task_concurrency = max_task_concurrency
+        config.worker_manager_config = WorkerManagerConfig(
+            scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+            worker_manager_id=WorkerManagerID(b"manager"),
+            max_task_concurrency=max_task_concurrency,
+        )
         with patch("scaler.worker_manager.proxy.aws_batch.worker_manager.WorkerManagerRunner") as runner:
             AWSBatchWorkerManager(config).run()
         return runner
