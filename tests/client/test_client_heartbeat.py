@@ -1,6 +1,7 @@
 import time
 import unittest
 from typing import Any
+from unittest.mock import patch
 
 import cloudpickle
 from typing_extensions import override
@@ -19,6 +20,10 @@ SCHEDULER_CLIENT_TIMEOUT_SECONDS = 2
 SERIALIZATION_DURATION_SECONDS = SCHEDULER_CLIENT_TIMEOUT_SECONDS + 1
 
 CLIENT_HEARTBEAT_INTERVAL_SECONDS = 1
+
+# psutil readings outside what a heartbeat's cpu field holds (a UInt16 in tenths of a percent), as macOS gives when
+# the agent's first two heartbeats measure CPU over a fraction of a millisecond
+OUT_OF_RANGE_CPU_PERCENTS = (7000.0, -0.1)
 
 
 class SlowObject:
@@ -95,6 +100,13 @@ class TestClientHeartbeat(unittest.TestCase):
             # The client must still be connected to the scheduler, i.e. it kept exchanging heartbeats while fetching the
             # result object.
             self.assertEqual(client.submit(round, 3.14).result(timeout=RESULT_TIMEOUT_SECONDS), 3)
+
+    def test_out_of_range_cpu_reading(self) -> None:
+        """A CPU reading beyond what a heartbeat holds does not stop the client agent."""
+        for cpu_percent in OUT_OF_RANGE_CPU_PERCENTS:
+            with self.subTest(cpu_percent=cpu_percent), patch("psutil.Process.cpu_percent", return_value=cpu_percent):
+                with Client(self.address, heartbeat_interval_seconds=CLIENT_HEARTBEAT_INTERVAL_SECONDS) as client:
+                    self.assertEqual(client.submit(round, 3.14).result(), 3)
 
 
 if __name__ == "__main__":
