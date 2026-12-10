@@ -19,7 +19,9 @@ from scaler.utility.exceptions import WorkerDiedError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.serialization import deserialize_failure
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import logging_test_name, wait_until_workers_ready
+
+CLUSTER_READY_TIMEOUT_SECONDS = 60
 
 
 def noop_sleep(sec: int) -> None:
@@ -33,11 +35,9 @@ class TestFuture(unittest.TestCase):
         logging_test_name(self)
         self._workers = 3
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
+        self.addCleanup(self.cluster.shutdown)
+        wait_until_workers_ready(self.cluster.get_monitor_address(), self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
         self.address = self.cluster.get_address()
-
-    @override
-    def tearDown(self) -> None:
-        self.cluster.shutdown()
 
     def test_callback(self) -> None:
         done_called_event = Event()

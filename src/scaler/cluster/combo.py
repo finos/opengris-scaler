@@ -145,7 +145,9 @@ class SchedulerClusterCombo:
             scheduler.start()
             self._scheduler = scheduler
             # the workers and a client connecting next need the address the scheduler bound
-            self._address = self._scheduler.wait_until_ready().bind_address
+            bound_addresses = self._scheduler.wait_until_ready()
+            self._address = bound_addresses.bind_address
+            self._monitor_address = bound_addresses.monitor_address
 
             # shutdown() asks the scheduler to drain the cluster over this connection
             self._network_backend = get_network_backend_from_env()
@@ -279,6 +281,10 @@ class SchedulerClusterCombo:
 
     def get_address(self) -> str:
         return repr(self._address)
+
+    def get_monitor_address(self) -> str:
+        assert self._monitor_address is not None
+        return repr(self._monitor_address)
 
     def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}:"
