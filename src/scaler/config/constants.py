@@ -7,6 +7,10 @@ READINESS_TIMEOUT_SECONDS = 30
 # seconds a combo process may take to exit past its drain deadline before it is terminated
 CLUSTER_SHUTDOWN_TIMEOUT_SECONDS = 10
 
+# a Resource's cpu is a UInt16 in tenths of a percent of one core
+RESOURCE_CPU_UNITS_PER_PERCENT = 10
+RESOURCE_CPU_MAX = 2**16 - 1
+
 # the monitor binds next to the scheduler unless configured otherwise
 DEFAULT_MONITOR_PORT_OFFSET = 2
 
