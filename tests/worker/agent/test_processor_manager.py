@@ -3,8 +3,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from scaler.config.defaults import DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS, DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES
 from scaler.config.types.address import AddressConfig
-from scaler.protocol.capnp import BaseMessage, ProcessorStop, TaskResult, TaskResultType
-from scaler.utility.identifiers import ProcessorID, TaskID, WorkerID
+from scaler.protocol.capnp import (
+    BaseMessage,
+    ObjectInstruction,
+    ObjectMetadata,
+    ProcessorStop,
+    TaskResult,
+    TaskResultType,
+)
+from scaler.utility.identifiers import ClientID, ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.worker.agent import processor_manager
 from scaler.worker.agent.processor_manager import VanillaProcessorManager
 
@@ -103,6 +110,63 @@ class TestResume(unittest.IsolatedAsyncioTestCase):
         holder.task.return_value = task
         holder.resume.return_value = True
         return holder
+
+
+class TestCancel(unittest.IsolatedAsyncioTestCase):
+    async def test_a_result_stored_by_a_processor_stopped_for_cancel_is_deleted(self) -> None:
+        """A cancelled processor that finishes its task before it stops has its result deleted from object storage."""
+        task_id = TaskID.generate_task_id()
+        processor_id = ProcessorID(b"cancelled")
+        connector_external = AsyncMock()
+        connector_storage = AsyncMock()
+
+        manager = VanillaProcessorManager(
+            identity=WorkerID(b"worker"),
+            event_loop="builtin",
+            address_internal=UNUSED_ADDRESS,
+            scheduler_address=UNUSED_ADDRESS,
+            preload=None,
+            garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
+            trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
+            hard_processor_suspend=False,
+            logging_paths=(),
+            logging_level="INFO",
+        )
+        manager.register(
+            heartbeat_manager=MagicMock(),
+            task_manager=AsyncMock(),
+            profiling_manager=MagicMock(),
+            connector_external=connector_external,
+            binder_internal=AsyncMock(),
+            connector_storage=connector_storage,
+        )
+
+        busy_holder = MagicMock()
+        busy_holder.initialized.return_value = True
+        busy_holder.processor_id.return_value = processor_id
+        busy_holder.task.return_value = MagicMock(taskId=task_id)
+        manager._current_holder = busy_holder
+        manager._holders_by_processor_id = {processor_id: busy_holder}
+
+        with patch.object(processor_manager, "ProcessorHolder"):
+            await manager.on_cancel_task(task_id)
+
+        result_object_id = ObjectID.generate_object_id(ClientID(b"client"))
+        await manager.on_internal_object_instruction(
+            processor_id,
+            ObjectInstruction(
+                instructionType=ObjectInstruction.ObjectInstructionType.create,
+                objectUser=ClientID(b"client"),
+                objectMetadata=ObjectMetadata(
+                    objectIds=(result_object_id,),
+                    objectTypes=(ObjectMetadata.ObjectContentType.object,),
+                    objectNames=(b"",),
+                ),
+            ),
+        )
+
+        connector_storage.delete_object.assert_awaited_once_with(result_object_id)
+        connector_external.send.assert_not_awaited()
 
 
 if __name__ == "__main__":
