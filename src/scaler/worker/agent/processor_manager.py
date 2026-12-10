@@ -250,9 +250,9 @@ class VanillaProcessorManager(ProcessorManager):
             self._can_accept_task_lock.release()
             return False
 
-        await self.__kill_processor("replaced by suspended processor", self._current_holder)
-
+        replaced_holder = self._current_holder
         self._current_holder = suspended_holder
+        await self.__kill_processor("replaced by suspended processor", replaced_holder)
 
         logger.info(f"{self._identity!r}: resume Processor[{self._current_holder.pid()}]")
 
@@ -359,6 +359,7 @@ class VanillaProcessorManager(ProcessorManager):
         logger.info(f"{self._identity!r}: start Processor[{processor_pid}]")
 
     async def __kill_processor(self, reason: str, holder: ProcessorHolder) -> None:
+        """Awaits, so callers first drop the holder from their state: other handlers run meanwhile."""
         processor_pid = holder.pid()
 
         self._profiling_manager.on_process_end(processor_pid)
@@ -382,18 +383,21 @@ class VanillaProcessorManager(ProcessorManager):
     async def __restart_current_processor(self, reason: str) -> None:
         assert self._current_holder is not None
 
-        await self.__kill_processor(reason, self._current_holder)
+        stopped_holder = self._current_holder
         self.__start_new_processor()
+        await self.__kill_processor(reason, stopped_holder)
 
     async def __kill_all_processors(self, reason: str) -> None:
+        holders = list(self._suspended_holders_by_task_id.values())
         if self._current_holder is not None:
-            await self.__kill_processor(reason, self._current_holder)
-            self._current_holder = None
+            holders.insert(0, self._current_holder)
 
-        for processor_holder in self._suspended_holders_by_task_id.values():
+        self._current_holder = None
+        self._suspended_holders_by_task_id = {}
+
+        for processor_holder in holders:
             await self.__kill_processor(reason, processor_holder)
 
-        self._suspended_holders_by_task_id = {}
         self._holders_by_processor_id = {}
 
     def __end_task(self, processor_holder: ProcessorHolder) -> ProfileResult:
