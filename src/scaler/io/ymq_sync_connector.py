@@ -5,7 +5,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import SyncConnector
 from scaler.io.utility import deserialize, serialize
-from scaler.io.ymq import Bytes, ConnectorSocket, IOContext
+from scaler.io.ymq import Bytes, ConnectorSocket, ErrorCode, IOContext, SocketStopRequestedError
 from scaler.io.ymq.utils import to_tls_config
 from scaler.protocol.capnp import BaseMessage
 
@@ -50,16 +50,19 @@ class YMQSyncConnector(SyncConnector):
         return self._identity
 
     def send(self, message: BaseMessage):
-        if self._socket is None:
+        # one read of self._socket: destroy() on another thread may clear it between a check and a use
+        socket = self._socket
+        if socket is None:
             return
 
-        self._socket.send_message_sync(Bytes(serialize(message)))
+        socket.send_message_sync(Bytes(serialize(message)))
 
     def receive(self) -> Optional[BaseMessage]:
-        if self._socket is None:
-            return None
+        socket = self._socket
+        if socket is None:
+            raise SocketStopRequestedError(ErrorCode.SocketStopRequested, "connector is destroyed")
 
-        payload_data = self._socket.recv_message_sync().payload.data
+        payload_data = socket.recv_message_sync().payload.data
 
         if payload_data is None:
             return None

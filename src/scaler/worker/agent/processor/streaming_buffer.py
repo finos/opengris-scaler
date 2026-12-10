@@ -2,6 +2,7 @@ import io
 import logging
 
 from scaler.io.mixins import SyncConnector
+from scaler.io.ymq import SocketStopRequestedError
 from scaler.protocol.capnp import TaskLog
 from scaler.utility.identifiers import TaskID
 
@@ -24,6 +25,9 @@ class StreamingBuffer(io.TextIOBase):
         if content:
             try:
                 self._connector_agent.send(TaskLog(taskId=self._task_id, logType=self._log_type, content=content))
+            except SocketStopRequestedError as e:
+                # the processor is stopping and destroyed its connectors; routine, as in run_detached
+                logger.debug(f"Failed to send stream content: {e!r}")
             except Exception as e:
                 logger.warning(f"Failed to send stream content: {e}")
 
