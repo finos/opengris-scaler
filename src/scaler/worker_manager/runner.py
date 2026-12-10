@@ -9,6 +9,7 @@ from opentelemetry.context import attach, detach
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
+    NO_LIMIT,
     RELAY_SEND_INTERVAL_SECONDS,
     WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
     WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
@@ -146,9 +147,13 @@ class WorkerManagerRunner:
     async def _send_heartbeat(self) -> None:
         assert self._connector_parent is not None
         status = self._unit_controller.get_status()
+        max_units = self._provisioner.max_units()
+        max_task_concurrency = (
+            NO_LIMIT if max_units == NO_LIMIT else max_units * self._provisioner.task_concurrency_per_unit()
+        )
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
-                maxTaskConcurrency=self._provisioner.max_units() * self._provisioner.task_concurrency_per_unit(),
+                maxTaskConcurrency=max_task_concurrency,
                 capabilities=dict_to_capabilities(self._capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,

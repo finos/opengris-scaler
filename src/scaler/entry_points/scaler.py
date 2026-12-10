@@ -13,6 +13,7 @@ import psutil
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.config_class import ConfigClass
+from scaler.config.section import GUI_SECTION, OBJECT_STORAGE_SERVER_SECTION, SCHEDULER_SECTION, WORKER_MANAGER_SECTION
 from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -37,13 +38,13 @@ class ScalerAllConfig(ConfigClass):
     config: str = dataclasses.field(metadata=dict(positional=True, help="Path to the TOML configuration file."))
     # Declaration order = startup order (object storage before scheduler, scheduler before workers).
     object_storage: Optional[ObjectStorageServerConfig] = dataclasses.field(
-        default=None, metadata=dict(section="object_storage_server")
+        default=None, metadata=dict(section=OBJECT_STORAGE_SERVER_SECTION)
     )
-    scheduler: Optional[SchedulerConfig] = dataclasses.field(default=None, metadata=dict(section="scheduler"))
+    scheduler: Optional[SchedulerConfig] = dataclasses.field(default=None, metadata=dict(section=SCHEDULER_SECTION))
     worker_managers: List[WorkerManagerUnion] = dataclasses.field(
-        default_factory=list, metadata=dict(section="worker_manager", discriminator="type")
+        default_factory=list, metadata=dict(section=WORKER_MANAGER_SECTION, discriminator="type")
     )
-    gui: Optional[WebGUIConfig] = dataclasses.field(default=None, metadata=dict(section="gui"))
+    gui: Optional[WebGUIConfig] = dataclasses.field(default=None, metadata=dict(section=GUI_SECTION))
 
 
 # Module-level functions required for multiprocessing spawn compatibility.

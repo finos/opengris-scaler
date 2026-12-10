@@ -11,7 +11,6 @@ from scaler.utility.metadata.task_flags import TaskFlags
 from scaler.utility.telemetry import empty_trace_context
 from scaler.worker.agent.task_manager import VanillaTaskManager
 
-TASK_TIMEOUT_SECONDS = 10
 ROUTINE_TIMEOUT_SECONDS = 1
 SETTLE_SECONDS = 0.01  # long enough for a routine that is not blocked to run
 LOW_PRIORITY = 0
@@ -48,7 +47,7 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
 
         self.on_drained = MagicMock()
         self.connector = AsyncMock()
-        self.task_manager = VanillaTaskManager(task_timeout_seconds=TASK_TIMEOUT_SECONDS, on_drained=self.on_drained)
+        self.task_manager = VanillaTaskManager(on_drained=self.on_drained)
         self.task_manager.register(connector=self.connector, processor_manager=processor_manager)
 
     def __start(self, task: Task) -> None:

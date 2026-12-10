@@ -24,9 +24,6 @@ from scaler.config.defaults import (
     DEFAULT_IO_THREADS,
     DEFAULT_LOAD_BALANCE_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
-    DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
-    DEFAULT_OBJECT_RETENTION_SECONDS,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
@@ -38,6 +35,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.config.types.worker import WorkerCapabilities
 from scaler.protocol.capnp import (
     Resource,
+    ScalingManagerStatus,
     Task,
     UnitCounts,
     WorkerHeartbeat,
@@ -94,10 +92,8 @@ class TestScaling(unittest.TestCase):
             monitor_address=None,
             policy=PolicyConfig(policy_content="allocate=even_load; scaling=vanilla"),
             io_threads=DEFAULT_IO_THREADS,
-            max_number_of_tasks_waiting=DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            object_retention_seconds=DEFAULT_OBJECT_RETENTION_SECONDS,
             load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
@@ -149,10 +145,8 @@ class TestScaling(unittest.TestCase):
             advertised_object_storage_address=None,
             monitor_address=None,
             io_threads=DEFAULT_IO_THREADS,
-            max_number_of_tasks_waiting=DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            object_retention_seconds=DEFAULT_OBJECT_RETENTION_SECONDS,
             load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
@@ -486,9 +480,8 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
             with self.subTest(advertised_max=advertised_max):
                 binder.send.reset_mock()
                 holder = controller._managers.get(manager_id)
-                await controller.on_heartbeat(
-                    b"mgr-src", _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
-                )
+                heartbeat = _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
+                await controller.on_heartbeat(b"mgr-src", WorkerManagerHeartbeat.from_bytes(heartbeat.to_bytes()))
 
                 if holder is not None:
                     self.assertIs(controller._managers[manager_id], holder)
@@ -504,7 +497,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
                     if isinstance(call.args[1], WorkerManagerCommand)
                 ]
                 (request,) = command.setDesiredTaskConcurrencyRequests
-                (detail,) = controller.get_status().workerManagerDetails
+                (detail,) = ScalingManagerStatus.from_bytes(controller.get_status().to_bytes()).workerManagerDetails
                 self.assertEqual(detail.workerManagerID, manager_id)
                 self.assertEqual((request.taskConcurrency, detail.maxTaskConcurrency), (desired, advertised_max))
 
@@ -617,7 +610,6 @@ def _run_native_worker_manager(
                 per_worker_capabilities=WorkerCapabilities({}),
                 per_worker_task_queue_size=10,
                 heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                task_timeout_seconds=DEFAULT_TASK_TIMEOUT_SECONDS,
                 death_timeout_seconds=DEFAULT_WORKER_DEATH_TIMEOUT,
                 garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
                 trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,

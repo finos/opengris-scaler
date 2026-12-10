@@ -44,6 +44,13 @@ class TestExtractDesiredCount(unittest.TestCase):
         request = _make_request(task_concurrency=4, capabilities={"cpu": 4, "gpu": 1})
         self.assertEqual(extract_desired_count([request], {"cpu": 4}), 0)
 
+    def test_capability_values_are_not_compared(self) -> None:
+        """A manager serves a request that names its capabilities, whatever the values on either side."""
+        for own_value in (-1, 1, 2, 8):
+            with self.subTest(own_value=own_value):
+                request = _make_request(task_concurrency=3, capabilities={"gpu": 4})
+                self.assertEqual(extract_desired_count([request], {"gpu": own_value}), 3)
+
     def test_returns_zero_when_no_request_matches(self) -> None:
         request = _make_request(task_concurrency=3, capabilities={"gpu": 1})
         self.assertEqual(extract_desired_count([request], {"cpu": 4}), 0)

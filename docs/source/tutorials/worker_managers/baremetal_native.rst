@@ -132,7 +132,6 @@ Or use a TOML configuration file:
    worker_manager_id = "NAT|default"
    max_task_concurrency = 4
    logging_level = "INFO"
-   task_timeout_seconds = 60
 
 How It Works
 ------------

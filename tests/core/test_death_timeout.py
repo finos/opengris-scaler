@@ -13,7 +13,6 @@ from scaler.config.defaults import (
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
     DEFAULT_PER_WORKER_QUEUE_SIZE,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig
@@ -52,7 +51,6 @@ class TestDeathTimeout(unittest.TestCase):
             heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
             garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
             trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
-            task_timeout_seconds=DEFAULT_TASK_TIMEOUT_SECONDS,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
             telemetry_relay=False,

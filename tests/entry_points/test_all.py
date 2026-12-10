@@ -1,4 +1,6 @@
+import contextlib
 import dataclasses
+import io
 import unittest
 from typing import Any, ContextManager, Dict, List, Optional
 from unittest.mock import MagicMock, patch
@@ -163,6 +165,29 @@ class TestScalerAllConfigShape(unittest.TestCase):
         self.assertEqual(len(config.worker_managers), 1)
         self.assertIsInstance(config.worker_managers[0], NativeWorkerManagerConfig)
 
+    def test_unknown_keys_are_named(self) -> None:
+        native = {"scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1", "type": "baremetal_native"}
+        toml = {
+            "scheduler": {
+                "bind_address": "tcp://127.0.0.1:6378",
+                "object_storage_address": "tcp://127.0.0.1:6379",
+                "worker_timeout_second": 600,
+            },
+            "worker_manager": [native, {**native, "max_task_concurency": 1}],
+        }
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self._parse(toml)
+
+        self.assertEqual(
+            stderr.getvalue().splitlines(),
+            [
+                "warning: ignoring unknown config key worker_timeout_second in [scheduler],"
+                " did you mean worker_timeout_seconds?",
+                "warning: ignoring unknown config key max_task_concurency in [worker_manager #2],"
+                " did you mean max_task_concurrency?",
+            ],
+        )
+
     def test_per_manager_worker_io_threads_from_toml(self) -> None:
         toml = {
             "worker_manager": {
@@ -222,9 +247,9 @@ class TestScalerAllConfigShape(unittest.TestCase):
         caps = config.worker_managers[0].worker_config.per_worker_capabilities
         self.assertIn("linux", caps.capabilities)
 
-    def test_worker_config_task_timeout_seconds(self) -> None:
-        config = self._parse(self._native_base(task_timeout_seconds=300))
-        self.assertEqual(config.worker_managers[0].worker_config.task_timeout_seconds, 300)
+    def test_worker_config_death_timeout_seconds(self) -> None:
+        config = self._parse(self._native_base(death_timeout_seconds=400))
+        self.assertEqual(config.worker_managers[0].worker_config.death_timeout_seconds, 400)
 
     def test_orb_aws_ec2_worker_manager_parsed_from_toml(self) -> None:
         toml = {

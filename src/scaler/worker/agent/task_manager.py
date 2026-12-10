@@ -142,8 +142,7 @@ class _TaskTable:
 
 
 class VanillaTaskManager(Looper, TaskManager):
-    def __init__(self, task_timeout_seconds: int, on_drained: Callable[[], None]) -> None:
-        self._task_timeout_seconds = task_timeout_seconds
+    def __init__(self, on_drained: Callable[[], None]) -> None:
         self._on_drained = on_drained
 
         self._tasks = _TaskTable()

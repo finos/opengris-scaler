@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 from typing_extensions import override
 
 from scaler.config.common.worker_manager import WorkerManagerConfig
+from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
@@ -138,6 +139,25 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.runner._connector_parent = connector
         # _get_loops creates the controller after the bind, which never runs here
         self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
+
+    async def test_a_manager_without_a_limit_advertises_no_limit_on_the_wire(self) -> None:
+        """NO_LIMIT is not multiplied by the task concurrency per unit, and survives serialization."""
+        self.provisioner.max_units.return_value = NO_LIMIT
+        self.provisioner.task_concurrency_per_unit.return_value = 4
+
+        await self.runner._send_heartbeat()
+
+        ((heartbeat,),) = [call.args for call in self.send_mock.call_args_list]
+        self.assertEqual(WorkerManagerHeartbeat.from_bytes(heartbeat.to_bytes()).maxTaskConcurrency, NO_LIMIT)
+
+    async def test_a_manager_with_a_limit_advertises_its_task_concurrency(self) -> None:
+        self.provisioner.max_units.return_value = 3
+        self.provisioner.task_concurrency_per_unit.return_value = 4
+
+        await self.runner._send_heartbeat()
+
+        ((heartbeat,),) = [call.args for call in self.send_mock.call_args_list]
+        self.assertEqual(WorkerManagerHeartbeat.from_bytes(heartbeat.to_bytes()).maxTaskConcurrency, 12)
 
     async def test_command_sets_the_matching_desired_task_concurrency(self) -> None:
         cmd = WorkerManagerCommand(

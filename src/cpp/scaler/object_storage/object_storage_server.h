@@ -46,8 +46,6 @@ public:
         // none exports nothing
         std::optional<TelemetryConfig> telemetryConfig = std::nullopt);
 
-    void shutdown();
-
 private:
     struct Client {
         Identity _identity;

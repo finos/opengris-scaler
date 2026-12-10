@@ -82,13 +82,6 @@ void ObjectStorageServer::run(
     }
 }
 
-void ObjectStorageServer::shutdown()
-{
-    if (_socket) {
-        _socket.reset();
-    }
-}
-
 void ObjectStorageServer::processRequests(std::function<bool()> running)
 {
     Identity lastMessageIdentity;

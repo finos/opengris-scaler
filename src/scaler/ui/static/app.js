@@ -48,6 +48,7 @@ var streamManagerLegendData = [];
 // What this tab shows, kept across a reload and sent with every new stream so it opens on the same view.
 var STATE_STORAGE_KEY = "scaler-web-gui";
 var RECONNECT_DELAY_MS = 2000;
+var NO_LIMIT = -1;  // the max_task_concurrency of a worker manager without a limit
 var saved = loadSavedState();
 
 // -- DOM refs --
@@ -476,7 +477,13 @@ function renderManagers() {
         tr.appendChild(tdSeen);
 
         var tdConc = document.createElement("td");
-        tdConc.textContent = m.max_task_concurrency != null ? m.max_task_concurrency : "—";
+        if (m.max_task_concurrency == null) {
+            tdConc.textContent = "—";
+        } else if (m.max_task_concurrency === NO_LIMIT) {
+            tdConc.textContent = "no limit";
+        } else {
+            tdConc.textContent = m.max_task_concurrency;
+        }
         tr.appendChild(tdConc);
 
         var tdWC = document.createElement("td");

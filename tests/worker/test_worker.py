@@ -83,7 +83,6 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             heartbeat_interval_seconds=1,
             garbage_collect_interval_seconds=1,
             trim_memory_threshold_bytes=0,
-            task_timeout_seconds=10,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
             telemetry_relay=False,

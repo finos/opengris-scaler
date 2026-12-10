@@ -97,7 +97,7 @@ struct WorkerHeartbeatEcho {
 }
 
 struct WorkerManagerHeartbeat {
-    maxTaskConcurrency @0 :UInt32;
+    maxTaskConcurrency @0 :Int32;      # -1 for no limit
     capabilities @1 :List(CommonType.TaskCapability);
     workerManagerID @2 :Data;
     activeTaskConcurrency @3 :UInt32;  # task slots of the units that serve

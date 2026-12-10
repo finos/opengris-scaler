@@ -7,7 +7,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
-from scaler.protocol.helpers import dict_to_capabilities
+from scaler.protocol.helpers import dict_to_capabilities, to_capnp_cpu
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper
@@ -82,7 +82,7 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
 
     async def routine(self) -> None:
         try:
-            agent_cpu = int(self._agent_process.cpu_percent() * 10)
+            agent_cpu = to_capnp_cpu(self._agent_process.cpu_percent())
             agent_rss = get_process_memory(self._agent_process)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             agent_cpu = 0
