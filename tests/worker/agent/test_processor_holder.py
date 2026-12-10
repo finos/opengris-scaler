@@ -13,7 +13,7 @@ from scaler.config.defaults import (
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder
 from scaler.io.network_backends import get_network_backend_from_env
-from scaler.protocol.capnp import BaseMessage, ProcessorInitialized
+from scaler.protocol.capnp import BaseMessage, ProcessorInitialized, ProcessorStop
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor_holder import ProcessorHolder
 from tests.utility.utility import logging_test_name
@@ -38,26 +38,49 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.object_storage.kill)
         self.object_storage_address = self.object_storage.wait_until_ready()
 
-    async def test_an_idle_processor_exits_through_its_own_teardown(self) -> None:
-        """kill() on an idle processor stops it cleanly, without falling back to killing the process."""
-        initialized = asyncio.Event()
+    async def asyncSetUp(self) -> None:
+        self.initialized: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
 
         async def on_receive(source: bytes, message: BaseMessage) -> None:
             if isinstance(message, ProcessorInitialized):
-                initialized.set()
+                self.initialized.set_result(source)
 
         backend = get_network_backend_from_env(io_threads=1)
-        agent = backend.create_async_binder(identity=b"agent", callback=on_receive)
-        await agent.bind(AddressConfig.from_string("tcp://127.0.0.1:0"))
-        assert agent.address is not None
-        agent_routine = asyncio.ensure_future(self.__run_forever(agent))
-        self.addCleanup(agent.destroy)
+        self.addCleanup(backend.destroy)
+        self.agent = backend.create_async_binder(identity=b"agent", callback=on_receive)
+        await self.agent.bind(AddressConfig.from_string("tcp://127.0.0.1:0"))
+        agent_routine = asyncio.ensure_future(self.__run_forever(self.agent))
+        self.addCleanup(self.agent.destroy)
         self.addCleanup(agent_routine.cancel)
 
+    async def test_an_idle_processor_exits_through_its_own_teardown(self) -> None:
+        """An idle processor sent ProcessorStop exits cleanly, without join_or_kill() falling back to a kill."""
+        holder = self.__start_processor()
+        processor_id = await asyncio.wait_for(self.initialized, START_TIMEOUT_SECONDS)
+
+        start = time.monotonic()
+        await self.agent.send(processor_id, ProcessorStop(), detached=False)
+        holder.join_or_kill()
+
+        self.assertEqual(holder.exitcode(), 0, "a killed process exits with a signal or TerminateProcess code")
+        self.assertLess(time.monotonic() - start, DEFAULT_PROCESSOR_KILL_DELAY_SECONDS, "it fell back to a kill")
+
+    async def test_kill_ends_a_processor_that_has_not_connected(self) -> None:
+        """kill() ends a processor at once, before it connects to the agent and can receive ProcessorStop."""
+        holder = self.__start_processor()
+
+        start = time.monotonic()
+        holder.kill()
+
+        self.assertFalse(holder.process().is_running())
+        self.assertLess(time.monotonic() - start, DEFAULT_PROCESSOR_KILL_DELAY_SECONDS, "it waited for an exit")
+
+    def __start_processor(self) -> ProcessorHolder:
+        assert self.agent.address is not None
         holder = ProcessorHolder(
             event_loop="builtin",
-            agent_address=agent.address,
-            scheduler_address=agent.address,
+            agent_address=self.agent.address,
+            scheduler_address=self.agent.address,
             object_storage_address=self.object_storage_address,
             preload=None,
             garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -67,13 +90,7 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
             logging_level="INFO",
         )
         self.addCleanup(self.__kill_if_alive, holder.process())
-        await asyncio.wait_for(initialized.wait(), START_TIMEOUT_SECONDS)
-
-        start = time.monotonic()
-        holder.kill()
-
-        self.assertEqual(holder.exitcode(), 0, "a killed process exits with a signal or TerminateProcess code")
-        self.assertLess(time.monotonic() - start, DEFAULT_PROCESSOR_KILL_DELAY_SECONDS, "it fell back to a kill")
+        return holder
 
     @staticmethod
     def __kill_if_alive(process: psutil.Process) -> None:
