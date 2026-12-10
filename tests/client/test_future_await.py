@@ -12,6 +12,7 @@ import unittest
 from typing import Any
 from unittest.mock import Mock
 
+from opentelemetry import trace
 from typing_extensions import override
 
 from scaler.client.future import ScalerFuture
@@ -39,6 +40,7 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture:
         serializer=DefaultSerializer(),
         connector_agent=Mock(spec=SyncConnector),
         object_buffer=Mock(spec=ObjectBuffer),
+        span=trace.INVALID_SPAN,
     )
     fut.set_running_or_notify_cancel()
     return fut

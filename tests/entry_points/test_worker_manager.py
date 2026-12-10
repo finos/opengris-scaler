@@ -2,6 +2,7 @@ import contextlib
 import dataclasses
 import importlib.util
 import io
+import os
 import unittest
 from typing import Optional
 from unittest.mock import mock_open, patch
@@ -849,6 +850,34 @@ class TestECSWorkerManagerConfig(unittest.TestCase):
         argv = [arg for arg in _ECS_BASE_ARGV if arg not in ("--python-version", "3.12")]
         with self.assertRaisesRegex(ValueError, "--python-version"):
             ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+    def test_telemetry_check_accepts_otel_extra_after_other_requirements(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
+        with (
+            patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
+            patch("scaler.worker_manager.cloud.aws_ecs.worker_manager.boto3"),
+        ):
+            ECSWorkerProvisioner(config, children_address)
+
+    def test_telemetry_check_rejects_requirements_without_otel_extra(self) -> None:
+        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+
+        argv = [*_ECS_BASE_ARGV[:-1], "tomli\nopengris-scaler\n"]
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
+        with (
+            patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
+            patch("scaler.worker_manager.cloud.aws_ecs.worker_manager.boto3"),
+            self.assertRaisesRegex(ValueError, "opengris-scaler\\[otel\\]"),
+        ):
+            ECSWorkerProvisioner(config, children_address)
 
 
 class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):

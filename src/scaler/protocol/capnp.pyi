@@ -1,5 +1,5 @@
 from enum import IntEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, List
 
 from typing_extensions import Buffer
 
@@ -54,6 +54,11 @@ class TaskCapability(CapnpStruct):
     value: int
     @staticmethod
     def new_msg(name: str, value: int) -> "TaskCapability": ...
+
+class TraceContext(CapnpStruct):
+    traceparent: str
+    tracestate: str
+    baggage: str
 
 class ObjectMetadata(CapnpStruct):
     class ObjectContentType(IntEnum):
@@ -177,6 +182,7 @@ class Task(BaseMessage):
     funcObjectId: ScalerObjectID
     functionArgs: Any
     capabilities: Any
+    traceContext: TraceContext
 
     class Argument(CapnpStruct):
         type: Any
@@ -262,10 +268,12 @@ class WorkerManagerHeartbeat(BaseMessage):
     assignedTasks: int
     units: UnitCounts
 
-class WorkerManagerHeartbeatEcho(BaseMessage): ...
+class WorkerManagerHeartbeatEcho(BaseMessage):
+    forwardsTelemetry: bool
 
 class WorkerManagerCommand(BaseMessage):
     setDesiredTaskConcurrencyRequests: Any
+    traceContext: TraceContext
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int
@@ -284,6 +292,15 @@ class ObjectInstruction(BaseMessage):
 class WorkerDisconnectNotification(BaseMessage): ...
 class UnitShutdown(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
+
+class TelemetryBatch(BaseMessage):
+    signal: TelemetryBatch.Signal
+    payload: bytes
+
+    class Signal(IntEnum):
+        traces = 0
+        metrics = 1
+        logs = 2
 
 class ClientDisconnect(BaseMessage):
     disconnectType: "ClientDisconnect.DisconnectType"
@@ -387,13 +404,15 @@ class Message(CapnpUnionStruct):
     workerDisconnectNotification: WorkerDisconnectNotification
     unitShutdown: UnitShutdown
     workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
+    telemetryBatch: TelemetryBatch
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]
     objectID: Any
     payloadLength: int
     requestID: int
-    requestType: "ObjectRequestHeader.ObjectRequestType"
+    requestType: ObjectRequestHeader.ObjectRequestType
+    traceContext: TraceContext
 
     class ObjectRequestType(IntEnum):
         setObject = 0
@@ -401,6 +420,7 @@ class ObjectRequestHeader(CapnpStruct):
         deleteObject = 2
         duplicateObjectID = 3
         infoGetTotal = 4
+        telemetryGet = 5
 
 class ObjectID(CapnpStruct):
     field0: int
@@ -422,6 +442,11 @@ class ObjectResponseHeader(CapnpStruct):
         delNotExists = 3
         duplicateOK = 4
         infoGetTotalOK = 5
+        telemetryGetOK = 6
+
+class TelemetryBatchList(CapnpStruct):
+    batches: List[TelemetryBatch]
+    relays: bool
 
 def get_module_descriptor(module_name: str) -> Any: ...
 def message_to_bytes(variant_name: str, inner: Any) -> bytes: ...

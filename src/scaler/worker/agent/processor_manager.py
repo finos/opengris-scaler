@@ -3,6 +3,7 @@ import logging
 from typing import Dict, List, Optional, Tuple
 
 import tblib.pickling_support
+from opentelemetry.context import Context
 
 # from scaler.utility.logging.utility import setup_logger
 from scaler.config.common.security import SecurityConfig
@@ -21,6 +22,7 @@ from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.serialization import serialize_failure
+from scaler.utility.telemetry import attached, extract_trace_context
 from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
 from scaler.worker.agent.processor_holder import ProcessorHolder
 
@@ -38,6 +40,7 @@ class VanillaProcessorManager(ProcessorManager):
         garbage_collect_interval_seconds: int,
         trim_memory_threshold_bytes: int,
         hard_processor_suspend: bool,
+        telemetry_relay: bool,
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
@@ -53,6 +56,7 @@ class VanillaProcessorManager(ProcessorManager):
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
         self._hard_processor_suspend = hard_processor_suspend
+        self._telemetry_relay = telemetry_relay
         self._logging_paths = logging_paths
         self._logging_level = logging_level
 
@@ -159,7 +163,12 @@ class VanillaProcessorManager(ProcessorManager):
         if holder is None:
             return
 
+        # the death of a processor running a task, and the failure reported for it, belong to the task's trace
         task = holder.task()
+        with attached(Context() if task is None else extract_trace_context(task.traceContext)):
+            await self.__fail_processor(holder, task, process_status)
+
+    async def __fail_processor(self, holder: ProcessorHolder, task: Optional[Task], process_status: str) -> None:
         if task is not None:
             self._suspended_holders_by_task_id.pop(task.taskId, None)
             profile_result = self.__end_task(holder)  # profiling the task should happen before killing the processor
@@ -223,7 +232,8 @@ class VanillaProcessorManager(ProcessorManager):
         holder.suspend()
         self._suspended_holders_by_task_id[task_id] = holder
 
-        logger.info(f"{self._identity!r}: suspend Processor[{holder.pid()}]")
+        with attached(extract_trace_context(current_task.traceContext)):
+            logger.info(f"{self._identity!r}: suspend Processor[{holder.pid()}]")
 
         self.__start_new_processor()
 
@@ -252,7 +262,9 @@ class VanillaProcessorManager(ProcessorManager):
 
         self._current_holder = suspended_holder
 
-        logger.info(f"{self._identity!r}: resume Processor[{self._current_holder.pid()}]")
+        resumed_task = suspended_holder.task()
+        with attached(Context() if resumed_task is None else extract_trace_context(resumed_task.traceContext)):
+            logger.info(f"{self._identity!r}: resume Processor[{self._current_holder.pid()}]")
 
         return True
 
@@ -345,6 +357,7 @@ class VanillaProcessorManager(ProcessorManager):
             self._garbage_collect_interval_seconds,
             self._trim_memory_threshold_bytes,
             self._hard_processor_suspend,
+            self._telemetry_relay,
             self._logging_paths,
             self._logging_level,
             self._security_config,

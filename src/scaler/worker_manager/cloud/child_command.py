@@ -1,11 +1,28 @@
 import os
-from typing import Dict
+import re
+from typing import Dict, Optional
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
-from scaler.config.constants import WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS
+from scaler.config.common.worker import WorkerConfig
+from scaler.config.constants import (
+    OTLP_ENDPOINT_ENV,
+    OTLP_EXPORTER_ENV_PREFIX,
+    OTLP_HEADERS_ENV,
+    WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
+)
 from scaler.config.types.address import AddressConfig
 from scaler.utility.network_util import resolve_port_zero
+from scaler.utility.telemetry import is_export_configured, otel_environment, trace_context_environment
 from scaler.worker_manager.local_process import LOCAL_PROCESS_STOP_TIMEOUT_SECONDS
+
+# a requirement line that installs opengris-scaler with extras, e.g. "opengris-scaler[otel,aws]>=2.9"
+SCALER_REQUIREMENT_EXTRAS = re.compile(r"^\s*opengris[-_.]scaler\s*\[([^\]]*)\]", re.IGNORECASE)
+TELEMETRY_EXTRAS = frozenset({"otel", "all"})
+
+# kept by a unit exporting to worker_otlp_endpoint: per-signal endpoints override it, certificates are local files
+UNIT_EXPORTER_SETTINGS = frozenset(
+    {OTLP_HEADERS_ENV, "OTEL_EXPORTER_OTLP_TIMEOUT", "OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_PROTOCOL"}
+)
 
 # past its drain deadline, the parent waits for the child to notice the same deadline and stop each worker by force
 CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS = (
@@ -56,4 +73,47 @@ def child_link_arguments(
         f"--unit-id {unit_id} "
         f"--max-task-concurrency {task_concurrency} "
         f"--drain-timeout-seconds {drain_timeout_seconds}"
+    )
+
+
+def unit_environment(worker_config: WorkerConfig) -> Dict[str, str]:
+    """The environment a unit starts with: this manager's OpenTelemetry settings, and the trace of the unit create
+    starting it, so the unit's manager and workers sample, batch, and describe telemetry the same way.
+
+    A unit relays to this manager and gets none of its OTEL_EXPORTER_OTLP_ settings, unless worker_otlp_endpoint makes
+    it export: then it exports there with UNIT_EXPORTER_SETTINGS."""
+    environment = {**otel_environment(), **trace_context_environment()}
+    exporter_names = [name for name in environment if name.startswith(OTLP_EXPORTER_ENV_PREFIX)]
+    exporter_settings = {name: environment.pop(name) for name in exporter_names}
+    if worker_config.worker_otlp_endpoint is None:
+        return environment
+
+    environment.update({name: value for name, value in exporter_settings.items() if name in UNIT_EXPORTER_SETTINGS})
+    environment[OTLP_ENDPOINT_ENV] = worker_config.worker_otlp_endpoint
+    return environment
+
+
+def check_unit_requirements_support_telemetry(requirements_content: Optional[str], worker_config: WorkerConfig) -> None:
+    """Fail at start when units would export telemetry but their requirements leave out the OpenTelemetry SDK.
+
+    A unit given an endpoint without the SDK exits at start, and one that relays loses its telemetry."""
+    # a unit relays to this manager, which forwards when it exports; whether the scheduler forwards is not known yet
+    units_export = worker_config.worker_otlp_endpoint is not None or (
+        worker_config.telemetry_relay and is_export_configured()
+    )
+    if requirements_content is None or not units_export:
+        return
+
+    for line in requirements_content.splitlines():
+        match = SCALER_REQUIREMENT_EXTRAS.match(line)
+        if match is None:
+            continue
+        extras = {extra.strip().lower() for extra in match.group(1).split(",")}
+        if extras & TELEMETRY_EXTRAS:
+            return
+
+    raise ValueError(
+        "units export telemetry (--worker-otlp-endpoint is set, or they relay to this worker manager, which exports), "
+        "but their requirements install opengris-scaler without the otel extra: "
+        "require opengris-scaler[otel]"
     )

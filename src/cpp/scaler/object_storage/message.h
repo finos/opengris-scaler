@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdio>
+#include <string>
 #include <vector>
 
 #include "protocol/object_storage.capnp.h"
@@ -17,8 +18,6 @@ static constexpr size_t capnpWordSize     = sizeof(capnp::word);
 
 template <typename T>
 concept ObjectStorageMessage = requires(const T obj, std::vector<capnp::word> buffer) {
-    { T::bufferSize() } -> std::same_as<size_t>;
-
     { obj.toBuffer() } -> std::same_as<kj::Array<const capnp::word>>;
 
     { T::fromBuffer(buffer) } -> std::same_as<T>;
@@ -64,27 +63,32 @@ struct ObjectID {
 
 static_assert(ObjectStorageMessage<ObjectID>);
 
+// The W3C headers of the requester's span, all empty when the request is not traced.
+struct TraceContext {
+    std::string traceparent;
+    std::string tracestate;
+    std::string baggage;
+};
+
 struct ObjectRequestHeader {
     ObjectID objectID;
     uint64_t payloadLength;
     uint64_t requestID;
     scaler::protocol::ObjectRequestHeader::ObjectRequestType requestType;
-
-    static constexpr size_t bufferSize()
-    {
-        return capnpHeaderSize;
-    }
+    TraceContext traceContext {};
 
     kj::Array<const capnp::word> toBuffer() const;
 
+    // The header's length varies with its trace context, so it is read from the whole buffer.
     template <typename Buffer>
     static ObjectRequestHeader fromBuffer(const Buffer& buffer)
     {
         capnp::FlatArrayMessageReader reader(
-            kj::ArrayPtr<const capnp::word>((const capnp::word*)buffer.data(), bufferSize() / capnpWordSize));
+            kj::ArrayPtr<const capnp::word>((const capnp::word*)buffer.data(), buffer.size() / capnpWordSize));
 
         auto requestRoot  = reader.getRoot<scaler::protocol::ObjectRequestHeader>();
         auto objectIDRoot = requestRoot.getObjectID();
+        auto traceRoot    = requestRoot.getTraceContext();
 
         return ObjectRequestHeader {
             .objectID =
@@ -97,6 +101,12 @@ struct ObjectRequestHeader {
             .payloadLength = requestRoot.getPayloadLength(),
             .requestID     = requestRoot.getRequestID(),
             .requestType   = requestRoot.getRequestType(),
+            .traceContext =
+                {
+                    .traceparent = traceRoot.getTraceparent(),
+                    .tracestate  = traceRoot.getTracestate(),
+                    .baggage     = traceRoot.getBaggage(),
+                },
         };
     }
 };

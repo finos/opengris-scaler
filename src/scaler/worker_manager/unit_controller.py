@@ -8,6 +8,10 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
+from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.trace import Link, Span, Status, StatusCode
+
 from scaler.config.constants import (
     NO_LIMIT,
     WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS,
@@ -16,9 +20,17 @@ from scaler.config.constants import (
 from scaler.protocol.capnp import UnitCounts
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.semantic_conventions import (
+    UNIT_ID_ATTRIBUTE,
+    WORKER_MANAGER_CREATE_UNIT_SPAN,
+    WORKER_MANAGER_DESTROY_UNIT_SPAN,
+    WORKER_MANAGER_DRAIN_UNIT_SPAN,
+)
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
 
 
 class UnitState(enum.Enum):
@@ -39,6 +51,12 @@ class Unit:
     assigned_tasks: int = 0  # queued and running tasks the unit reported
     drain_deadline: Optional[float] = None  # time.monotonic(); None while draining without a deadline
     last_heartbeat: Optional[float] = None  # time.monotonic(); None until the first heartbeat
+    # a link to the scaling decision a shed unit stops for; none for a lost unit or a shutdown
+    stop_links: List[Link] = dataclasses.field(default_factory=list)
+    # from the create call to the unit's first heartbeat, so it covers the unit's boot; None once ended
+    create_span: Optional[Span] = None
+    # from shedding the unit until it leaves draining; None once ended
+    drain_span: Optional[Span] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,6 +92,8 @@ class UnitController(Looper, Reporter):
         self._shutting_down = False
 
         self._desired_task_concurrency = 0
+        # the span that last changed the desired concurrency: each create or destroy reconciling toward it links to it
+        self._desired_change_links: List[Link] = _links_to_current_span()
         self._units: Dict[str, Unit] = {}  # in creation order
 
         # The event loop keeps only a weak reference to a task: without this set, a provisioner call could be
@@ -89,6 +109,7 @@ class UnitController(Looper, Reporter):
     def set_desired_task_concurrency(self, task_concurrency: int) -> None:
         if task_concurrency != self._desired_task_concurrency:
             logger.info(f"desired task concurrency changed: {self._desired_task_concurrency} -> {task_concurrency}")
+            self._desired_change_links = _links_to_current_span()
         self._desired_task_concurrency = task_concurrency
 
     def on_unit_heartbeat(self, unit_id: str, active_task_concurrency: int, assigned_tasks: int) -> None:
@@ -181,7 +202,7 @@ class UnitController(Looper, Reporter):
         self._terminating = True
         for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
             if unit.handle is not None:
-                self._set_state(unit, UnitState.stopping)
+                self._set_state(unit, UnitState.stopping, drain_error="destroyed before its drain finished")
         self._drive_destroys()
 
         while self._tasks:
@@ -212,7 +233,7 @@ class UnitController(Looper, Reporter):
             )
             if unit.state != UnitState.draining:
                 self._on_unit_lost(unit)
-            self._set_state(unit, UnitState.stopping)
+            self._set_state(unit, UnitState.stopping, drain_error="sent no heartbeat while draining")
 
     def _is_stable(self, unit: Unit, now: float) -> bool:
         return unit.state == UnitState.active and now - unit.state_since > WORKER_MANAGER_UNIT_STABLE_SECONDS
@@ -227,8 +248,9 @@ class UnitController(Looper, Reporter):
         now = time.monotonic()
         for unit in self._units_in(UnitState.draining):
             if unit.drain_deadline is not None and now >= unit.drain_deadline:
-                logger.warning(f"unit {unit.unit_id!r} did not drain in {self._drain_timeout_seconds}s, destroying it")
-                self._set_state(unit, UnitState.stopping)
+                drain_error = f"did not drain in {self._drain_timeout_seconds}s"
+                logger.warning(f"unit {unit.unit_id!r} {drain_error}, destroying it")
+                self._set_state(unit, UnitState.stopping, drain_error=drain_error)
 
     def _reconcile(self) -> None:
         """Create or drain units until the supply matches the desired task concurrency.
@@ -259,6 +281,7 @@ class UnitController(Looper, Reporter):
 
         self._scale_down_cooldown.reset()
         for unit in self._select_units_to_shed(supply - desired_units):
+            unit.stop_links = [] if self._shutting_down else self._desired_change_links
             self._shed(unit)
 
     def _stop_unbooted_units(self) -> None:
@@ -271,6 +294,12 @@ class UnitController(Looper, Reporter):
     def _shed(self, unit: Unit) -> None:
         logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
         self._set_state(unit, UnitState.draining)
+        unit.drain_span = tracer.start_span(
+            WORKER_MANAGER_DRAIN_UNIT_SPAN,
+            context=Context(),
+            links=unit.stop_links,
+            attributes={UNIT_ID_ATTRIBUTE: unit.unit_id},
+        )
         if self._drain_timeout_seconds != NO_LIMIT:
             margin_seconds = self._provisioner.drain_deadline_margin_seconds()
             unit.drain_deadline = unit.state_since + self._drain_timeout_seconds + margin_seconds
@@ -283,11 +312,23 @@ class UnitController(Looper, Reporter):
         unit = Unit(unit_id=uuid.uuid4().hex, handle=None, state=UnitState.pending, state_since=time.monotonic())
         self._units[unit.unit_id] = unit
         logger.info(f"creating unit {unit.unit_id!r}")
-        self._start_task(self._provisioner.create_unit(unit.unit_id), functools.partial(self._on_create_done, unit))
+        # a trace of its own: the controller creates on its own schedule, also to replace a lost unit
+        unit.create_span = tracer.start_span(
+            WORKER_MANAGER_CREATE_UNIT_SPAN,
+            context=Context(),
+            links=self._desired_change_links,
+            attributes={UNIT_ID_ATTRIBUTE: unit.unit_id},
+        )
+        # the task copies the current context, so create_unit runs under the span and passes it to the unit
+        with trace.use_span(unit.create_span, end_on_exit=False):
+            self._start_task(self._provisioner.create_unit(unit.unit_id), functools.partial(self._on_create_done, unit))
 
     def _on_create_done(self, unit: Unit, task: asyncio.Task[UnitHandle]) -> None:
         error = _failure_of(task)
         if error is not None:
+            assert unit.create_span is not None, "a unit is pending until its create returns"
+            _end_span(unit.create_span, error)
+            unit.create_span = None
             logger.error(f"failed to create unit {unit.unit_id!r}: {error!r}")
             self._units.pop(unit.unit_id, None)
             self._on_unit_lost(unit)
@@ -303,12 +344,21 @@ class UnitController(Looper, Reporter):
         for unit in self._units_in(UnitState.stopping):
             assert unit.handle is not None, "only a created unit can stop"
             self._set_state(unit, UnitState.destroying)
-            self._start_task(
-                self._provisioner.destroy_unit(unit.handle), functools.partial(self._on_destroy_done, unit)
+            span = tracer.start_span(
+                WORKER_MANAGER_DESTROY_UNIT_SPAN,
+                context=Context(),
+                links=unit.stop_links,
+                attributes={UNIT_ID_ATTRIBUTE: unit.unit_id},
             )
+            with trace.use_span(span, end_on_exit=False):
+                self._start_task(
+                    self._provisioner.destroy_unit(unit.handle), functools.partial(self._on_destroy_done, unit, span)
+                )
 
-    def _on_destroy_done(self, unit: Unit, task: asyncio.Task[None]) -> None:
+    def _on_destroy_done(self, unit: Unit, span: Span, task: asyncio.Task[None]) -> None:
         error = _failure_of(task)
+        _end_span(span, error)
+
         if error is not None and self._terminating:
             logger.error(f"failed to destroy unit {unit.unit_id!r}: {error!r}")
             self._units.pop(unit.unit_id, None)
@@ -348,7 +398,16 @@ class UnitController(Looper, Reporter):
         )
         return least_loaded_first[:count]
 
-    def _set_state(self, unit: Unit, state: UnitState) -> None:
+    def _set_state(self, unit: Unit, state: UnitState, drain_error: Optional[str] = None) -> None:
+        """Move `unit` to `state`; `drain_error` says why a drain that ends here did not finish."""
+        if unit.state == UnitState.pending and state != UnitState.pending and unit.create_span is not None:
+            _end_create_span(unit.create_span, state)
+            unit.create_span = None
+        if unit.state == UnitState.draining and state != UnitState.draining and unit.drain_span is not None:
+            if drain_error is not None:
+                unit.drain_span.set_status(Status(StatusCode.ERROR, drain_error))
+            unit.drain_span.end()
+            unit.drain_span = None
         unit.state = state
         unit.state_since = time.monotonic()
 
@@ -361,3 +420,23 @@ def _failure_of(task: asyncio.Task[Any]) -> Optional[BaseException]:
     if task.cancelled():
         return asyncio.CancelledError()
     return task.exception()
+
+
+def _links_to_current_span() -> List[Link]:
+    """A link to the current span, when there is one."""
+    span_context = trace.get_current_span().get_span_context()
+    return [Link(span_context)] if span_context.is_valid else []
+
+
+def _end_create_span(span: Span, state: UnitState) -> None:
+    """End a unit's create span as it leaves pending: active means it reported, anything else that it never will."""
+    if state != UnitState.active:
+        span.set_status(Status(StatusCode.ERROR, f"unit {state.name} before its first heartbeat"))
+    span.end()
+
+
+def _end_span(span: Span, error: Optional[BaseException]) -> None:
+    if error is not None:
+        span.record_exception(error)
+        span.set_status(Status(StatusCode.ERROR, type(error).__name__))
+    span.end()

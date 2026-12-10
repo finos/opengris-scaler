@@ -27,6 +27,7 @@ class TestDestroy(unittest.IsolatedAsyncioTestCase):
             hard_processor_suspend=False,
             logging_paths=(),
             logging_level="INFO",
+            telemetry_relay=False,
         )
         manager.register(
             heartbeat_manager=MagicMock(),
