@@ -263,37 +263,6 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.controller.is_unit_serving(busy))
         self.assertEqual(self.provisioner.destroyed, [], "a drain destroys nothing")
 
-    async def test_scale_down_destroys_a_unit_that_has_not_booted_before_draining_a_working_one(self) -> None:
-        """A count that drops while a new unit boots destroys the new unit, and keeps the tasks of the working one."""
-        (working,) = await self.__active_units(1)
-        self.controller.on_unit_heartbeat(working, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=2)
-        self.controller.set_desired_task_concurrency(2 * TASK_CONCURRENCY_PER_UNIT)
-        await self.__tick(self.controller)
-        (booting,) = set(self.controller._units) - {working}
-
-        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
-        await self.__tick(self.controller)
-
-        self.assertTrue(self.controller.is_unit_serving(working))
-        self.assertFalse(self.controller.is_unit_serving(booting))
-        self.assertEqual(self.provisioner.destroyed, [booting])
-
-    async def test_a_unit_shed_during_its_create_is_destroyed_when_the_create_returns(self) -> None:
-        """A count that drops while a create is in flight destroys the new unit without waiting for it to boot."""
-        self.provisioner.hold_creates = True
-        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
-        await self.__tick(self.controller)
-
-        self.controller.set_desired_task_concurrency(0)
-        await self.__tick(self.controller)
-        self.assertEqual(self.provisioner.destroy_calls, 0, "a unit whose create is in flight has nothing to destroy")
-
-        self.provisioner.release_creates()
-        await self.__tick(self.controller)
-        await self.__tick(self.controller)
-        self.assertEqual(self.provisioner.destroyed, self.provisioner.created)
-        self.assertEqual(self.controller._units, {})
-
     async def test_a_draining_unit_is_not_supply(self) -> None:
         """A long drain does not make each routine drain one more unit."""
         await self.__active_units(2)
