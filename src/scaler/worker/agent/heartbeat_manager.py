@@ -7,7 +7,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import ProcessorStatus, Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
-from scaler.protocol.helpers import dict_to_capabilities
+from scaler.protocol.helpers import dict_to_capabilities, to_capnp_cpu
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper
@@ -111,7 +111,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         # TODO: add task queue size to WorkerHeartbeat
         heartbeat = WorkerHeartbeat(
             agent=Resource(
-                cpu=int(self._agent_process.cpu_percent() * 10), rss=get_process_memory(self._agent_process)
+                cpu=to_capnp_cpu(self._agent_process.cpu_percent()), rss=get_process_memory(self._agent_process)
             ),
             rssFree=mem_available,
             memLimit=mem_limit,
@@ -144,7 +144,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         process = processor.process()
 
         try:
-            resource = Resource(cpu=int(process.cpu_percent() * 10), rss=get_process_memory(process))
+            resource = Resource(cpu=to_capnp_cpu(process.cpu_percent()), rss=get_process_memory(process))
         except (psutil.ZombieProcess, psutil.NoSuchProcess):
             # Assumes dead/missing processes do not use any resources.
             resource = Resource(cpu=0, rss=0)

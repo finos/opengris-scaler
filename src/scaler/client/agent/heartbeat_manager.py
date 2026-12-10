@@ -14,6 +14,7 @@ from scaler.client.agent.mixins import HeartbeatManager, ObjectManager
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import ClientHeartbeat, ClientHeartbeatEcho, Resource
+from scaler.protocol.helpers import to_capnp_cpu
 from scaler.utility.mixins import Looper
 from scaler.utility.network_util import get_hostname
 
@@ -38,7 +39,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
 
     async def send_heartbeat(self) -> None:
         if self._process is not None:
-            cpu = int(self._process.cpu_percent() * 10)
+            cpu = to_capnp_cpu(self._process.cpu_percent())
             rss = self._process.memory_info().rss
         else:
             cpu = 0
