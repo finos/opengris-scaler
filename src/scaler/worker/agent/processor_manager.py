@@ -306,6 +306,12 @@ class VanillaProcessorManager(ProcessorManager):
             await self._binder_internal.send(processor_id, instruction, detached=True)
 
     async def on_internal_object_instruction(self, processor_id: ProcessorID, instruction: ObjectInstruction) -> None:
+        if processor_id not in self._holders_by_processor_id:
+            # a processor finished its task while stopping: the task was cancelled or the worker is quitting
+            for object_id in instruction.objectMetadata.objectIds:
+                await self._connector_storage.delete_object(object_id)
+            return
+
         if not self.__processor_ready_to_process_object(processor_id):
             return
 
