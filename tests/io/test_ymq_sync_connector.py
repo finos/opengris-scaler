@@ -26,3 +26,32 @@ class YMQSyncConnectorConnectFailureTest(unittest.TestCase):
                 gc.collect()
 
         unraisable_hook.assert_not_called()
+
+
+class YMQConnectorShutDownTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.context = ymq.IOContext()
+        self.binder = ymq.BinderSocket(self.context, "binder")
+        self.address = repr(self.binder.bind_to_sync("tcp://127.0.0.1:0"))
+        # a binder left alive dead-locks on the GIL in __del__ at interpreter exit
+        self.addCleanup(self.binder.shutdown)
+
+    def test_a_shut_down_socket_raises_on_send_and_receive(self) -> None:
+        """send and receive on a connector socket another thread shut down raise SocketStopRequestedError."""
+        socket = ymq.ConnectorSocket.connect(self.context, "connector", self.address)
+        socket.shutdown()
+
+        with self.assertRaises(ymq.SocketStopRequestedError):
+            socket.send_message_sync(ymq.Bytes(b"payload"))
+        with self.assertRaises(ymq.SocketStopRequestedError):
+            socket.recv_message_sync()
+
+    def test_receive_after_destroy_raises(self) -> None:
+        """receive() on a destroyed YMQSyncConnector raises SocketStopRequestedError instead of returning None."""
+        connector = YMQSyncConnector(
+            context=self.context, identity=b"connector", address=AddressConfig.from_string(self.address)
+        )
+        connector.destroy()
+
+        with self.assertRaises(ymq.SocketStopRequestedError):
+            connector.receive()
