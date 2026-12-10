@@ -1,4 +1,7 @@
 import asyncio
+import os
+import subprocess
+import sys
 import unittest
 from typing import List, Optional
 
@@ -62,8 +65,13 @@ class _FakeManager:
         elif isinstance(message, WorkerDisconnectNotification):
             # a real manager reaps the worker on this message: on Windows with TerminateProcess, which orphans children
             assert self.worker_pid is not None
-            self.children_at_disconnect = psutil.Process(self.worker_pid).children(recursive=True)
+            self.children_at_disconnect = _live_children(self.worker_pid)
             self.disconnected.set()
+
+
+def _live_children(pid: int) -> List[psutil.Process]:
+    """The children of a process that have not exited."""
+    return psutil.Process(pid).children(recursive=True)
 
 
 def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
@@ -121,3 +129,14 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             manager_task.cancel()
             manager.destroy()
             combo.shutdown()
+
+
+@unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
+class TestLiveChildren(unittest.TestCase):
+    def test_an_exited_child_still_listed_is_not_live(self) -> None:
+        """A child that exited but stays listed, as a zombie here or briefly on Windows, does not count as live."""
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(child.wait)
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)  # waits for the exit without reaping the child
+
+        self.assertNotIn(child.pid, [process.pid for process in _live_children(os.getpid())])
