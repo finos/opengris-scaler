@@ -3,6 +3,7 @@ import functools
 import logging
 import sys
 import threading
+import warnings
 from collections import Counter
 from inspect import signature
 from types import TracebackType
@@ -69,6 +70,7 @@ class Client:
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
         capabilities: Optional[Dict[str, int]] = None,
+        address: Optional[str] = None,
     ) -> None:
         """
         The Scaler Client used to send tasks to a scheduler.
@@ -93,7 +95,15 @@ class Client:
                              `capabilities` replaces them. If None, a client inside a worker takes the capabilities of
                              the task it runs in, and any other client uses `{}`.
         :type capabilities: Optional[Dict[str, int]]
+        :param address: Deprecated name of `scheduler_address`.
+        :type address: Optional[str]
         """
+        if address is not None:
+            if scheduler_address is not None:
+                raise TypeError("pass scheduler_address or its deprecated name address, not both")
+            warnings.warn("Client(address=...) is deprecated, use scheduler_address=...", DeprecationWarning, 2)
+            scheduler_address = address
+
         self.__initialize__(
             scheduler_address,
             profiling,

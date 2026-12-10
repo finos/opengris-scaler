@@ -1,6 +1,7 @@
 import logging
 import multiprocessing
 import sys
+import warnings
 from typing import Dict, List, Optional, Tuple
 
 import psutil
@@ -83,7 +84,16 @@ class SchedulerClusterCombo:
         logging_config_file: Optional[str] = None,
         worker_manager_id: str = "combo",
         security_config: Optional[SecurityConfig] = None,
+        address: Optional[str] = None,
     ) -> None:
+        if address is not None:
+            if scheduler_address is not None:
+                raise TypeError("pass scheduler_address or its deprecated name address, not both")
+            warnings.warn(
+                "SchedulerClusterCombo(address=...) is deprecated, use scheduler_address=...", DeprecationWarning, 2
+            )
+            scheduler_address = address
+
         self._shutdown_called = False
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
@@ -292,6 +302,11 @@ class SchedulerClusterCombo:
     def monitor_address(self) -> str:
         assert self._monitor_address is not None
         return repr(self._monitor_address)
+
+    def get_address(self) -> str:
+        """Deprecated: use the scheduler_address property."""
+        warnings.warn("SchedulerClusterCombo.get_address() is deprecated, use scheduler_address", DeprecationWarning, 2)
+        return self.scheduler_address
 
     def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}:"
