@@ -2,6 +2,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import time
 import unittest
 from typing import List, Optional
 
@@ -28,6 +29,7 @@ from tests.utility.utility import logging_test_name
 
 UNIT_ID = "unit-under-test"
 TIMEOUT_SECONDS = 60
+POLL_INTERVAL_SECONDS = 0.01
 
 
 class _FakeManager:
@@ -137,6 +139,10 @@ class TestLiveChildren(unittest.TestCase):
         """A child that exited but stays listed, as a zombie here or briefly on Windows, does not count as live."""
         child = subprocess.Popen([sys.executable, "-c", "pass"])
         self.addCleanup(child.wait)
-        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)  # waits for the exit without reaping the child
+        process = psutil.Process(child.pid)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while process.status() != psutil.STATUS_ZOMBIE:  # exited, and left unreaped until the cleanup
+            self.assertLess(time.monotonic(), deadline, "the child did not exit")
+            time.sleep(POLL_INTERVAL_SECONDS)
 
         self.assertNotIn(child.pid, [process.pid for process in _live_children(os.getpid())])
