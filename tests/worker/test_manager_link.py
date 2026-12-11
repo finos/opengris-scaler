@@ -1,4 +1,8 @@
 import asyncio
+import os
+import subprocess
+import sys
+import time
 import unittest
 from typing import List, Optional
 
@@ -25,6 +29,7 @@ from tests.utility.utility import logging_test_name
 
 UNIT_ID = "unit-under-test"
 TIMEOUT_SECONDS = 60
+POLL_INTERVAL_SECONDS = 0.01
 
 
 class _FakeManager:
@@ -62,8 +67,20 @@ class _FakeManager:
         elif isinstance(message, WorkerDisconnectNotification):
             # a real manager reaps the worker on this message: on Windows with TerminateProcess, which orphans children
             assert self.worker_pid is not None
-            self.children_at_disconnect = psutil.Process(self.worker_pid).children(recursive=True)
+            self.children_at_disconnect = _live_children(self.worker_pid)
             self.disconnected.set()
+
+
+def _live_children(pid: int) -> List[psutil.Process]:
+    """The children of a process that have not exited."""
+    return [child for child in psutil.Process(pid).children(recursive=True) if _is_live(child)]
+
+
+def _is_live(process: psutil.Process) -> bool:
+    try:
+        return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
 
 
 def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
@@ -121,3 +138,18 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             manager_task.cancel()
             manager.destroy()
             combo.shutdown()
+
+
+@unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
+class TestLiveChildren(unittest.TestCase):
+    def test_an_exited_child_still_listed_is_not_live(self) -> None:
+        """A child that exited but stays listed, as a zombie here or briefly on Windows, does not count as live."""
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(child.wait)
+        process = psutil.Process(child.pid)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while process.status() != psutil.STATUS_ZOMBIE:  # exited, and left unreaped until the cleanup
+            self.assertLess(time.monotonic(), deadline, "the child did not exit")
+            time.sleep(POLL_INTERVAL_SECONDS)
+
+        self.assertNotIn(child.pid, [process.pid for process in _live_children(os.getpid())])
