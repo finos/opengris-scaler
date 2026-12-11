@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 import logging
 import multiprocessing
 import signal
@@ -21,7 +20,6 @@ from scaler.protocol.capnp import (
     Task,
     TaskCancel,
     UnitAdmit,
-    UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeatEcho,
@@ -31,6 +29,7 @@ from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, ProcessorStatusProvider
 from scaler.worker_manager.proxy.task_manager import TaskManager
@@ -312,19 +311,11 @@ class WorkerProcess(_SpawnProcess):
             self.__serve_once_admitted(),
         )
 
-    async def __say_hello_until_admitted(self) -> None:
-        """Ask the manager to admit this unit, again every heartbeat interval until it answers."""
-        assert self._connector_manager is not None
-        while not self._admitted.is_set():
-            await self._connector_manager.send(UnitHello(), detached=True)
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(self._heartbeat_interval_seconds):
-                    await self._admitted.wait()
-
     async def __serve_once_admitted(self) -> None:
         assert self._connector_external is not None and self._connector_storage is not None
+        assert self._connector_manager is not None
 
-        await self.__say_hello_until_admitted()
+        await say_hello_until_admitted(self._connector_manager, self._admitted, self._heartbeat_interval_seconds)
 
         await self._connector_external.connect(
             self._address, ConnectorRemoteType.Binder, security_config=self._security_config
