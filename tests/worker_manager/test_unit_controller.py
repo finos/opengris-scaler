@@ -9,7 +9,7 @@ from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
-from scaler.worker_manager.unit_controller import UnitController, UnitState
+from scaler.worker_manager.unit_controller import HelloAnswer, UnitController, UnitState
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 2
@@ -172,13 +172,13 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         await self.__tick(self.controller)
         (unit_id,) = self.provisioner.create_releases
 
-        self.controller.on_unit_hello(unit_id)
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.ask_again)
         self.assertEqual(self.__states(self.controller), {UnitState.creating: 1})
-        self.assertFalse(self.controller.is_unit_active(unit_id))
 
         self.provisioner.release_creates()
         await self.__tick(self.controller)
-        self.controller.on_unit_hello(unit_id)
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.admit)
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.admit, "a repeat hello is admitted again")
         self.assertTrue(self.controller.is_unit_active(unit_id))
 
     async def test_a_unit_that_never_sends_a_heartbeat_is_destroyed_after_the_startup_timeout(self) -> None:
@@ -477,7 +477,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.controller._units[unit_id].state_since -= STARTUP_TIMEOUT_SECONDS + 1
         await self.__tick(self.controller)
 
-        self.controller.on_unit_hello(unit_id)
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.refuse)
         self.assertEqual(self.__states(self.controller), {UnitState.destroying: 1})
         self.assertFalse(self.controller.is_unit_serving(unit_id))
 

@@ -37,7 +37,7 @@ from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count
 from scaler.worker_manager.mixins import UnitProvisioner
-from scaler.worker_manager.unit_controller import UnitController
+from scaler.worker_manager.unit_controller import HelloAnswer, UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -292,10 +292,11 @@ class WorkerManagerRunner:
 
         if isinstance(message, UnitHello):
             assert self._binder_children is not None
-            self._unit_controller.on_unit_hello(unit_id)
-            answer = self._answer_to_hello(unit_id)
-            if answer is not None:
-                await self._binder_children.send(source, answer, detached=True)
+            answer = self._unit_controller.on_unit_hello(unit_id)
+            if answer == HelloAnswer.admit:
+                await self._binder_children.send(source, UnitAdmit(), detached=True)
+            elif answer == HelloAnswer.refuse:
+                await self._binder_children.send(source, UnitShutdown(), detached=True)
             return
 
         if isinstance(message, WorkerHeartbeat):
@@ -324,14 +325,6 @@ class WorkerManagerRunner:
             return
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
-
-    def _answer_to_hello(self, unit_id: str) -> Optional[BaseMessage]:
-        """Admit or refuse the unit. None while its create is in flight: the unit says hello again."""
-        if not self._unit_controller.is_unit_serving(unit_id):
-            return UnitShutdown()
-        if self._unit_controller.is_unit_active(unit_id):
-            return UnitAdmit()
-        return None
 
     def _instruction_for(self, unit_id: str) -> Optional[BaseMessage]:
         """What a child manager runs: nothing until it is admitted, so it starts no worker."""

@@ -30,6 +30,12 @@ class UnitState(enum.Enum):
     destroying = enum.auto()  # destroy call in flight
 
 
+class HelloAnswer(enum.Enum):
+    admit = enum.auto()
+    refuse = enum.auto()
+    ask_again = enum.auto()  # create in flight: no handle yet, so the unit says hello again
+
+
 @dataclasses.dataclass
 class Unit:
     unit_id: str
@@ -108,14 +114,17 @@ class UnitController(Looper, Reporter):
         if self._is_stable(unit, now):
             self._consecutive_unit_losses = 0
 
-    def on_unit_hello(self, unit_id: str) -> None:
-        """Admit a created unit. A hello that beats create_unit back waits for the unit's next one."""
+    def on_unit_hello(self, unit_id: str) -> HelloAnswer:
+        """Admit a created unit, and refuse one that must not serve."""
         unit = self._units.get(unit_id)
-        if unit is None or unit.state != UnitState.pending:
-            return
-
-        logger.info(f"unit {unit_id!r} is active")
-        self._set_state(unit, UnitState.active)
+        if unit is None or unit.state not in (UnitState.creating, UnitState.pending, UnitState.active):
+            return HelloAnswer.refuse
+        if unit.state == UnitState.creating:
+            return HelloAnswer.ask_again
+        if unit.state == UnitState.pending:
+            logger.info(f"unit {unit_id!r} is active")
+            self._set_state(unit, UnitState.active)
+        return HelloAnswer.admit  # also for a repeat hello from an active unit
 
     def on_unit_disconnect(self, unit_id: str) -> None:
         """The unit is about to exit: destroy what it runs on now. A unit that still serves is lost."""
