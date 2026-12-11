@@ -1052,8 +1052,8 @@ scaler_gui
 
     scaler_gui [options] <monitor_address>
 
-UI examples
-~~~~~~~~~~~
+Web GUI examples
+~~~~~~~~~~~~~~~~
 
 .. tabs::
 
@@ -1078,8 +1078,8 @@ UI examples
 
             scaler_gui tcp://127.0.0.1:6380 --gui-address 127.0.0.1:50001
 
-UI arguments
-~~~~~~~~~~~~
+Web GUI arguments
+~~~~~~~~~~~~~~~~~
 
 .. list-table::
    :header-rows: 1

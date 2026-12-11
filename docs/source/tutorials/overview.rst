@@ -25,7 +25,7 @@ Key Features
 * Easily spawn clusters on a local machine or in the cloud
 * Python ``multiprocessing``-style client API, for example ``client.map()``, ``client.starmap()``, and ``client.submit()``.
 * Graph tasks for DAG-based execution with explicit dependencies use ``client.get()``.
-* Both CLI and WebUI monitoring dashboards for real-time worker and task visibility.
+* Both CLI and web GUI monitoring dashboards for real-time worker and task visibility.
 * Task profiling for runtime and resource diagnostics.
 
 
