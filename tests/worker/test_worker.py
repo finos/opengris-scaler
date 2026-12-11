@@ -62,6 +62,13 @@ class _StubCollaborator:
         return False
 
 
+class _StubProcessorManager(_StubCollaborator):
+    """The processor manager's destroy() is async: it awaits sending ProcessorStop to each processor."""
+
+    async def destroy(self, *args: object) -> None:  # type: ignore[override]
+        self.destroyed = True
+
+
 class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _build_worker(task_routine_error: ymq.YMQException) -> Any:
@@ -106,7 +113,7 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
         worker._heartbeat_manager = _StubCollaborator()
         worker._timeout_manager = _StubCollaborator()
         worker._profiling_manager = _StubCollaborator()
-        worker._processor_manager = _StubCollaborator()
+        worker._processor_manager = _StubProcessorManager()
         # The task loop is what drives processor_manager.on_task -> binder_internal.send; model that
         # send raising the YMQ error by having the task routine raise it directly into the gather.
         worker._task_manager = _StubCollaborator(_raise)
