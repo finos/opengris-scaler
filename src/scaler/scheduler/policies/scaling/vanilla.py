@@ -1,9 +1,9 @@
 import logging
-from math import ceil
 from typing import Dict, List, Mapping, Tuple
 
 from scaler.config.constants import NO_LIMIT, VANILLA_LOWER_TASK_RATIO, VANILLA_UPPER_TASK_RATIO
 from scaler.protocol.capnp import WorkerManagerCommand
+from scaler.scheduler.policies.scaling.estimators.incremental_ratio import IncrementalRatioEstimator
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command, forget_departed_managers
@@ -23,6 +23,9 @@ class VanillaScalingPolicy(ScalingPolicy):
 
     def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds]) -> None:
         self._bounds = bounds
+        self._estimator = IncrementalRatioEstimator(
+            lower_task_ratio=VANILLA_LOWER_TASK_RATIO, upper_task_ratio=VANILLA_UPPER_TASK_RATIO
+        )
         self._logged_desired_by_manager: Dict[WorkerManagerID, int] = {}
 
     def get_scaling_commands(
@@ -41,8 +44,9 @@ class VanillaScalingPolicy(ScalingPolicy):
         task_count = cluster_state.n_tasks
         serving_workers = cluster_state.n_workers - cluster_state.n_draining_workers
 
+        self._estimator.update(cluster_state)
         floor_held = floor_held_worker_count(manager_id, self._bounds, cluster_state.managers)
-        desired = ratio_target(current, task_count, serving_workers, floor_held)
+        desired = target_from_demand(current, serving_workers, self._estimator.estimate(), floor_held)
         bounds = self._bounds.get(manager_id, WorkerManagerBounds(max_task_concurrency=None))
         desired = clamp_to_bounds(desired, bounds, info.max_task_concurrency)
         self.__log_decision(manager_id, task_count, serving_workers, current, desired)
@@ -70,18 +74,14 @@ class VanillaScalingPolicy(ScalingPolicy):
         )
 
 
-def ratio_target(current: int, task_count: int, worker_count: int, floor_held: int) -> int:
-    """The count the task-to-worker ratio asks of a manager that holds `current` workers, before its bounds.
+def target_from_demand(current: int, serving_workers: int, demand: int, floor_held: int) -> int:
+    """The count the cluster-wide worker `demand` asks of a manager that holds `current` workers, before its bounds.
 
-    Shrinking aims at one worker per VANILLA_UPPER_TASK_RATIO tasks, less the `floor_held` other managers keep."""
-    if worker_count == 0:
-        return current + 1 if task_count > 0 else current
-
-    task_ratio = task_count / worker_count
-    if task_ratio > VANILLA_UPPER_TASK_RATIO:
+    Shrinking aims at the demand, less the `floor_held` other managers keep."""
+    if demand > serving_workers:
         return current + 1
-    if task_ratio < VANILLA_LOWER_TASK_RATIO:
-        return max(0, ceil(task_count / VANILLA_UPPER_TASK_RATIO) - floor_held)
+    if demand < serving_workers:
+        return max(0, demand - floor_held)
     return current
 
 

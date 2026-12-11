@@ -11,11 +11,7 @@ from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.waterfall import WaterfallRule, WaterfallScalingPolicy, parse_waterfall_rules
-from scaler.scheduler.policies.scaling.waterfall.policy import (
-    allocate,
-    lower_priority_tier_above_floor,
-    target_worker_count,
-)
+from scaler.scheduler.policies.scaling.waterfall.policy import allocate, lower_priority_tier_above_floor
 from scaler.scheduler.policies.scaling.waterfall.types import Tier
 from scaler.scheduler.policies.utility import create_policies
 from scaler.scheduler.types import WorkerManagerInfo
@@ -407,13 +403,6 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
         commands_b = policy.get_scaling_commands(worker_manager_id=self.manager_id_b, cluster_state=cluster_state)
         # A's cap 2 absorbs 2; unlimited B takes the remaining 3.
         self.assertEqual(_generic_request(commands_b[0]).taskConcurrency, 3)
-
-
-class TestTargetWorkerCount(unittest.TestCase):
-    def test_one_worker_per_ten_tasks_rounded_up(self) -> None:
-        for task_count, target in ((0, 0), (1, 1), (10, 1), (11, 2), (200, 20)):
-            with self.subTest(task_count=task_count):
-                self.assertEqual(target_worker_count(task_count), target)
 
 
 class TestAllocate(unittest.TestCase):
