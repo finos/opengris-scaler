@@ -1,9 +1,9 @@
 import logging
-from math import ceil
 from typing import Dict, FrozenSet, List, Mapping, Tuple
 
 from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import WorkerManagerCommand
+from scaler.scheduler.policies.scaling.estimators.ratio import RatioEstimator
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command, forget_departed_managers
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
@@ -16,16 +16,16 @@ class CapabilityScalingPolicy(ScalingPolicy):
     """
     A scaling policy that scales workers based on task-required capabilities.
 
-    For each distinct capability set observed in pending tasks, it computes a desired worker
-    count using a task-to-worker ratio threshold. The desired counts are sent declaratively
+    For each distinct capability set observed in pending tasks, the estimator computes a desired worker
+    count from a task-to-worker ratio. The desired counts are sent declaratively
     via setDesiredTaskConcurrency; the worker manager is responsible for making it so.
 
     Decisions depend only on the current observation. The last counts logged per manager are kept for
     logging.
     """
 
-    def __init__(self) -> None:
-        self._upper_task_ratio = 5
+    def __init__(self, upper_task_ratio: int = 5) -> None:
+        self._estimator = RatioEstimator(upper_task_ratio=upper_task_ratio)
         self._logged_desired_by_manager: Dict[WorkerManagerID, Dict[FrozenSet[Tuple[str, int]], int]] = {}
 
     def get_scaling_commands(
@@ -33,6 +33,7 @@ class CapabilityScalingPolicy(ScalingPolicy):
     ) -> List[WorkerManagerCommand]:
         forget_departed_managers(self._logged_desired_by_manager, set(cluster_state.managers))
 
+        self._estimator.update(cluster_state)
         info = cluster_state.managers[worker_manager_id]
         desired_per_capset = self._compute_desired_per_capset(cluster_state, info)
         self.__log_decisions(worker_manager_id, cluster_state, desired_per_capset)
@@ -73,7 +74,7 @@ class CapabilityScalingPolicy(ScalingPolicy):
         for capset, count in cluster_state.n_tasks_by_capset.items():
             if count == 0:
                 continue
-            desired = max(1, ceil(count / self._upper_task_ratio))
+            desired = self._estimator.estimate(dict.fromkeys(capset, NO_LIMIT) if capset else None)
             if manager_info.max_task_concurrency != NO_LIMIT:
                 desired = min(desired, manager_info.max_task_concurrency)
             result.append((cluster_state.capset_representatives[capset], desired))
