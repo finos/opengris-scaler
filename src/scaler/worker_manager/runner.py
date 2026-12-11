@@ -2,7 +2,7 @@ import asyncio
 import logging
 import os
 import pathlib
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, assert_never
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -293,10 +293,15 @@ class WorkerManagerRunner:
         if isinstance(message, UnitHello):
             assert self._binder_children is not None
             answer = self._unit_controller.on_unit_hello(unit_id)
-            if answer == HelloAnswer.admit:
-                await self._binder_children.send(source, UnitAdmit(), detached=True)
-            elif answer == HelloAnswer.refuse:
-                await self._binder_children.send(source, UnitShutdown(), detached=True)
+            match answer:
+                case HelloAnswer.admit:
+                    await self._binder_children.send(source, UnitAdmit(), detached=True)
+                case HelloAnswer.refuse:
+                    await self._binder_children.send(source, UnitShutdown(), detached=True)
+                case HelloAnswer.ask_again:
+                    pass  # the unit says hello again
+                case _:
+                    assert_never(answer)
             return
 
         if isinstance(message, WorkerHeartbeat):
