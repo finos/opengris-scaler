@@ -43,7 +43,7 @@ class TestGraph(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=3, event_loop="builtin")
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
         # self.address = "tcp://127.0.0.1:2345"
 
     @override
@@ -82,7 +82,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             with ScopedLogger("test graph with duplicated dependency"):
                 futures = client.get(graph, keys=["c", "d"], block=False)
                 self.assertEqual(futures["c"].result(timeout=30.0), 6)
@@ -101,7 +101,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # without a clean abort the graph would leak and this call would hang instead of raising
             with ScopedLogger("test duplicated dependency abort"), self.assertRaises(ValueError):
                 client.get(graph, keys=["c", "d"])
@@ -146,7 +146,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             with self.assertRaises(KeyError):
                 client.get(graph, keys=["e", "d", "c", "c"])
 
@@ -166,7 +166,7 @@ class TestGraph(unittest.TestCase):
             self.assertEqual(result["b"], [1])
 
     def test_reference_data_key(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             obj_ref = client.send_object(5, name="foobar")
 
             # fmt: off
@@ -187,7 +187,7 @@ class TestGraph(unittest.TestCase):
         def func(a: int, optional_param_can_be_none: None) -> int:
             return a
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # fmt: off
             graph = {
                 "None": None,
@@ -205,7 +205,7 @@ class TestGraph(unittest.TestCase):
             time.sleep(5)
             return a
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # fmt: off
             graph = {
                 "a": 1,
@@ -230,7 +230,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=combo.get_address()) as client:
+        with Client(scheduler_address=combo.scheduler_address) as client:
             future = client.get(graph, ["c"], block=False)["c"]
 
             time.sleep(0.15)
@@ -244,7 +244,7 @@ class TestGraph(unittest.TestCase):
             time.sleep(10)
             return a
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # fmt: off
             graph = {
                 "a": 1,
@@ -294,7 +294,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             futures = client.get(graph, keys=["e", "f", "g"], block=False)
 
             time.sleep(4)

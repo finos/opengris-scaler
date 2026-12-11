@@ -33,7 +33,7 @@ def fibonacci(client: Client, n: int) -> int:
 def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         result = client.submit(fibonacci, client, 8).result()
         print(result)
 

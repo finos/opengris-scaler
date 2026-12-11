@@ -37,10 +37,10 @@ class TestDeadWorker(unittest.TestCase):
         N_TASKS = 10
 
         combo = SchedulerClusterCombo(n_workers=N_WORKERS, worker_timeout_seconds=WORKER_TIMEOUT_SECONDS)
-        address = combo.get_address()
+        address = combo.scheduler_address
         self.addCleanup(combo.shutdown)
 
-        with Client(address=address) as client:
+        with Client(scheduler_address=address) as client:
             wait_until_workers_ready(combo.monitor_address, N_WORKERS, CLUSTER_READY_TIMEOUT_SECONDS)
 
             assert combo._worker_manager_process is not None and combo._worker_manager_process.pid is not None
@@ -87,7 +87,7 @@ class TestDeadWorker(unittest.TestCase):
 
         def connect_and_run_task() -> None:
             try:
-                with Client(address=address) as new_client:
+                with Client(scheduler_address=address) as new_client:
                     outcome.set_result(new_client.submit(round, 3.14).result())
             except BaseException as exception:
                 outcome.set_exception(exception)

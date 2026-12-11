@@ -67,8 +67,8 @@ class TestDeathTimeout(unittest.TestCase):
         cluster = SchedulerClusterCombo(
             n_workers=2, per_worker_task_queue_size=2, event_loop="builtin", protected=False
         )
-        address = cluster.get_address()
-        client = Client(address=address)
+        address = cluster.scheduler_address
+        client = Client(scheduler_address=address)
 
         time.sleep(10)
         logging.info("Shutting down")
@@ -98,7 +98,7 @@ class TestDeathTimeout(unittest.TestCase):
             event_loop="builtin",
             client_timeout_seconds=client_timeout_seconds,
         )
-        address = cluster.get_address()
+        address = cluster.scheduler_address
 
         try:
             with Client(address, timeout_seconds=client_timeout_seconds) as client:

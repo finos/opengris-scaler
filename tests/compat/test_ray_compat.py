@@ -220,7 +220,7 @@ class TestRayCompat(unittest.TestCase):
         self.addCleanup(combo.shutdown)
 
         # explicitly init scaler's ray interface, passing the address of an existing cluster
-        scaler_init(address=combo.get_address())
+        scaler_init(address=combo.scheduler_address)
 
         @ray.remote
         def random() -> int:
@@ -239,7 +239,7 @@ class TestRayCompat(unittest.TestCase):
 
         combo = SchedulerClusterCombo(n_workers=1)
         self.addCleanup(combo.shutdown)
-        scaler_init(address=combo.get_address())
+        scaler_init(address=combo.scheduler_address)
 
         self.assertEqual(ray.get(fn.remote()), 1)
 

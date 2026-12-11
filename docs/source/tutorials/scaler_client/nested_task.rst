@@ -26,10 +26,10 @@ Nested client addresses
 
 A nested ``Client`` given neither address takes both from the worker context.
 
-- ``address``: the scheduler address its worker is connected to.
+- ``scheduler_address``: the scheduler address its worker is connected to.
 - ``object_storage_address``: the address its worker reaches object storage on.
 
-Pass ``address`` to reach another scheduler. Object storage is then the address that scheduler
+Pass ``scheduler_address`` to reach another scheduler. Object storage is then the address that scheduler
 advertises. Pass ``object_storage_address`` to set it directly.
 
 This matters where the addresses a worker uses differ from the ones outside the cluster, for example
@@ -47,6 +47,6 @@ behind NAT or a load balancer. See :ref:`object-storage-addresses`.
         return result
 
 
-    client = Client(address="tcp://127.0.0.1:2345")
+    client = Client(scheduler_address="tcp://127.0.0.1:2345")
     future = client.submit(nested_task)
     print(future.result())  # 10

@@ -82,7 +82,7 @@ def main() -> None:
     ]
 
     # Process the dataset in parallel, concatenate the results
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         start = default_timer()
         results = np.concatenate(client.map(find_volatilities, per_task_dataset))
         duration = default_timer() - start

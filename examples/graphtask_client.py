@@ -30,7 +30,7 @@ graph = {
 def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=1)
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         result = client.get(graph, keys=["a", "b", "c", "d", "e", "f"])
         print(result.get("e"))
         print(result)

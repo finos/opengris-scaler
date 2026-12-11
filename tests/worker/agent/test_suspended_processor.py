@@ -57,7 +57,7 @@ class TestDyingSuspendedProcessor(unittest.TestCase):
         logging_test_name(self)
 
         self.cluster = SchedulerClusterCombo(n_workers=1, event_loop="builtin")
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.scheduler_address
         self.directory = tempfile.mkdtemp(prefix="scaler_suspended_processor_")
 
     @override
@@ -103,7 +103,7 @@ class TestDyingHardSuspendedProcessor(unittest.TestCase):
         logging_test_name(self)
 
         self.cluster = SchedulerClusterCombo(n_workers=1, event_loop="builtin", hard_processor_suspend=True)
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.scheduler_address
         self.directory = tempfile.mkdtemp(prefix="scaler_hard_suspended_processor_")
 
     @override

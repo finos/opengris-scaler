@@ -160,10 +160,10 @@ def scaler_init(
             logging_config_file=logging_config_file,
         )
 
-        address = combo.get_address()
+        address = combo.scheduler_address
 
     client = Client(
-        address=address,
+        scheduler_address=address,
         profiling=profiling,
         timeout_seconds=timeout_seconds,
         heartbeat_interval_seconds=heartbeat_interval_seconds,

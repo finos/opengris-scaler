@@ -71,9 +71,9 @@ class TestBalance(unittest.TestCase):
         combo = SchedulerClusterCombo(
             n_workers=1, per_worker_task_queue_size=N_TASKS, load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS
         )
-        address = combo.get_address()
+        address = combo.scheduler_address
 
-        client = Client(address=address)
+        client = Client(scheduler_address=address)
 
         futures = [client.submit(sleep_and_return_pid, 10) for _ in range(N_TASKS)]
 
@@ -135,9 +135,9 @@ class TestBalance(unittest.TestCase):
             logging_paths=(log_path,),
         )
         assert combo._worker_manager_process is not None and combo._scheduler is not None
-        address = combo.get_address()
+        address = combo.scheduler_address
 
-        client = Client(address=address)
+        client = Client(scheduler_address=address)
         second_manager_process = None
         try:
             futures: List[Future[Any]] = [
@@ -247,9 +247,9 @@ class TestBalance(unittest.TestCase):
             logging_paths=(log_path,),
         )
         assert combo._worker_manager_process is not None and combo._scheduler is not None
-        address = combo.get_address()
+        address = combo.scheduler_address
 
-        client = Client(address=address)
+        client = Client(scheduler_address=address)
         second_manager_process = None
         try:
             futures: List[Future[Any]] = [
