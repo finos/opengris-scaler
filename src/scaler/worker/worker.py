@@ -26,6 +26,7 @@ from scaler.protocol.capnp import (
     TaskCancel,
     TaskLog,
     TaskResult,
+    UnitAdmit,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeatEcho,
@@ -40,6 +41,7 @@ from scaler.worker.agent.processor_manager import VanillaProcessorManager
 from scaler.worker.agent.profiling_manager import VanillaProfilingManager
 from scaler.worker.agent.task_manager import VanillaTaskManager
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +121,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         # scheduler was never reachable" from "the scheduler connection dropped after having worked",
         # since both surface as the same ConnectorSocketClosedByRemoteEnd error.
         self._connected_to_scheduler = False
+
+        # Set by the manager's UnitAdmit: the worker dials the scheduler only after it.
+        self._admitted = asyncio.Event()
 
     @property
     def identity(self) -> WorkerID:
@@ -292,6 +297,16 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             self._manager_timeout_manager.update_last_seen_time()
             return
 
+        if isinstance(message, UnitAdmit):
+            self._manager_timeout_manager.update_last_seen_time()
+            self._admitted.set()
+            return
+
+        if isinstance(message, UnitShutdown) and not self._admitted.is_set():
+            logger.info(f"{self.identity!r}: the worker manager refused this unit, quitting")
+            self._task.cancel()
+            return
+
         if isinstance(message, UnitShutdown):
             self.__drain("the worker manager asked")
             return
@@ -302,6 +317,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         raise TimeoutError("timeout when connect to scheduler, quitting")
 
     def __on_manager_timeout(self) -> None:
+        if not self._admitted.is_set():
+            raise TimeoutError("no answer from the worker manager to this unit's hello, quitting")
         self.__drain("no heartbeat echo from the worker manager")
 
     def __drain(self, reason: str) -> None:
@@ -338,15 +355,26 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         raise TypeError(f"Unknown message from {processor_id!r}: {message}")
 
     async def __main_loop(self) -> None:
+        assert self._connector_manager is not None
+
+        await self._connector_manager.connect(
+            self._worker_manager_address, ConnectorRemoteType.Binder, security_config=self._security_config
+        )
+        await asyncio.gather(
+            create_async_loop_routine(self._connector_manager.routine, 0),
+            create_async_loop_routine(self._manager_timeout_manager.routine, 1),
+            self.__serve_once_admitted(),
+        )
+
+    async def __serve_once_admitted(self) -> None:
         assert self._connector_external is not None and self._connector_manager is not None
         assert self._binder_internal is not None and self._connector_storage is not None
         assert self._processor_manager is not None and self._address_internal is not None
 
+        await say_hello_until_admitted(self._connector_manager, self._admitted, self._heartbeat_interval_seconds)
+
         await self._connector_external.connect(
             self._address, ConnectorRemoteType.Binder, security_config=self._security_config
-        )
-        await self._connector_manager.connect(
-            self._worker_manager_address, ConnectorRemoteType.Binder, security_config=self._security_config
         )
         await self._binder_internal.bind(self._address_internal)
 
@@ -357,12 +385,10 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         await asyncio.gather(
             self._processor_manager.initialize(),
             create_async_loop_routine(self._connector_external.routine, 0),
-            create_async_loop_routine(self._connector_manager.routine, 0),
             create_async_loop_routine(self._connector_storage.routine, 0),
             create_async_loop_routine(self._binder_internal.routine, 0),
             create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._timeout_manager.routine, 1),
-            create_async_loop_routine(self._manager_timeout_manager.routine, 1),
             create_async_loop_routine(self._task_manager.routine, 0),
             create_async_loop_routine(self._profiling_manager.routine, PROFILING_INTERVAL_SECONDS),
         )
@@ -371,7 +397,9 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         # Guarded with `is not None` throughout: this runs even when __initialize failed partway
         # through, so some of these may never have been created.
         # The scheduler re-dispatches our tasks on this notification instead of waiting out the heartbeat timeout.
-        await self.__send_exit_notification(self._connector_external, "scheduler")
+        # A unit never admitted never dialed the scheduler.
+        if self._admitted.is_set():
+            await self.__send_exit_notification(self._connector_external, "scheduler")
 
         failed_to_destroy: List[str] = []
         if self._processor_manager is not None:

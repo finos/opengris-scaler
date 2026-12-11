@@ -119,6 +119,7 @@ python -m pytest -n auto tests
 ### Python
 
 - Type hints on every parameter and return value.
+- A branch on an enum is a `match` with a `case` per member and `case _: assert_never(value)`, so a new member fails `pyrefly check`.
 - Naming:
   - Classes: `PascalCase`, acronyms fully capitalized (`HTTPRequest`, not `HttpRequest`)
   - Functions and methods: `snake_case`
