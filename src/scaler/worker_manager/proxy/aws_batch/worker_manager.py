@@ -29,7 +29,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         config = self._config
         worker = create_aws_batch_worker(
             name=config.name,
-            address=config.worker_manager_config.effective_worker_scheduler_address,
+            address=config.worker_manager_config.effective_advertised_scheduler_address,
             object_storage_address=config.worker_manager_config.object_storage_address,
             job_queue=config.job_queue,
             job_definition=config.job_definition,
@@ -43,7 +43,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
             task_queue_size=config.worker_config.per_worker_task_queue_size,
             io_threads=config.worker_config.io_threads,
             event_loop=config.worker_config.event_loop,
-            job_timeout_seconds=config.job_timeout_minutes * 60,
+            job_timeout_seconds=config.job_timeout_seconds,
             worker_manager_id=config.worker_manager_config.worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,

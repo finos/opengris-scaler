@@ -158,7 +158,7 @@ class ORBWorkerProvisioner(UnitProvisioner):
 class ORBAWSEC2WorkerManager:
     def __init__(self, config: ORBAWSEC2WorkerManagerConfig) -> None:
         self._config = config
-        self._worker_scheduler_address = config.worker_manager_config.effective_worker_scheduler_address
+        self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._event_loop = config.worker_config.event_loop
         self._logging_paths = config.logging_config.paths
         self._logging_level = config.logging_config.level
@@ -427,9 +427,9 @@ set +e
             workers_per_instance,
             worker_manager_config.drain_timeout_seconds,
         )
-        script += f"""{backend_prefix}nohup scaler_worker_manager native {self._worker_scheduler_address!r} \\
+        script += f"""{backend_prefix}nohup scaler_worker_manager native {self._advertised_scheduler_address!r} \\
     {link_arguments} \\
-    --worker-type ORB \\
+    --worker-id-prefix ORB \\
     --worker-manager-id {wm_id} \\
     --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \\
     --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \\

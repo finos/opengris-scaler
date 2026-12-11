@@ -174,7 +174,6 @@ Native Parameters
 
 * ``scheduler_address`` (positional, required): Address of the scheduler (e.g., ``tcp://127.0.0.1:8516``).
 * ``--max-task-concurrency`` (``-mtc``): Maximum number of worker subprocesses. Set to ``-1`` for no limit (default: number of CPUs − 1).
-* ``--num-of-workers`` (``-n``): Alias for ``--max-task-concurrency``.
 * ``--preload``: Python module path to preload in each worker before it accepts tasks (e.g., ``my_package.preload``).
 * ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler.
 * ``--ready-file``: Path of a file that holds the pid of the manager while it is in service. It lets a platform that hosts the manager, such as a Kubernetes pod, tell a retired manager from one in service. See `Ready File`_.

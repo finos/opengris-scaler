@@ -239,7 +239,7 @@ Create a ``config.toml`` on the **EC2 instance**, filling in the placeholders:
 The scheduler's ``advertised_object_storage_address`` is forwarded to connecting
 clients, so it must be set to the EC2 **public** IP. The ``object_storage_address``
 points to the local object storage server. The worker manager's
-``object_storage_address`` and ``worker_scheduler_address`` use the EC2
+``object_storage_address`` and ``advertised_scheduler_address`` use the EC2
 **private** IP so that ORB-provisioned workers stay on the faster internal VPC
 network.
 
@@ -265,7 +265,7 @@ network.
          scheduler_address = "tcp://127.0.0.1:6788"
          worker_manager_id = "wm-orb"
          # workers run in the same VPC — use the private IP for lower latency
-         worker_scheduler_address = "tcp://<EC2_PRIVATE_IP>:6788"
+         advertised_scheduler_address = "tcp://<EC2_PRIVATE_IP>:6788"
          object_storage_address = "tcp://<EC2_PRIVATE_IP>:6789"
          python_version = "3.14"
          requirements_txt = """
@@ -301,7 +301,7 @@ network.
              --advertised-object-storage-address tcp://<EC2_PUBLIC_IP>:6789 &
          scaler_worker_manager orb_aws_ec2 tcp://127.0.0.1:6788 \
              --worker-manager-id wm-orb \
-             --worker-scheduler-address tcp://<EC2_PRIVATE_IP>:6788 \
+             --advertised-scheduler-address tcp://<EC2_PRIVATE_IP>:6788 \
              --object-storage-address tcp://<EC2_PRIVATE_IP>:6789 \
              --python-version 3.14 \
              --requirements-txt $'opengris-scaler>=1.27.0\nnumpy' \

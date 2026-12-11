@@ -26,7 +26,7 @@ client_timeout_seconds = 60
 worker_timeout_seconds = 60
 
 # Interval in seconds between load-balance checks.
-load_balance_seconds = 1
+load_balance_interval_seconds = 1
 
 # Number of consecutive identical load-balance advisories required to trigger a rebalance.
 load_balance_trigger_times = 2

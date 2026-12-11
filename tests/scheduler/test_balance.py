@@ -14,7 +14,7 @@ import psutil
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
-from scaler.config.defaults import DEFAULT_LOAD_BALANCE_SECONDS
+from scaler.config.defaults import DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -69,7 +69,9 @@ class TestBalance(unittest.TestCase):
         N_WORKERS = N_TASKS
 
         combo = SchedulerClusterCombo(
-            n_workers=1, per_worker_task_queue_size=N_TASKS, load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS
+            n_workers=1,
+            per_worker_task_queue_size=N_TASKS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
         )
         address = combo.get_address()
 
@@ -130,7 +132,7 @@ class TestBalance(unittest.TestCase):
             per_worker_task_queue_size=2,
             worker_timeout_seconds=WORKER_TIMEOUT_SECONDS,
             heartbeat_interval_seconds=HEARTBEAT_INTERVAL_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=1,
             logging_paths=(log_path,),
         )
@@ -241,7 +243,7 @@ class TestBalance(unittest.TestCase):
             per_worker_task_queue_size=2,
             worker_timeout_seconds=WORKER_TIMEOUT_SECONDS,
             heartbeat_interval_seconds=HEARTBEAT_INTERVAL_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=1,
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
             logging_paths=(log_path,),

@@ -1,8 +1,5 @@
-import argparse
 import dataclasses
 from typing import ClassVar, Optional
-
-from typing_extensions import override
 
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.security import SecurityConfig
@@ -22,7 +19,9 @@ class NativeWorkerManagerConfig(ConfigClass):
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
-    worker_type: str = dataclasses.field(default="NAT", metadata=dict(help="worker type prefix used in worker IDs"))
+    worker_id_prefix: str = dataclasses.field(
+        default="NAT", metadata=dict(help="prefix of the IDs of the workers this manager starts")
+    )
 
     parent_address: Optional[AddressConfig] = dataclasses.field(
         default=None,
@@ -54,9 +53,3 @@ class NativeWorkerManagerConfig(ConfigClass):
     def __post_init__(self) -> None:
         if (self.parent_address is None) != (self.unit_id is None):
             raise ValueError("parent_address and unit_id must be set together.")
-
-    @override
-    @classmethod
-    def configure_parser(cls, parser: argparse.ArgumentParser) -> None:
-        super().configure_parser(parser)
-        parser.add_argument("-n", "--num-of-workers", dest="max_task_concurrency", type=int, help=argparse.SUPPRESS)

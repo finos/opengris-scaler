@@ -50,9 +50,9 @@ class OCIJobWorkerManagerConfig(ConfigClass):
     )
 
     # Concurrency and timeouts
-    base_concurrency: int = dataclasses.field(
+    max_concurrent_jobs: int = dataclasses.field(
         default=DEFAULT_OCI_MAX_CONCURRENT_JOBS,
-        metadata=dict(short="-bc", help="maximum number of concurrently running container instances"),
+        metadata=dict(short="-mcj", help="maximum number of concurrently running container instances"),
     )
     job_timeout_seconds: int = dataclasses.field(
         default=DEFAULT_OCI_JOB_TIMEOUT_SECONDS,
@@ -68,7 +68,7 @@ class OCIJobWorkerManagerConfig(ConfigClass):
             raise ValueError("instance_ocpus must be a positive number.")
         if self.instance_memory_gb <= 0:
             raise ValueError("instance_memory_gb must be a positive number.")
-        if self.base_concurrency <= 0:
-            raise ValueError("base_concurrency must be a positive integer.")
+        if self.max_concurrent_jobs <= 0:
+            raise ValueError("max_concurrent_jobs must be a positive integer.")
         if self.job_timeout_seconds <= 0:
             raise ValueError("job_timeout_seconds must be a positive integer.")

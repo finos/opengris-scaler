@@ -98,7 +98,7 @@ address.
          # workers provisioned in AWS need to reach your PUBLIC_IP, from where your
          # router forwards packets to the machine running the services
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
-         worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
+         advertised_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          # You can start either with pre-built AMI or with specified python version
          # and requirements_txt
          # image_id = "ami-..."
@@ -126,7 +126,7 @@ address.
          scaler_scheduler tcp://0.0.0.0:8516 --object-storage-address tcp://127.0.0.1:8517
          scaler_worker_manager orb_aws_ec2 tcp://127.0.0.1:8516 \
              --worker-manager-id wm-orb \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \
              --python-version 3.14 \
              --requirements-txt /path/to/requirements.txt \

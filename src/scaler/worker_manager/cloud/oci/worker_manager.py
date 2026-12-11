@@ -77,7 +77,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         container_instance_config = config.container_instance_config
         num_workers = max(1, int(config.instance_ocpus))
         worker_config = config.worker_config
-        scheduler_address = str(config.worker_manager_config.effective_worker_scheduler_address)
+        scheduler_address = str(config.worker_manager_config.effective_advertised_scheduler_address)
         requirements_txt = config.python_worker_environment.requirements_txt
         assert requirements_txt is not None and container_instance_config.container_image is not None
         requirements_content = load_requirements_content(requirements_txt)
@@ -91,7 +91,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
 
         command = f"""scaler_worker_manager native {scheduler_address!r} \
 {link_arguments} \
---worker-type OCI \
+--worker-id-prefix OCI \
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \
 --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \

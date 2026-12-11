@@ -369,7 +369,7 @@ class TestOCIJobWorkerManagerConfig(unittest.TestCase):
         self.assertEqual(config.object_storage_prefix, DEFAULT_OCI_OBJECT_STORAGE_PREFIX)
         self.assertEqual(config.instance_ocpus, 1.0)
         self.assertEqual(config.instance_memory_gb, 6.0)
-        self.assertEqual(config.base_concurrency, DEFAULT_OCI_MAX_CONCURRENT_JOBS)
+        self.assertEqual(config.max_concurrent_jobs, DEFAULT_OCI_MAX_CONCURRENT_JOBS)
         self.assertEqual(config.job_timeout_seconds, DEFAULT_OCI_JOB_TIMEOUT_SECONDS)
         self.assertEqual(config.container_instance_config.instance_shape, DEFAULT_OCI_INSTANCE_SHAPE)
         self.assertEqual(config.container_instance_config.oci_region, DEFAULT_OCI_REGION)
@@ -383,7 +383,7 @@ class TestOCIJobWorkerManagerConfig(unittest.TestCase):
             {},
             argv=[
                 *_OCI_JOB_BASE_ARGV,
-                "--base-concurrency",
+                "--max-concurrent-jobs",
                 "10",
                 "--job-timeout-seconds",
                 "1200",
@@ -395,7 +395,7 @@ class TestOCIJobWorkerManagerConfig(unittest.TestCase):
                 "eu-frankfurt-1",
             ],
         )
-        self.assertEqual(config.base_concurrency, 10)
+        self.assertEqual(config.max_concurrent_jobs, 10)
         self.assertEqual(config.job_timeout_seconds, 1200)
         self.assertEqual(config.instance_ocpus, 2.0)
         self.assertEqual(config.instance_memory_gb, 12.0)
@@ -480,12 +480,12 @@ class TestOCIJobWorkerManagerConfig(unittest.TestCase):
                 "scaler_worker_manager", {}, argv=[*_OCI_JOB_BASE_ARGV, "--instance-ocpus", "0"]
             )
 
-    def test_invalid_base_concurrency_raises(self) -> None:
+    def test_invalid_max_concurrent_jobs_raises(self) -> None:
         from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         with self.assertRaises(ValueError):
             OCIJobWorkerManagerConfig.parse_with_section(
-                "scaler_worker_manager", {}, argv=[*_OCI_JOB_BASE_ARGV, "--base-concurrency", "0"]
+                "scaler_worker_manager", {}, argv=[*_OCI_JOB_BASE_ARGV, "--max-concurrent-jobs", "0"]
             )
 
     def test_from_toml(self) -> None:
@@ -501,11 +501,11 @@ class TestOCIJobWorkerManagerConfig(unittest.TestCase):
             "container_image": "phx.ocir.io/namespace/scaler:latest",
             "object_storage_namespace": "namespace",
             "object_storage_bucket": "bucket",
-            "base_concurrency": 20,
+            "max_concurrent_jobs": 20,
             "job_timeout_seconds": 900,
         }
         config = OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
-        self.assertEqual(config.base_concurrency, 20)
+        self.assertEqual(config.max_concurrent_jobs, 20)
         self.assertEqual(config.job_timeout_seconds, 900)
 
     def test_cli_overrides_toml(self) -> None:
@@ -521,12 +521,12 @@ class TestOCIJobWorkerManagerConfig(unittest.TestCase):
             "container_image": "phx.ocir.io/namespace/scaler:latest",
             "object_storage_namespace": "namespace",
             "object_storage_bucket": "bucket",
-            "base_concurrency": 20,
+            "max_concurrent_jobs": 20,
         }
         config = OCIJobWorkerManagerConfig.parse_with_section(
-            "scaler_worker_manager", section_data, argv=["--base-concurrency", "5"]
+            "scaler_worker_manager", section_data, argv=["--max-concurrent-jobs", "5"]
         )
-        self.assertEqual(config.base_concurrency, 5)
+        self.assertEqual(config.max_concurrent_jobs, 5)
 
 
 _OCI_INSTANCE_BASE_ARGV = [
@@ -1302,7 +1302,7 @@ unknown_to_the_native_worker_manager = 1
 
 
 class TestWorkerSchedulerAddress(unittest.TestCase):
-    """Tests for WorkerManagerConfig.worker_scheduler_address and effective_worker_scheduler_address."""
+    """Tests for WorkerManagerConfig.advertised_scheduler_address and effective_advertised_scheduler_address."""
 
     def test_effective_address_falls_back_to_scheduler_address(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -1310,13 +1310,13 @@ class TestWorkerSchedulerAddress(unittest.TestCase):
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager", {}, argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378"]
         )
-        self.assertIsNone(config.worker_manager_config.worker_scheduler_address)
+        self.assertIsNone(config.worker_manager_config.advertised_scheduler_address)
         self.assertEqual(
-            config.worker_manager_config.effective_worker_scheduler_address,
+            config.worker_manager_config.effective_advertised_scheduler_address,
             config.worker_manager_config.scheduler_address,
         )
 
-    def test_worker_scheduler_address_from_cli(self) -> None:
+    def test_advertised_scheduler_address_from_cli(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         config = NativeWorkerManagerConfig.parse_with_section(
@@ -1326,51 +1326,51 @@ class TestWorkerSchedulerAddress(unittest.TestCase):
                 "--worker-manager-id",
                 "wm-test",
                 "tcp://127.0.0.1:6378",
-                "--worker-scheduler-address",
+                "--advertised-scheduler-address",
                 "tcp://203.0.113.5:6378",
             ],
         )
-        self.assertIsNotNone(config.worker_manager_config.worker_scheduler_address)
+        self.assertIsNotNone(config.worker_manager_config.advertised_scheduler_address)
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )
         self.assertEqual(repr(config.worker_manager_config.scheduler_address), "tcp://127.0.0.1:6378")
 
-    def test_worker_scheduler_address_short_flag(self) -> None:
+    def test_advertised_scheduler_address_short_flag(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager",
             {},
-            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-wsa", "tcp://203.0.113.5:6378"],
+            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-asa", "tcp://203.0.113.5:6378"],
         )
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )
 
-    def test_worker_scheduler_address_port_zero_takes_the_scheduler_port(self) -> None:
-        """A worker scheduler address naming port 0 keeps its host and takes the scheduler address's port."""
+    def test_advertised_scheduler_address_port_zero_takes_the_scheduler_port(self) -> None:
+        """An advertised scheduler address naming port 0 keeps its host and takes the scheduler address's port."""
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager",
             {},
-            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-wsa", "tcp://203.0.113.5:0"],
+            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-asa", "tcp://203.0.113.5:0"],
         )
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )
 
-    def test_worker_scheduler_address_from_toml(self) -> None:
+    def test_advertised_scheduler_address_from_toml(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         section_data = {
             "type": "native",
             "scheduler_address": "tcp://127.0.0.1:6378",
-            "worker_scheduler_address": "tcp://203.0.113.5:6378",
+            "advertised_scheduler_address": "tcp://203.0.113.5:6378",
             "worker_manager_id": "wm-test",
         }
         config = NativeWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )

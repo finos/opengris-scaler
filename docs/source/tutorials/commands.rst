@@ -169,7 +169,7 @@ A section can bind port 0, and the OS picks a free port at bind time.
 - Before starting a section, ``scaler`` replaces port 0 in its connecting addresses with the port the other section bound, and leaves the host as written.
 - Such an address cannot name ``0.0.0.0``, which means "every interface" only when binding: name ``127.0.0.1`` or another host.
 - ``scaler`` exits with an error, before starting any section, when such an address names ``0.0.0.0`` or no section in the file binds it.
-- An advertised address that names port 0 keeps its host and takes the port of the address it stands in for: ``advertised_object_storage_address`` takes the port of ``object_storage_address``, and ``worker_scheduler_address`` that of ``scheduler_address``.
+- An advertised address that names port 0 keeps its host and takes the port of the address it stands in for: ``advertised_object_storage_address`` takes the port of ``object_storage_address``, and ``advertised_scheduler_address`` that of ``scheduler_address``.
 
 .. code-block:: toml
 
@@ -276,7 +276,7 @@ Scheduler arguments
      - No
      - ``60``
      - Worker heartbeat timeout.
-   * - ``-ls``, ``--load-balance-seconds``
+   * - ``-ls``, ``--load-balance-interval-seconds``
      - No
      - ``1``
      - Load-balance interval in seconds.
@@ -439,7 +439,7 @@ Arguments (shared by all subcommands)
      - Yes
      - -
      - Scheduler address that the worker manager process connects to.
-   * - ``-wsa``, ``--worker-scheduler-address``
+   * - ``-asa``, ``--advertised-scheduler-address``
      - No
      - Same as ``scheduler_address``
      - Scheduler address advertised to spawned workers; use this when workers need a different/public endpoint. On port 0, workers dial the port of ``scheduler_address``.
@@ -603,14 +603,10 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
      - Required
      - Default
      - Description
-   * - ``--worker-type``
+   * - ``--worker-id-prefix``
      - No
      - ``NAT``
-     - Worker ID prefix override.
-   * - ``-n``, ``--num-of-workers``
-     - No
-     - -
-     - Backward-compatible alias for ``--max-task-concurrency``.
+     - Prefix of the IDs of the workers this manager starts.
    * - ``-pa``, ``--parent-address``
      - No
      - ``None``
@@ -768,7 +764,7 @@ AWS ECS (Fargate) worker manager.
      - No
      - ``4``
      - ECS vCPU count.
-   * - ``--ecs-task-memory``
+   * - ``--ecs-task-memory-gb``
      - No
      - ``30``
      - ECS task memory in GB.
@@ -851,10 +847,10 @@ AWS Batch worker manager.
      - No
      - ``100``
      - Maximum concurrently running AWS Batch jobs.
-   * - ``--job-timeout-minutes``
+   * - ``--job-timeout-seconds``
      - No
-     - ``60``
-     - Timeout for each submitted job.
+     - ``3600``
+     - Timeout for each submitted job, in seconds.
 
 Subcommand: ``orb_aws_ec2``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1007,7 +1003,7 @@ Top examples
 
             [top]
             monitor_address = "tcp://127.0.0.1:6380"
-            timeout = 5
+            timeout_seconds = 5
 
         Run command:
 
@@ -1019,7 +1015,7 @@ Top examples
 
         .. code-block:: bash
 
-            scaler_top tcp://127.0.0.1:6380 --timeout 5
+            scaler_top tcp://127.0.0.1:6380 --timeout-seconds 5
 
 Top arguments
 ~~~~~~~~~~~~~
@@ -1035,7 +1031,7 @@ Top arguments
      - Yes
      - -
      - Scheduler monitor address to subscribe to.
-   * - ``-t``, ``--timeout``
+   * - ``-t``, ``--timeout-seconds``
      - No
      - ``5``
      - Subscriber timeout in seconds.

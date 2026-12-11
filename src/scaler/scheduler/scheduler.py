@@ -293,7 +293,7 @@ class Scheduler:
             create_async_loop_routine(self._graph_controller.routine, 0, swallow_routine_errors=True),
             create_async_loop_routine(
                 self._balance_controller.routine,
-                self._config_controller.get_config("load_balance_seconds"),
+                self._config_controller.get_config("load_balance_interval_seconds"),
                 swallow_routine_errors=True,
             ),
             create_async_loop_routine(

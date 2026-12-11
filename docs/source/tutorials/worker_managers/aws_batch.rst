@@ -119,7 +119,7 @@ Start scheduler and worker manager from one TOML file (replace account ID):
    s3_bucket = "scaler-batch-123456789012-us-east-1"  # replace 123456789012 with your account ID
    aws_region = "us-east-1"
    max_concurrent_jobs = 100
-   job_timeout_minutes = 60
+   job_timeout_seconds = 3600
 
 .. code-block:: bash
 
@@ -346,7 +346,7 @@ AWS Batch Parameters
 * ``--s3-prefix``: S3 key prefix (default: ``scaler-tasks``).
 * ``--max-concurrent-jobs`` (``-mcj``): Max concurrent Batch jobs (default: ``100``).
   The worker manager runs at most ``ceil(--max-task-concurrency / --max-concurrent-jobs)`` worker processes, each submitting up to ``--max-concurrent-jobs`` jobs.
-* ``--job-timeout-minutes``: Max job runtime in minutes (default: ``60``).
+* ``--job-timeout-seconds``: Max job runtime in seconds (default: ``3600``).
 * ``--name`` (``-n``): Custom name for the worker manager instance.
 
 Common Parameters

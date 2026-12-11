@@ -153,7 +153,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       ? Math.max(0, wm.instanceCap || 0)
       : Math.max(0, Math.floor((wm.budgetCap || 0) / (inst.price || 1)));
     Object.assign(table, {
-      worker_scheduler_address: `${ctx.proto}://${ctx.privateIp}:${ctx.sp}${ctx.wsSlash}`,
+      advertised_scheduler_address: `${ctx.proto}://${ctx.privateIp}:${ctx.sp}${ctx.wsSlash}`,
       object_storage_address: `${ctx.proto}://${ctx.privateIp}:${ctx.op}${ctx.wsSlash}`,
       python_version: cfg.pythonVersion,
       requirements_txt: TOML.multiline.basic(req + "\n"),
@@ -175,7 +175,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       ecs_subnets: wm.ecsSubnets || "",
       ecs_task_definition: wm.ecsTaskDefinition || "scaler-task-definition",
       ecs_task_cpu: wm.ecsTaskCpu || 4,
-      ecs_task_memory: wm.ecsTaskMemory || 30,
+      ecs_task_memory_gb: wm.ecsTaskMemory || 30,
       python_version: cfg.pythonVersion,
       requirements_txt: TOML.multiline.basic((wm.requirements || "").trim() + "\n"),
     });
@@ -187,7 +187,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       s3_bucket: wm.s3Bucket || "",
       s3_prefix: wm.s3Prefix || "scaler-tasks",
       max_concurrent_jobs: wm.maxConcurrentJobs || 100,
-      job_timeout_minutes: wm.jobTimeoutMinutes || 60,
+      job_timeout_seconds: (wm.jobTimeoutMinutes || 60) * 60,
     });
   } else if (wm.type === "oci_instance") {
     var ociInstanceReq = (wm.requirements || "").trim();
@@ -197,7 +197,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       ? Math.max(0, wm.instanceCap || 0)
       : Math.max(0, Math.floor((wm.budgetCap || 0) / (ociInstanceCostPerInstance || 1)));
     Object.assign(table, {
-      worker_scheduler_address: `${ctx.proto}://$PUBLIC_IP:${ctx.sp}${ctx.wsSlash}`,
+      advertised_scheduler_address: `${ctx.proto}://$PUBLIC_IP:${ctx.sp}${ctx.wsSlash}`,
       oci_region: wm.ociRegion || "us-ashburn-1",
       compartment_id: wm.ociCompartmentId || "",
       availability_domain: wm.ociAvailabilityDomain || "",
@@ -212,7 +212,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
     });
   } else if (wm.type === "oci_job") {
     Object.assign(table, {
-      worker_scheduler_address: `${ctx.proto}://$PUBLIC_IP:${ctx.sp}${ctx.wsSlash}`,
+      advertised_scheduler_address: `${ctx.proto}://$PUBLIC_IP:${ctx.sp}${ctx.wsSlash}`,
       oci_region: wm.ociRegion || "us-ashburn-1",
       compartment_id: wm.ociCompartmentId || "",
       availability_domain: wm.ociAvailabilityDomain || "",
@@ -223,14 +223,14 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       object_storage_prefix: wm.ociObjectStoragePrefix || "scaler-tasks",
       instance_ocpus: wm.ociOcpus || 1,
       instance_memory_gb: wm.ociMemoryGb || 6,
-      base_concurrency: wm.ociMaxConcurrentJobs || 100,
+      max_concurrent_jobs: wm.ociMaxConcurrentJobs || 100,
       job_timeout_seconds: (wm.ociJobTimeoutMinutes || 60) * 60,
     });
   } else if (wm.type === "native") {
     Object.assign(table, {
       object_storage_address: `${ctx.proto}://127.0.0.1:${ctx.op}${ctx.wsSlash}`,
     });
-    if (wm.workerType) table.worker_type = wm.workerType;
+    if (wm.workerIdPrefix) table.worker_id_prefix = wm.workerIdPrefix;
     if (wm.maxTaskConcurrency != null && wm.maxTaskConcurrency >= 0) table.max_task_concurrency = wm.maxTaskConcurrency;
   } else if (wm.type === "symphony") {
     table.service_name = wm.serviceName || "";
@@ -357,7 +357,7 @@ function configFromToml(toml) {
         ecsSubnets: wm.ecs_subnets || "",
         ecsTaskDefinition: wm.ecs_task_definition || "",
         ecsTaskCpu: wm.ecs_task_cpu || 4,
-        ecsTaskMemory: wm.ecs_task_memory || 30,
+        ecsTaskMemory: wm.ecs_task_memory_gb || 30,
         requirements: wm.requirements_txt || "opengris-scaler[all]",
       });
     }
@@ -368,7 +368,7 @@ function configFromToml(toml) {
         s3Bucket: wm.s3_bucket || "",
         s3Prefix: wm.s3_prefix || "scaler-tasks",
         maxConcurrentJobs: wm.max_concurrent_jobs || 100,
-        jobTimeoutMinutes: wm.job_timeout_minutes || 60,
+        jobTimeoutMinutes: Math.round((wm.job_timeout_seconds || 3600) / 60),
       });
     }
     if (wm.type === "oci_instance") {
@@ -406,7 +406,7 @@ function configFromToml(toml) {
         ociObjectStoragePrefix: wm.object_storage_prefix || "scaler-tasks",
         ociOcpus: wm.instance_ocpus || 1,
         ociMemoryGb: wm.instance_memory_gb || 6,
-        ociMaxConcurrentJobs: wm.base_concurrency || 100,
+        ociMaxConcurrentJobs: wm.max_concurrent_jobs || 100,
         ociJobTimeoutMinutes: Math.round((wm.job_timeout_seconds || 3600) / 60),
       });
     }

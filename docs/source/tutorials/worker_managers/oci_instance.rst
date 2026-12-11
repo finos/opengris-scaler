@@ -62,7 +62,7 @@ Copy ``config.toml`` below, replace the placeholder values, then start services:
          [[worker_manager]]
          type = "oci_instance"
          scheduler_address = "tcp://127.0.0.1:8516"
-         worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
+         advertised_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          children_address = "tcp://0.0.0.0:8519"
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
@@ -96,7 +96,7 @@ Copy ``config.toml`` below, replace the placeholder values, then start services:
              --object-storage-address tcp://127.0.0.1:8517 \
              --policy-content "allocate=even_load; scaling=vanilla"
          scaler_worker_manager oci_instance tcp://127.0.0.1:8516 \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \
@@ -162,7 +162,7 @@ How It Works
 2. On each heartbeat, the scheduler responds with a ``setDesiredTaskConcurrency`` command declaring the target worker count per capability set.
 3. The worker manager converges by calling the OCI Container Instances API to launch or stop container instances.
 4. Each container instance installs the packages from ``requirements_txt`` at startup, then runs ``scaler_worker_manager native``, which dials ``advertised_children_address`` (default: ``children_address``) and runs as many workers as this worker manager asks for, up to ``instance_ocpus``.
-5. Workers connect back to the scheduler (via ``worker_scheduler_address``) and process tasks like local workers.
+5. Workers connect back to the scheduler (via ``advertised_scheduler_address``) and process tasks like local workers.
 
 Configuration Reference
 ------------------------
@@ -172,7 +172,7 @@ OCI Instance Parameters
 
 * ``scheduler_address`` (positional, required): Address of the Scaler scheduler.
 * ``--worker-manager-id`` (``-wmi``, required): Unique identifier for this worker manager instance.
-* ``--worker-scheduler-address``: Scheduler address used by workers inside container instances. Must be reachable from OCI (default: same as ``scheduler_address``).
+* ``--advertised-scheduler-address``: Scheduler address used by workers inside container instances. Must be reachable from OCI (default: same as ``scheduler_address``).
 * ``--children-address`` (required): Address this worker manager binds for the native worker manager inside each container instance to dial.
 * ``--advertised-children-address``: Address the container instances dial, when they reach this worker manager through NAT. Must be reachable from OCI (default: same as ``--children-address``).
 * ``--object-storage-address``: Object storage address used by workers. Must be reachable from OCI.
@@ -230,7 +230,7 @@ Troubleshooting
 ---------------
 
 **Workers can't connect to scheduler:**
-Container Instances run inside OCI's network. Ensure ``worker_scheduler_address`` is a public or OCI-internal IP reachable from your subnet, not ``127.0.0.1``. Check your VCN security list to allow inbound TCP on port 8516 from the container instance subnet.
+Container Instances run inside OCI's network. Ensure ``advertised_scheduler_address`` is a public or OCI-internal IP reachable from your subnet, not ``127.0.0.1``. Check your VCN security list to allow inbound TCP on port 8516 from the container instance subnet.
 
 **Container instances fail to start:**
 Check OCI Console → Container Instances for error messages. Common causes: invalid subnet or compartment OCID, missing OCIR pull secret, or insufficient IAM permissions. Ensure your user/Dynamic Group has ``manage container-instances`` and ``read virtual-network-family`` policies in the compartment.

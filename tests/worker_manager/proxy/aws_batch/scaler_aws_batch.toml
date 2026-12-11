@@ -32,5 +32,5 @@ job_definition = "scaler-batch-job"                       # from provisioner out
 s3_bucket = "scaler-batch-ACCOUNT_ID-us-east-1"           # replace ACCOUNT_ID with your AWS account ID
 aws_region = "us-east-1"
 max_concurrent_jobs = 100
-job_timeout_minutes = 60
+job_timeout_seconds = 3600
 logging_level = "INFO"
