@@ -12,7 +12,7 @@ from scaler.config.type_utils import parse_comma_separated_list
 
 @dataclasses.dataclass
 class ECSWorkerManagerConfig(ConfigClass):
-    _tag: ClassVar[str] = "aws_raw_ecs"
+    _tag: ClassVar[str] = "aws_ecs"
 
     worker_manager_config: WorkerManagerConfig
     cloud_children_config: CloudChildrenConfig = dataclasses.field(default_factory=CloudChildrenConfig)

@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PREFIX = "scaler-oci"
 DEFAULT_CONFIG_FILE = ".scaler_oci_config.json"
-DEFAULT_ENV_FILE = ".scaler_oci_hpc.env"
+DEFAULT_ENV_FILE = ".scaler_oci_job.env"
 
 OCI_TASK_PREFIX = "scaler-tasks"
 OCI_BUCKET_LIFECYCLE_DAYS = 7

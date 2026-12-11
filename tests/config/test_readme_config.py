@@ -25,7 +25,7 @@ policy_engine_type = "simple"
 policy_content = "allocate=even_load; scaling=vanilla"
 
 [[worker_manager]]
-type = "baremetal_native"
+type = "native"
 max_task_concurrency = 8
 worker_manager_id = "my-manager"
 per_worker_capabilities = "linux,cpu=8"
@@ -65,12 +65,12 @@ class TestReadmeConfig(unittest.TestCase):
         self.assertEqual(config.policy.policy_engine_type, "simple")
         self.assertEqual(config.policy.policy_content, "allocate=even_load; scaling=vanilla")
 
-    def test_baremetal_native_section(self) -> None:
+    def test_native_section(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         toml_data = tomllib.loads(README_TOML.decode())
         entries = toml_data.get("worker_manager", [])
-        (section_data,) = [e for e in entries if e.get("type") == "baremetal_native"]
+        (section_data,) = [e for e in entries if e.get("type") == "native"]
 
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager", section_data, argv=["tcp://127.0.0.1:6378"]

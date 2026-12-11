@@ -88,7 +88,7 @@ sleep 2
 # 4. One worker -- also connects via ws://
 tmux new-window -t "$SESSION" -n worker
 tmux send-keys -t "$SESSION:worker" \
-    "source $VENV && scaler_worker_manager baremetal_native $SCHEDULER_WS_CLIENT_ADDR --worker-manager-id jl_worker --max-task-concurrency 4" Enter
+    "source $VENV && scaler_worker_manager native $SCHEDULER_WS_CLIENT_ADDR --worker-manager-id jl_worker --max-task-concurrency 4" Enter
 
 sleep 2
 

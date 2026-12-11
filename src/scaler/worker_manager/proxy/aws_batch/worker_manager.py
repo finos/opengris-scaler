@@ -1,7 +1,7 @@
 import logging
 import math
 
-from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig, AWSHPCBackend
+from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
@@ -76,14 +76,12 @@ class AWSBatchWorkerManager:
 
     def run(self) -> None:
         config = self._config
-        logger.info(f"Starting AWS Batch Worker Manager (backend: {config.backend.name})")
-        if config.backend != AWSHPCBackend.batch:
-            raise NotImplementedError(f"backend {config.backend.name!r} is not yet implemented")
+        logger.info("Starting AWS Batch Worker Manager")
 
         mtc = config.worker_manager_config.max_task_concurrency
         max_units = math.ceil(mtc / config.max_concurrent_jobs) if mtc != -1 else -1
         runner = WorkerManagerRunner(
-            name="worker_manager_aws_hpc",
+            name="worker_manager_aws_batch",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             capabilities=config.worker_config.per_worker_capabilities.capabilities,

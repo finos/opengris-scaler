@@ -1,7 +1,7 @@
-Baremetal Native Worker Manager
-===============================
+Native Worker Manager
+=====================
 
-The Baremetal Native worker manager spawns worker subprocesses on the local machine. It is the simplest way to run Scaler across multiple CPU cores and is the recommended starting point for most users.
+The native worker manager spawns worker subprocesses on the local machine. It is the simplest way to run Scaler across multiple CPU cores and is the recommended starting point for most users.
 
 The scheduler's scaling policy decides how many workers it runs. For a fixed pool, pair it with ``scaling=static``, which always asks for ``--max-task-concurrency`` workers.
 
@@ -55,7 +55,7 @@ Start the scheduler with ``scaling=static``, then start a worker manager, then s
 
 .. code-block:: bash
 
-   scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 --worker-manager-id wm-native --max-task-concurrency 4
+   scaler_worker_manager native tcp://127.0.0.1:8516 --worker-manager-id wm-native --max-task-concurrency 4
 
 **Terminal 4 — Client (save as** ``my_client.py`` **and run** ``python my_client.py`` **):**
 
@@ -90,11 +90,11 @@ With ``scaling=vanilla``, the scheduler's scaling policy starts and stops worker
        --policy-content "allocate=even_load; scaling=vanilla"
 
 
-**Terminal 3 — Baremetal Native Worker Manager:**
+**Terminal 3 — Native Worker Manager:**
 
 .. code-block:: bash
 
-   scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 \
+   scaler_worker_manager native tcp://127.0.0.1:8516 \
        --max-task-concurrency 4
 
 **Terminal 4 — Client (save as** ``my_client.py`` **and run** ``python my_client.py`` **):**
@@ -127,7 +127,7 @@ Or use a TOML configuration file:
    object_storage_address = "tcp://127.0.0.1:8517"
 
    [[worker_manager]]
-   type = "baremetal_native"
+   type = "native"
    scheduler_address = "tcp://127.0.0.1:8516"
    worker_manager_id = "NAT|default"
    max_task_concurrency = 4
@@ -169,8 +169,8 @@ Configuration Reference
 .. note::
    For a full list of shared parameters, see :doc:`common_parameters`.
 
-Baremetal Native Parameters
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Native Parameters
+~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the scheduler (e.g., ``tcp://127.0.0.1:8516``).
 * ``--max-task-concurrency`` (``-mtc``): Maximum number of worker subprocesses. Set to ``-1`` for no limit (default: number of CPUs − 1).

@@ -427,7 +427,7 @@ set +e
             workers_per_instance,
             worker_manager_config.drain_timeout_seconds,
         )
-        script += f"""{backend_prefix}nohup scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} \\
+        script += f"""{backend_prefix}nohup scaler_worker_manager native {self._worker_scheduler_address!r} \\
     {link_arguments} \\
     --worker-type ORB \\
     --worker-manager-id {wm_id} \\

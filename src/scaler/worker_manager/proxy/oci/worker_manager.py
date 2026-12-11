@@ -1,7 +1,7 @@
 import logging
 import math
 
-from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
@@ -17,8 +17,8 @@ from scaler.worker_manager.runner import WorkerManagerRunner
 logger = logging.getLogger(__name__)
 
 
-class OCIJobsWorkerProvisioner(UnitProvisioner):
-    def __init__(self, config: OCIHPCWorkerManagerConfig, max_units: int, children_address: AddressConfig) -> None:
+class OCIJobWorkerProvisioner(UnitProvisioner):
+    def __init__(self, config: OCIJobWorkerManagerConfig, max_units: int, children_address: AddressConfig) -> None:
         self._children_address = children_address
         self._max_units = max_units
         self._config = config
@@ -37,7 +37,7 @@ class OCIJobsWorkerProvisioner(UnitProvisioner):
             and config.object_storage_bucket is not None
         )
         worker = create_oci_worker(
-            name=f"oci-hpc-{unit_id}",
+            name=f"oci-job-{unit_id}",
             address=config.worker_manager_config.effective_worker_scheduler_address,
             object_storage_address=config.worker_manager_config.object_storage_address,
             worker_manager_id=config.worker_manager_config.worker_manager_id,
@@ -87,8 +87,8 @@ class OCIJobsWorkerProvisioner(UnitProvisioner):
         return LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS
 
 
-class OCIJobsWorkerManager:
-    def __init__(self, config: OCIHPCWorkerManagerConfig) -> None:
+class OCIJobWorkerManager:
+    def __init__(self, config: OCIJobWorkerManagerConfig) -> None:
         self._config = config
 
     def run(self) -> None:
@@ -106,11 +106,11 @@ class OCIJobsWorkerManager:
         mtc = config.worker_manager_config.max_task_concurrency
         max_units = math.ceil(mtc / config.base_concurrency) if mtc != -1 else -1
         runner = WorkerManagerRunner(
-            name="worker_manager_oci_hpc",
+            name="worker_manager_oci_job",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIJobsWorkerProvisioner(config, max_units, children_address),
+            create_provisioner=lambda children_address: OCIJobWorkerProvisioner(config, max_units, children_address),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
         )

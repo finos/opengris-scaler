@@ -75,7 +75,7 @@ protected = false
 event_loop = "builtin"
 
 [[worker_manager]]
-type = "baremetal_native"
+type = "native"
 scheduler_address = "tcp://127.0.0.1:0"
 worker_manager_id = "wm-shutdown-test"
 object_storage_address = "tcp://127.0.0.1:0"

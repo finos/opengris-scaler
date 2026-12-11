@@ -1,7 +1,7 @@
-OCI HPC Worker Manager
+OCI Job Worker Manager
 ======================
 
-The OCI HPC worker manager offloads task execution to `OCI Container Instances <https://www.oracle.com/cloud/compute/container-instances/>`_, running each Scaler task as a dedicated containerized job. Unlike the :doc:`OCI Raw worker manager <oci_raw>`, which launches long-running worker processes, the OCI HPC worker manager creates a new Container Instance for every task. Task payloads and results are relayed through OCI Object Storage. Use this worker manager when you need per-task isolation, access to high-memory or specialized hardware shapes, or want to burst large workloads to OCI.
+The OCI Job worker manager offloads task execution to `OCI Container Instances <https://www.oracle.com/cloud/compute/container-instances/>`_, running each Scaler task as a dedicated containerized job. Unlike the :doc:`OCI Instance worker manager <oci_instance>`, which launches long-running worker processes, the OCI Job worker manager creates a new Container Instance for every task. Task payloads and results are relayed through OCI Object Storage. Use this worker manager when you need per-task isolation, access to high-memory or specialized hardware shapes, or want to burst large workloads to OCI.
 
 Prerequisites
 -------------
@@ -72,10 +72,10 @@ Start all services:
          object_storage_address = "tcp://127.0.0.1:8517"
 
          [[worker_manager]]
-         type = "oci_hpc"
+         type = "oci_job"
          scheduler_address = "tcp://127.0.0.1:8516"
          object_storage_address = "tcp://127.0.0.1:8517"
-         worker_manager_id = "wm-oci-hpc"
+         worker_manager_id = "wm-oci-job"
          object_storage_namespace = "<tenancy-namespace>"
          object_storage_bucket = "scaler-tasks"
          oci_region = "us-ashburn-1"
@@ -99,8 +99,8 @@ Start all services:
          scaler_object_storage_server tcp://127.0.0.1:8517
          scaler_scheduler tcp://0.0.0.0:8516 \
              --object-storage-address tcp://127.0.0.1:8517
-         scaler_worker_manager oci_hpc tcp://127.0.0.1:8516 \
-             --worker-manager-id wm-oci-hpc \
+         scaler_worker_manager oci_job tcp://127.0.0.1:8516 \
+             --worker-manager-id wm-oci-job \
              --object-storage-address tcp://127.0.0.1:8517 \
              --object-storage-namespace "<tenancy-namespace>" \
              --object-storage-bucket scaler-tasks \
@@ -153,7 +153,7 @@ Container instances authenticate to Object Storage via OCI Resource Principals �
 Configuration Reference
 ------------------------
 
-OCI HPC Parameters
+OCI Job Parameters
 ~~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the Scaler scheduler.
@@ -229,7 +229,7 @@ Architecture
 .. code-block:: text
 
    ┌─────────┐     ┌───────────┐     ┌──────────────────────┐     ┌──────────────────────────┐
-   │  Client │────>│ Scheduler │────>│  OCI HPC WorkerProc  │────>│ OCI Container Instances  │
+   │  Client │────>│ Scheduler │────>│  OCI Job WorkerProc  │────>│ OCI Container Instances  │
    └─────────┘     └───────────┘     └──────────────────────┘     └────────────┬─────────────┘
                                                 │                               │
                                                 v                               v
@@ -247,7 +247,7 @@ Architecture
      - Submits tasks to the scheduler using the Scaler API
    * - **Scheduler**
      - Distributes tasks to available workers via ZMQ streaming
-   * - **OCI HPC WorkerProc**
+   * - **OCI Job WorkerProc**
      - Connects to the scheduler, receives tasks, submits them as Container Instance jobs, and returns results
    * - **Object Storage**
      - Relays task payloads (serialized with ``cloudpickle``) and results between the worker manager and container instances

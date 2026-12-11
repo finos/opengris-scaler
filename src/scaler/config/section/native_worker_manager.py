@@ -14,7 +14,7 @@ from scaler.config.types.address import AddressConfig
 
 @dataclasses.dataclass
 class NativeWorkerManagerConfig(ConfigClass):
-    _tag: ClassVar[str] = "baremetal_native"
+    _tag: ClassVar[str] = "native"
 
     worker_manager_config: WorkerManagerConfig
 

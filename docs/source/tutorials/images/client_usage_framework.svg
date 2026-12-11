@@ -127,7 +127,7 @@
     <circle cx="1140" cy="230" r="1" fill="#06b6d4" />
     <circle cx="1140" cy="250" r="1" fill="#06b6d4" />
   </g>
-  <text x="1200" y="225" fill="#ffffff" font-size="16">BAREMETAL</text>
+  <text x="1200" y="225" fill="#ffffff" font-size="16">LOCAL</text>
   <text x="1200" y="245" fill="#ffffff" font-size="16">MACHINE</text>
 
   <rect x="1100" y="320" width="380" height="120" fill="#151b23" stroke="#a855f7" stroke-width="2" rx="8" />
@@ -142,7 +142,7 @@
     <rect x="1145" y="385" width="10" height="10" />
     <rect x="1160" y="385" width="10" height="10" />
   </g>
-  <text x="1200" y="375" fill="#ffffff" font-size="16">AWS HPC</text>
+  <text x="1200" y="375" fill="#ffffff" font-size="16">AWS</text>
   <text x="1200" y="395" fill="#ffffff" font-size="16">BATCH</text>
 
   <rect x="1100" y="470" width="380" height="120" fill="#151b23" stroke="#facc15" stroke-width="2" rx="8" />

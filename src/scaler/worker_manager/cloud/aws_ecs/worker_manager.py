@@ -5,7 +5,7 @@ import shlex
 
 import boto3
 
-from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
@@ -111,7 +111,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
             self._drain_timeout_seconds,
         )
         command = (
-            f"scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} "
+            f"scaler_worker_manager native {self._worker_scheduler_address!r} "
             f"{link_arguments} "
             f"--worker-type ECS "
             f"--per-worker-task-queue-size {self._per_worker_task_queue_size} "

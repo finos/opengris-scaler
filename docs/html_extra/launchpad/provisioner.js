@@ -167,7 +167,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       instance_tags: TOML.inline({ "scaler-deployment": ctx.nameSuffix }),
     });
     table.network_backend = cfg.networkBackend || "ymq";
-  } else if (wm.type === "aws_raw_ecs") {
+  } else if (wm.type === "aws_ecs") {
     Object.assign(table, {
       aws_region: cfg.region,
       ecs_cluster: wm.ecsCluster || "scaler-cluster",
@@ -179,7 +179,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       python_version: cfg.pythonVersion,
       requirements_txt: TOML.multiline.basic((wm.requirements || "").trim() + "\n"),
     });
-  } else if (wm.type === "aws_hpc") {
+  } else if (wm.type === "aws_batch") {
     Object.assign(table, {
       aws_region: cfg.region,
       job_queue: wm.jobQueue || "",
@@ -189,13 +189,13 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       max_concurrent_jobs: wm.maxConcurrentJobs || 100,
       job_timeout_minutes: wm.jobTimeoutMinutes || 60,
     });
-  } else if (wm.type === "oci_raw") {
-    var ociRawReq = (wm.requirements || "").trim();
-    var ociRawPricing = _OCI_SHAPE_PRICING[wm.ociShape || "CI.Standard.A1.Flex"] || _OCI_SHAPE_PRICING["CI.Standard.A1.Flex"];
-    var ociRawCostPerInstance = ociRawPricing.ocpuPrice * wm.ociOcpus + ociRawPricing.memPrice * wm.ociMemoryGb;
-    var ociRawDerivedCount = wm.capMode === "instances"
+  } else if (wm.type === "oci_instance") {
+    var ociInstanceReq = (wm.requirements || "").trim();
+    var ociInstancePricing = _OCI_SHAPE_PRICING[wm.ociShape || "CI.Standard.A1.Flex"] || _OCI_SHAPE_PRICING["CI.Standard.A1.Flex"];
+    var ociInstanceCostPerInstance = ociInstancePricing.ocpuPrice * wm.ociOcpus + ociInstancePricing.memPrice * wm.ociMemoryGb;
+    var ociInstanceDerivedCount = wm.capMode === "instances"
       ? Math.max(0, wm.instanceCap || 0)
-      : Math.max(0, Math.floor((wm.budgetCap || 0) / (ociRawCostPerInstance || 1)));
+      : Math.max(0, Math.floor((wm.budgetCap || 0) / (ociInstanceCostPerInstance || 1)));
     Object.assign(table, {
       worker_scheduler_address: `${ctx.proto}://$PUBLIC_IP:${ctx.sp}${ctx.wsSlash}`,
       oci_region: wm.ociRegion || "us-ashburn-1",
@@ -206,11 +206,11 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       instance_shape: wm.ociShape || "CI.Standard.E4.Flex",
       instance_ocpus: wm.ociOcpus,
       instance_memory_gb: wm.ociMemoryGb,
-      max_task_concurrency: ociRawDerivedCount * wm.ociOcpus,
+      max_task_concurrency: ociInstanceDerivedCount * wm.ociOcpus,
       python_version: cfg.pythonVersion,
-      requirements_txt: TOML.multiline.basic(ociRawReq + "\n"),
+      requirements_txt: TOML.multiline.basic(ociInstanceReq + "\n"),
     });
-  } else if (wm.type === "oci_hpc") {
+  } else if (wm.type === "oci_job") {
     Object.assign(table, {
       worker_scheduler_address: `${ctx.proto}://$PUBLIC_IP:${ctx.sp}${ctx.wsSlash}`,
       oci_region: wm.ociRegion || "us-ashburn-1",
@@ -226,7 +226,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       base_concurrency: wm.ociMaxConcurrentJobs || 100,
       job_timeout_seconds: (wm.ociJobTimeoutMinutes || 60) * 60,
     });
-  } else if (wm.type === "baremetal_native") {
+  } else if (wm.type === "native") {
     Object.assign(table, {
       object_storage_address: `${ctx.proto}://127.0.0.1:${ctx.op}${ctx.wsSlash}`,
     });
@@ -350,7 +350,7 @@ function configFromToml(toml) {
         requirements: wm.requirements_txt || "opengris-scaler[all]",
       });
     }
-    if (wm.type === "aws_raw_ecs") {
+    if (wm.type === "aws_ecs") {
       return Object.assign(base, {
         ecsCluster: wm.ecs_cluster || "",
         ecsTaskImage: wm.ecs_task_image || "",
@@ -361,7 +361,7 @@ function configFromToml(toml) {
         requirements: wm.requirements_txt || "opengris-scaler[all]",
       });
     }
-    if (wm.type === "aws_hpc") {
+    if (wm.type === "aws_batch") {
       return Object.assign(base, {
         jobQueue: wm.job_queue || "",
         jobDefinition: wm.job_definition || "",
@@ -371,11 +371,11 @@ function configFromToml(toml) {
         jobTimeoutMinutes: wm.job_timeout_minutes || 60,
       });
     }
-    if (wm.type === "oci_raw") {
+    if (wm.type === "oci_instance") {
       var ociOcpus = wm.instance_ocpus;
       var ociMemoryGb = wm.instance_memory_gb;
-      if (ociOcpus == null) throw new Error("oci_raw config missing instance_ocpus");
-      if (ociMemoryGb == null) throw new Error("oci_raw config missing instance_memory_gb");
+      if (ociOcpus == null) throw new Error("oci_instance config missing instance_ocpus");
+      if (ociMemoryGb == null) throw new Error("oci_instance config missing instance_memory_gb");
       var ociInstanceCap = wm.max_task_concurrency != null
         ? Math.max(1, Math.round(wm.max_task_concurrency / ociOcpus))
         : 4;
@@ -394,7 +394,7 @@ function configFromToml(toml) {
         budgetCap: 10,
       });
     }
-    if (wm.type === "oci_hpc") {
+    if (wm.type === "oci_job") {
       return Object.assign(base, {
         ociRegion: wm.oci_region || "",
         ociCompartmentId: wm.compartment_id || "",
@@ -1153,7 +1153,7 @@ async function provision(
     }
     // OCI workers connect over the public internet — open scheduler and object storage ports.
     var hasOci = (cfg.workerManagers || []).some(function (wm) {
-      return wm.type === "oci_raw" || wm.type === "oci_hpc";
+      return wm.type === "oci_instance" || wm.type === "oci_job";
     });
     if (hasOci) {
       try {

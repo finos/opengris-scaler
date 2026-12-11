@@ -8,13 +8,13 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
 
 DEFAULT_OCI_OBJECT_STORAGE_PREFIX = "scaler-tasks"
-DEFAULT_OCI_HPC_MAX_CONCURRENT_JOBS = 100
-DEFAULT_OCI_HPC_JOB_TIMEOUT_SECONDS = 3600
+DEFAULT_OCI_MAX_CONCURRENT_JOBS = 100
+DEFAULT_OCI_JOB_TIMEOUT_SECONDS = 3600
 
 
 @dataclasses.dataclass
-class OCIHPCWorkerManagerConfig(ConfigClass):
-    _tag: ClassVar[str] = "oci_hpc"
+class OCIJobWorkerManagerConfig(ConfigClass):
+    _tag: ClassVar[str] = "oci_job"
 
     worker_manager_config: WorkerManagerConfig
     worker_config: WorkerConfig = dataclasses.field(default_factory=WorkerConfig)
@@ -51,11 +51,11 @@ class OCIHPCWorkerManagerConfig(ConfigClass):
 
     # Concurrency and timeouts
     base_concurrency: int = dataclasses.field(
-        default=DEFAULT_OCI_HPC_MAX_CONCURRENT_JOBS,
+        default=DEFAULT_OCI_MAX_CONCURRENT_JOBS,
         metadata=dict(short="-bc", help="maximum number of concurrently running container instances"),
     )
     job_timeout_seconds: int = dataclasses.field(
-        default=DEFAULT_OCI_HPC_JOB_TIMEOUT_SECONDS,
+        default=DEFAULT_OCI_JOB_TIMEOUT_SECONDS,
         metadata=dict(help="maximum runtime in seconds for a single container instance task"),
     )
 

@@ -1,4 +1,4 @@
-# Scaler AWS HPC Batch Test Configuration
+# Scaler AWS Batch Test Configuration
 #
 # Usage:
 #   1. Update job_queue, job_definition, s3_bucket with your provisioned values
@@ -23,7 +23,7 @@ logging_level = "INFO"
 # logging_level = "INFO"
 
 [[worker_manager]]
-type = "aws_hpc"
+type = "aws_batch"
 scheduler_address = "tcp://127.0.0.1:2345"
 object_storage_address = "tcp://127.0.0.1:2346"
 worker_manager_id = "wm-batch"

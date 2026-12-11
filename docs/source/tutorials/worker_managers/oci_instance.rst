@@ -1,7 +1,7 @@
-OCI Raw Worker Manager
-======================
+OCI Instance Worker Manager
+===========================
 
-The OCI Raw worker manager provisions Scaler workers as `OCI Container Instances <https://www.oracle.com/cloud/compute/container-instances/>`_. Unlike the :doc:`OCI HPC worker manager <oci_hpc>`, which runs each Scaler *task* as a separate container, the OCI Raw worker manager launches full Scaler *worker processes* inside container instances. Workers connect back to the scheduler and process tasks the same way local workers do, with the scheduler handling load balancing and scaling.
+The OCI Instance worker manager provisions Scaler workers as `OCI Container Instances <https://www.oracle.com/cloud/compute/container-instances/>`_. Unlike the :doc:`OCI Job worker manager <oci_job>`, which runs each Scaler *task* as a separate container, the OCI Instance worker manager launches full Scaler *worker processes* inside container instances. Workers connect back to the scheduler and process tasks the same way local workers do, with the scheduler handling load balancing and scaling.
 
 Prerequisites
 -------------
@@ -60,7 +60,7 @@ Copy ``config.toml`` below, replace the placeholder values, then start services:
          object_storage_address = "tcp://127.0.0.1:8517"
 
          [[worker_manager]]
-         type = "oci_raw"
+         type = "oci_instance"
          scheduler_address = "tcp://127.0.0.1:8516"
          worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          children_address = "tcp://0.0.0.0:8519"
@@ -95,7 +95,7 @@ Copy ``config.toml`` below, replace the placeholder values, then start services:
          scaler_scheduler tcp://0.0.0.0:8516 \
              --object-storage-address tcp://127.0.0.1:8517 \
              --policy-content "allocate=even_load; scaling=vanilla"
-         scaler_worker_manager oci_raw tcp://127.0.0.1:8516 \
+         scaler_worker_manager oci_instance tcp://127.0.0.1:8516 \
              --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
@@ -125,7 +125,7 @@ After services are up, use a client to submit tasks to OCI-provisioned workers.
        futures = client.map(compute, range(50))
        print([f.result() for f in futures])
 
-.. _oci_raw_build_worker_image:
+.. _oci_instance_build_worker_image:
 
 Build the Worker Image
 ----------------------
@@ -158,17 +158,17 @@ Build and push to your OCIR repository from the repository root:
 How It Works
 ------------
 
-1. The OCI Raw worker manager connects to the Scaler scheduler and sends periodic heartbeats.
+1. The OCI Instance worker manager connects to the Scaler scheduler and sends periodic heartbeats.
 2. On each heartbeat, the scheduler responds with a ``setDesiredTaskConcurrency`` command declaring the target worker count per capability set.
 3. The worker manager converges by calling the OCI Container Instances API to launch or stop container instances.
-4. Each container instance installs the packages from ``requirements_txt`` at startup, then runs ``scaler_worker_manager baremetal_native``, which dials ``advertised_children_address`` (default: ``children_address``) and runs as many workers as this worker manager asks for, up to ``instance_ocpus``.
+4. Each container instance installs the packages from ``requirements_txt`` at startup, then runs ``scaler_worker_manager native``, which dials ``advertised_children_address`` (default: ``children_address``) and runs as many workers as this worker manager asks for, up to ``instance_ocpus``.
 5. Workers connect back to the scheduler (via ``worker_scheduler_address``) and process tasks like local workers.
 
 Configuration Reference
 ------------------------
 
-OCI Raw Parameters
-~~~~~~~~~~~~~~~~~~
+OCI Instance Parameters
+~~~~~~~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the Scaler scheduler.
 * ``--worker-manager-id`` (``-wmi``, required): Unique identifier for this worker manager instance.
@@ -211,18 +211,18 @@ Architecture
 
 .. code-block:: text
 
-   ┌─────────┐     ┌───────────┐     ┌──────────────────────┐     ┌──────────────────────────┐
-   │  Client │────>│ Scheduler │<───>│ OCI Raw WorkerManager│────>│ OCI Container Instances  │
-   └─────────┘     └─────┬─────┘     └──────────────────────┘     └────────────┬─────────────┘
-                         │                                                      │
-                         │            ┌──────────────────┐                     │
-                         └───────────>│  Object Storage  │<────────────────────┘
+   ┌─────────┐     ┌───────────┐     ┌────────────────────────────┐     ┌──────────────────────────┐
+   │  Client │────>│ Scheduler │<───>│ OCI Instance WorkerManager │────>│ OCI Container Instances  │
+   └─────────┘     └─────┬─────┘     └────────────────────────────┘     └────────────┬─────────────┘
+                         │                                                           │
+                         │            ┌──────────────────┐                           │
+                         └───────────>│  Object Storage  │<──────────────────────────┘
                                       └──────────────────┘       (scaler_worker_manager
-                                                                  baremetal_native runs
+                                                                  native runs
                                                                   inside each instance)
 
 1. The scheduler sends a ``setDesiredTaskConcurrency`` command to the worker manager on each heartbeat.
-2. The worker manager calls the OCI Container Instances API to launch instances running ``scaler_worker_manager baremetal_native``.
+2. The worker manager calls the OCI Container Instances API to launch instances running ``scaler_worker_manager native``.
 3. Workers inside each instance connect back to the scheduler and process tasks.
 4. When workers are no longer needed, the worker manager stops the corresponding container instances.
 

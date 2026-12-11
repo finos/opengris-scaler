@@ -39,16 +39,16 @@ your deployment style:
 
 * **Local bundled services in Python (fixed workers):** use ``SchedulerClusterCombo``
   to start object storage, scheduler, and a fixed-size local worker pool in one
-  Python flow. See :doc:`worker_managers/baremetal_native`.
+  Python flow. See :doc:`worker_managers/native`.
 
 * **Local elastic workers managed by a worker manager:** run scheduler +
-  ``baremetal_native`` worker manager and let scheduler policies
+  ``native`` worker manager and let scheduler policies
   scale workers up/down. See :doc:`quickstart`, :doc:`worker_managers/index`,
   and :doc:`policy_engine`.
 
 * **Remote elastic workers managed by cloud worker managers:** keep the scheduler
   on one machine and attach one or more remote managers (for example,
-  ``aws_raw_ecs``, ``aws_hpc``, ``orb_aws_ec2``, ``symphony``). See
+  ``aws_ecs``, ``aws_batch``, ``orb_aws_ec2``, ``symphony``). See
   :doc:`worker_managers/index`.
 
 * **Fully separated services:** start object storage server, scheduler, and one

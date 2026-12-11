@@ -184,11 +184,11 @@ def _from_args_with_subcommands(cls: Type[T], kwargs: Dict[str, Any], dest: str)
     This is the entry point for configs that use the ``subcommand`` field
     metadata, which corresponds to argparse subparsers.  For example,
     ``ScalerWorkerManagerConfig`` has mutually exclusive subcommand fields
-    (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``), only
+    (``native``, ``symphony``, ``aws_ecs``, ``aws_batch``), only
     one of which is populated depending on what the user typed on the CLI.
 
     ``dest`` is the argparse ``dest`` name for the subparser choice at the
-    current level (e.g. ``"_sub"`` at the top level, ``"_sub_baremetal_native"``
+    current level (e.g. ``"_sub"`` at the top level, ``"_sub_native"``
     one level deeper).  argparse stores the chosen subcommand name under this
     key in the parsed namespace.
 

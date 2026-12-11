@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-OCI HPC Worker Adapter Test Harness.
+OCI Job Worker Adapter Test Harness.
 
 Validates the OCI Container Instance worker adapter by running a series of
 checks against a live OCI tenancy and (optionally) a running Scaler scheduler.
@@ -452,7 +452,7 @@ def load_config_file(config_path: str) -> Dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="OCI HPC Worker Adapter Test Harness", formatter_class=argparse.RawDescriptionHelpFormatter
+        description="OCI Job Worker Adapter Test Harness", formatter_class=argparse.RawDescriptionHelpFormatter
     )
 
     # OCI resource arguments
@@ -525,7 +525,7 @@ def main() -> None:
     results: List[bool] = []
     test_names: List[str] = []
 
-    _print_header("OCI HPC Worker Adapter Test Harness")
+    _print_header("OCI Job Worker Adapter Test Harness")
     print(f"  Profile:             {args.profile}")
     print(f"  Compartment:         {(args.compartment_id or '')[:40]}...")
     print(f"  Subnet:              {(args.subnet_id or 'not set')[:40]}...")
