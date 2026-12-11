@@ -187,6 +187,18 @@ class TestScalerAllConfigShape(unittest.TestCase):
             ],
         )
 
+    def test_unknown_worker_manager_type_is_named(self) -> None:
+        """A worker manager whose type no class has fails with that type and the valid types."""
+        native = {"scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"}
+        for entry, named in (({**native, "type": "aws_hpc"}, "'aws_hpc'"), (native, "None")):
+            with (
+                self.subTest(named=named),
+                self.assertRaisesRegex(
+                    ValueError, rf"^worker_manager #1: type must be one of native, .*oci_job, got {named}$"
+                ),
+            ):
+                self._parse({"worker_manager": entry})
+
     def test_per_manager_worker_io_threads_from_toml(self) -> None:
         toml = {
             "worker_manager": {
