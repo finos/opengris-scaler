@@ -14,9 +14,9 @@ RESOURCE_CPU_MAX = 2**16 - 1
 # the monitor binds next to the scheduler unless configured otherwise
 DEFAULT_MONITOR_PORT_OFFSET = 2
 
-# vanilla scaling adds a worker above VANILLA_UPPER_TASK_RATIO tasks per worker, shrinks below VANILLA_LOWER_TASK_RATIO
-VANILLA_LOWER_TASK_RATIO = 1
-VANILLA_UPPER_TASK_RATIO = 10
+# vanilla scaling adds a worker above the upper tasks-per-worker ratio and shrinks below the lower one
+SCALING_POLICY_VANILLA_LOWER_RATIO = 1
+SCALING_POLICY_VANILLA_UPPER_RATIO = 10
 
 # capability scaling asks one worker per this many tasks of a capability set
 SCALING_POLICY_CAPABILITY_RATIO = 5
