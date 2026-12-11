@@ -18,6 +18,9 @@ DEFAULT_MONITOR_PORT_OFFSET = 2
 VANILLA_LOWER_TASK_RATIO = 1
 VANILLA_UPPER_TASK_RATIO = 10
 
+# capability scaling asks one worker per this many tasks of a capability set
+SCALING_POLICY_CAPABILITY_RATIO = 5
+
 # how often a worker manager's unit controller reconciles; it reads only state that messages wrote
 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS = 1
 
