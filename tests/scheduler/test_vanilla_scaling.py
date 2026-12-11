@@ -118,6 +118,13 @@ class TestVanillaScalingPolicy(unittest.TestCase):
 
                 self.assertEqual(request.taskConcurrency, 6)
 
+    def test_tasks_with_capabilities_are_not_supported(self) -> None:
+        """The estimator is not capability-aware, so a task with capabilities is refused."""
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {"gpu": -1})}
+
+        with self.assertRaises(NotImplementedError):
+            self._single_request(tasks, {}, WorkerManagerID(b"mgr"), [])
+
 
 class TestRatioTarget(unittest.TestCase):
     """A manager grows by one above 10 tasks per worker, holds in band, and shrinks below 1 task per worker."""
