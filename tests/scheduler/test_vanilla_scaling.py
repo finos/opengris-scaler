@@ -3,17 +3,19 @@ from typing import Dict, List, Optional
 
 from typing_extensions import override
 
+from scaler.config.constants import VANILLA_LOWER_TASK_RATIO, VANILLA_UPPER_TASK_RATIO
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
+from scaler.scheduler.policies.scaling.estimators.incremental_ratio import IncrementalRatioEstimator
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.vanilla import (
     VanillaScalingPolicy,
     clamp_to_bounds,
     floor_held_worker_count,
-    ratio_target,
+    target_from_demand,
 )
 from scaler.scheduler.policies.utility import create_scaling_policy
-from scaler.scheduler.types import WorkerManagerInfo
+from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 
@@ -356,3 +358,12 @@ def _create_worker_manager_info(
         worker_count=worker_count,
         capabilities=capabilities or {},
     )
+
+
+def ratio_target(current: int, task_count: int, worker_count: int, floor_held: int) -> int:
+    """The count the task-to-worker ratio asks of a manager that holds `current` workers, before its bounds."""
+    estimator = IncrementalRatioEstimator(
+        lower_task_ratio=VANILLA_LOWER_TASK_RATIO, upper_task_ratio=VANILLA_UPPER_TASK_RATIO
+    )
+    estimator.update(ClusterState(n_tasks=task_count, n_workers=worker_count, n_draining_workers=0))
+    return target_from_demand(current, worker_count, estimator.estimate(), floor_held)
