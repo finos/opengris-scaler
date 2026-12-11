@@ -117,6 +117,7 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
         # The task loop is what drives processor_manager.on_task -> binder_internal.send; model that
         # send raising the YMQ error by having the task routine raise it directly into the gather.
         worker._task_manager = _StubCollaborator(_raise)
+        worker._admitted.set()  # the stub manager answers no hello: these tests start from an admitted worker
 
         return worker
 

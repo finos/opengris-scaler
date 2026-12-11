@@ -16,7 +16,15 @@ from scaler.config.defaults import (
 )
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
-from scaler.protocol.capnp import BaseMessage, WorkerDisconnectNotification, WorkerHeartbeat, WorkerHeartbeatEcho
+from scaler.protocol.capnp import (
+    BaseMessage,
+    UnitAdmit,
+    UnitHello,
+    UnitShutdown,
+    WorkerDisconnectNotification,
+    WorkerHeartbeat,
+    WorkerHeartbeatEcho,
+)
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
@@ -28,10 +36,11 @@ TIMEOUT_SECONDS = 60
 
 
 class _FakeManager:
-    """Plays a worker manager: echoes each heartbeat of its one worker, and records what the worker sends."""
+    """Plays a worker manager: admits its one worker, echoes each heartbeat, and records what the worker sends."""
 
-    def __init__(self, address: AddressConfig) -> None:
+    def __init__(self, address: AddressConfig, refuse: bool = False) -> None:
         self.address = address
+        self.refuse = refuse
         self.received: List[str] = []
         self.worker_pid: Optional[int] = None
         self.children_at_disconnect: Optional[List[psutil.Process]] = None
@@ -56,7 +65,9 @@ class _FakeManager:
         assert source == UNIT_ID.encode(), "the worker dials with its unit id as identity"
         self.received.append(type(message).__name__)
 
-        if isinstance(message, WorkerHeartbeat):
+        if isinstance(message, UnitHello):
+            await self._binder.send(source, UnitShutdown() if self.refuse else UnitAdmit(), detached=True)
+        elif isinstance(message, WorkerHeartbeat):
             await self._binder.send(source, WorkerHeartbeatEcho(), detached=True)
             self.heartbeat.set()
         elif isinstance(message, WorkerDisconnectNotification):
@@ -114,6 +125,29 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(manager.disconnected.wait(), TIMEOUT_SECONDS)
             await loop.run_in_executor(None, worker.join, TIMEOUT_SECONDS)
             self.assertEqual(manager.children_at_disconnect, [], "the worker reported its exit before its processors")
+        finally:
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
+    async def test_a_refused_worker_quits_without_serving(self) -> None:
+        """A worker the manager refuses at its hello sends no heartbeat, so it never dials the scheduler."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT), refuse=True)
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        worker = _worker(combo, manager)
+        loop = asyncio.get_running_loop()
+        try:
+            worker.start()
+            manager.worker_pid = worker.pid
+            await asyncio.wait_for(manager.disconnected.wait(), TIMEOUT_SECONDS)
+            await loop.run_in_executor(None, worker.join, TIMEOUT_SECONDS)
+            self.assertEqual(manager.received, ["UnitHello", "WorkerDisconnectNotification"])
+            self.assertEqual(worker.exitcode, 0)
         finally:
             if worker.is_alive():
                 worker.kill()

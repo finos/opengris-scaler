@@ -95,6 +95,8 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModMessage, InformationResponse);
     REG_STRUCT(kModMessage, WorkerDisconnectNotification);
     REG_STRUCT(kModMessage, UnitShutdown);
+    REG_STRUCT(kModMessage, UnitHello);
+    REG_STRUCT(kModMessage, UnitAdmit);
     REG_STRUCT(kModMessage, WorkerManagerDisconnectNotification);
     REG_STRUCT(kModMessage, Message);
 
