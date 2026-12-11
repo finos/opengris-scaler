@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import oci
 
-from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
@@ -23,10 +23,12 @@ from scaler.worker_manager.runner import WorkerManagerRunner
 logger = logging.getLogger(__name__)
 
 
-class OCIInstancesWorkerProvisioner(UnitProvisioner):
+class OCIInstanceWorkerProvisioner(UnitProvisioner):
     """One unit is one OCI Container Instance."""
 
-    def __init__(self, config: OCIRawWorkerManagerConfig, max_instances: int, children_address: AddressConfig) -> None:
+    def __init__(
+        self, config: OCIInstanceWorkerManagerConfig, max_instances: int, children_address: AddressConfig
+    ) -> None:
         self._config = config
         self._max_instances = max_instances
         self._children_address = children_address
@@ -75,7 +77,7 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
         container_instance_config = config.container_instance_config
         num_workers = max(1, int(config.instance_ocpus))
         worker_config = config.worker_config
-        scheduler_address = str(config.worker_manager_config.effective_worker_scheduler_address)
+        scheduler_address = str(config.worker_manager_config.effective_advertised_scheduler_address)
         requirements_txt = config.python_worker_environment.requirements_txt
         assert requirements_txt is not None and container_instance_config.container_image is not None
         requirements_content = load_requirements_content(requirements_txt)
@@ -87,9 +89,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
             config.worker_manager_config.drain_timeout_seconds,
         )
 
-        command = f"""scaler_worker_manager baremetal_native {scheduler_address!r} \
+        command = f"""scaler_worker_manager native {scheduler_address!r} \
 {link_arguments} \
---worker-type OCI_RAW \
+--worker-id-prefix OCI \
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \
 --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \
@@ -186,19 +188,19 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
         return False
 
 
-class OCIInstancesWorkerManager:
-    def __init__(self, config: OCIRawWorkerManagerConfig) -> None:
+class OCIInstanceWorkerManager:
+    def __init__(self, config: OCIInstanceWorkerManagerConfig) -> None:
         workers_per_instance = max(1, int(config.instance_ocpus))
         mtc = config.worker_manager_config.max_task_concurrency
         max_instances = math.ceil(mtc / workers_per_instance) if mtc != -1 else -1
         children_address = config.worker_manager_config.children_address
         assert children_address is not None
         self._runner = WorkerManagerRunner(
-            name="worker_manager_oci_raw",
+            name="worker_manager_oci_instance",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIInstancesWorkerProvisioner(
+            create_provisioner=lambda children_address: OCIInstanceWorkerProvisioner(
                 config, max_instances, children_address
             ),
             children_address=children_address,

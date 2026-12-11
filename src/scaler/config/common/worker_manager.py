@@ -19,10 +19,10 @@ class WorkerManagerConfig(ConfigClass):
         metadata=dict(short="-wmi", required=True, help="worker manager ID to identify this manager")
     )
 
-    worker_scheduler_address: Optional[AddressConfig] = dataclasses.field(
+    advertised_scheduler_address: Optional[AddressConfig] = dataclasses.field(
         default=None,
         metadata=dict(
-            short="-wsa",
+            short="-asa",
             help=(
                 "scheduler address forwarded to spawned workers; defaults to scheduler_address if not set. "
                 "Use this when the manager and workers are on different networks (e.g. NAT/EC2 setups) "
@@ -89,11 +89,11 @@ class WorkerManagerConfig(ConfigClass):
     )
 
     @property
-    def effective_worker_scheduler_address(self) -> AddressConfig:
-        if self.worker_scheduler_address is None:
+    def effective_advertised_scheduler_address(self) -> AddressConfig:
+        if self.advertised_scheduler_address is None:
             return self.scheduler_address
 
-        return resolve_port_zero(self.worker_scheduler_address, self.scheduler_address)
+        return resolve_port_zero(self.advertised_scheduler_address, self.scheduler_address)
 
     def __post_init__(self) -> None:
         if not self.worker_manager_id:

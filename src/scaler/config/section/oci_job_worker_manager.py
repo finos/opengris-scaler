@@ -8,13 +8,13 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
 
 DEFAULT_OCI_OBJECT_STORAGE_PREFIX = "scaler-tasks"
-DEFAULT_OCI_HPC_MAX_CONCURRENT_JOBS = 100
-DEFAULT_OCI_HPC_JOB_TIMEOUT_SECONDS = 3600
+DEFAULT_OCI_MAX_CONCURRENT_JOBS = 100
+DEFAULT_OCI_JOB_TIMEOUT_SECONDS = 3600
 
 
 @dataclasses.dataclass
-class OCIHPCWorkerManagerConfig(ConfigClass):
-    _tag: ClassVar[str] = "oci_hpc"
+class OCIJobWorkerManagerConfig(ConfigClass):
+    _tag: ClassVar[str] = "oci_job"
 
     worker_manager_config: WorkerManagerConfig
     worker_config: WorkerConfig = dataclasses.field(default_factory=WorkerConfig)
@@ -50,12 +50,12 @@ class OCIHPCWorkerManagerConfig(ConfigClass):
     )
 
     # Concurrency and timeouts
-    base_concurrency: int = dataclasses.field(
-        default=DEFAULT_OCI_HPC_MAX_CONCURRENT_JOBS,
-        metadata=dict(short="-bc", help="maximum number of concurrently running container instances"),
+    max_concurrent_jobs: int = dataclasses.field(
+        default=DEFAULT_OCI_MAX_CONCURRENT_JOBS,
+        metadata=dict(short="-mcj", help="maximum number of concurrently running container instances"),
     )
     job_timeout_seconds: int = dataclasses.field(
-        default=DEFAULT_OCI_HPC_JOB_TIMEOUT_SECONDS,
+        default=DEFAULT_OCI_JOB_TIMEOUT_SECONDS,
         metadata=dict(help="maximum runtime in seconds for a single container instance task"),
     )
 
@@ -68,7 +68,7 @@ class OCIHPCWorkerManagerConfig(ConfigClass):
             raise ValueError("instance_ocpus must be a positive number.")
         if self.instance_memory_gb <= 0:
             raise ValueError("instance_memory_gb must be a positive number.")
-        if self.base_concurrency <= 0:
-            raise ValueError("base_concurrency must be a positive integer.")
+        if self.max_concurrent_jobs <= 0:
+            raise ValueError("max_concurrent_jobs must be a positive integer.")
         if self.job_timeout_seconds <= 0:
             raise ValueError("job_timeout_seconds must be a positive integer.")

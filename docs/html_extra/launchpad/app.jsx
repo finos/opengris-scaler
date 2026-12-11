@@ -250,7 +250,7 @@ function WorkerManagerCard({
           <WorkerManagerTypeSelect
             value={wm.type}
             onChange={(v) => {
-              if (v === "oci_raw") {
+              if (v === "oci_instance") {
                 onChange({ ...wm, type: v, ociShape: "CI.Standard.A1.Flex", ociContainerImage: "ghcr.io/finos/scaler:latest-arm64", capMode: "instances", instanceCap: 4, budgetCap: 10, ociOcpus: 4, ociMemoryGb: 8 });
               } else {
                 set("type", v);
@@ -391,8 +391,8 @@ function WorkerManagerCard({
         </>
       )}
 
-      {/* aws_raw_ecs */}
-      {wm.type === "aws_raw_ecs" && (
+      {/* aws_ecs */}
+      {wm.type === "aws_ecs" && (
         <>
           <div>
             <Label>ECS Cluster</Label>
@@ -453,8 +453,8 @@ function WorkerManagerCard({
         </>
       )}
 
-      {/* aws_hpc */}
-      {wm.type === "aws_hpc" && (
+      {/* aws_batch */}
+      {wm.type === "aws_batch" && (
         <>
           <div>
             <Label>Job Queue</Label>
@@ -530,8 +530,8 @@ function WorkerManagerCard({
         </>
       )}
 
-      {/* oci_raw */}
-      {wm.type === "oci_raw" && (() => {
+      {/* oci_instance */}
+      {wm.type === "oci_instance" && (() => {
         const ociShape = wm.ociShape || "CI.Standard.A1.Flex";
         const ociPricing = OCI_SHAPE_PRICING[ociShape] || OCI_SHAPE_PRICING["CI.Standard.A1.Flex"];
         const ociCostPerHr = ociPricing.ocpuPrice * (wm.ociOcpus || 4) + ociPricing.memPrice * (wm.ociMemoryGb || 8);
@@ -705,8 +705,8 @@ function WorkerManagerCard({
         );
       })()}
 
-      {/* oci_hpc */}
-      {wm.type === "oci_hpc" && (
+      {/* oci_job */}
+      {wm.type === "oci_job" && (
         <>
           <div>
             <Label help="OCI Compartment OCID where container instances are launched.">Compartment ID</Label>
@@ -2749,7 +2749,7 @@ function App() {
           : Math.max(0, Math.floor((wm.budgetCap || 0) / (inst.price || 1)));
       return count * inst.price;
     }
-    if (wm.type === "oci_raw") {
+    if (wm.type === "oci_instance") {
       const shape = wm.ociShape || "CI.Standard.A1.Flex";
       const pricing = OCI_SHAPE_PRICING[shape] || OCI_SHAPE_PRICING["CI.Standard.A1.Flex"];
       const costPerInstance = pricing.ocpuPrice * (wm.ociOcpus || 4) + pricing.memPrice * (wm.ociMemoryGb || 8);
@@ -2823,14 +2823,14 @@ function App() {
       `Monitor port (scheduler + 2 = ${monitorPort}) conflicts with the Worker Monitor port (${WORKER_MONITOR_PORT}).`,
     );
 
-  const hasOciWm = workerManagers.some((wm) => wm.type === "oci_raw");
+  const hasOciWm = workerManagers.some((wm) => wm.type === "oci_instance");
   const hasOciCredentials =
     ociUserId.trim().length > 0 &&
     ociTenancyId.trim().length > 0 &&
     ociFingerprint.trim().length > 0 &&
     ociPrivateKey.trim().length > 0;
   const ociWmErrors = workerManagers
-    .filter((wm) => wm.type === "oci_raw")
+    .filter((wm) => wm.type === "oci_instance")
     .flatMap((wm) => {
       const errs = [];
       if (!wm.ociCompartmentId?.trim()) errs.push(`OCI worker manager '${wm.id}' requires a Compartment ID`);
@@ -4135,7 +4135,7 @@ function App() {
                       </div>
                     );
                   }
-                  if (wm.type === "oci_raw") {
+                  if (wm.type === "oci_instance") {
                     const shape = wm.ociShape || "CI.Standard.A1.Flex";
                     const shapeName = shape === "CI.Standard.A1.Flex" ? "ARM - Ampere A1" : "x86 - Standard E4";
                     const pricing = OCI_SHAPE_PRICING[shape] || OCI_SHAPE_PRICING["CI.Standard.A1.Flex"];

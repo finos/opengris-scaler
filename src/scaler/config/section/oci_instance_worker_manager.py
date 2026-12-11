@@ -11,8 +11,8 @@ from scaler.config.config_class import ConfigClass
 
 
 @dataclasses.dataclass
-class OCIRawWorkerManagerConfig(ConfigClass):
-    _tag: ClassVar[str] = "oci_raw"
+class OCIInstanceWorkerManagerConfig(ConfigClass):
+    _tag: ClassVar[str] = "oci_instance"
     worker_manager_config: WorkerManagerConfig
     cloud_children_config: CloudChildrenConfig = dataclasses.field(default_factory=CloudChildrenConfig)
     worker_config: WorkerConfig = dataclasses.field(default_factory=WorkerConfig)

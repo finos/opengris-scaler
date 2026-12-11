@@ -12,7 +12,7 @@ from scaler.config.type_utils import parse_comma_separated_list
 
 @dataclasses.dataclass
 class ECSWorkerManagerConfig(ConfigClass):
-    _tag: ClassVar[str] = "aws_raw_ecs"
+    _tag: ClassVar[str] = "aws_ecs"
 
     worker_manager_config: WorkerManagerConfig
     cloud_children_config: CloudChildrenConfig = dataclasses.field(default_factory=CloudChildrenConfig)
@@ -47,13 +47,13 @@ class ECSWorkerManagerConfig(ConfigClass):
     ecs_task_cpu: int = dataclasses.field(
         default=4, metadata=dict(help="Number of vCPUs for task (used to derive worker count)")
     )
-    ecs_task_memory: int = dataclasses.field(default=30, metadata=dict(help="Task memory in GB for Fargate"))
+    ecs_task_memory_gb: int = dataclasses.field(default=30, metadata=dict(help="Task memory in GB for Fargate"))
 
     def __post_init__(self) -> None:
         if self.ecs_task_cpu <= 0:
             raise ValueError("ecs_task_cpu must be a positive integer.")
-        if self.ecs_task_memory <= 0:
-            raise ValueError("ecs_task_memory must be a positive integer.")
+        if self.ecs_task_memory_gb <= 0:
+            raise ValueError("ecs_task_memory_gb must be a positive integer.")
         if not isinstance(self.ecs_subnets, list) or len(self.ecs_subnets) == 0:
             raise ValueError("ecs_subnets must be a non-empty list of subnet ids.")
         if not self.ecs_cluster:

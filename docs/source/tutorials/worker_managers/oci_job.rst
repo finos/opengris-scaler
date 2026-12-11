@@ -1,7 +1,7 @@
-OCI HPC Worker Manager
+OCI Job Worker Manager
 ======================
 
-The OCI HPC worker manager offloads task execution to `OCI Container Instances <https://www.oracle.com/cloud/compute/container-instances/>`_, running each Scaler task as a dedicated containerized job. Unlike the :doc:`OCI Raw worker manager <oci_raw>`, which launches long-running worker processes, the OCI HPC worker manager creates a new Container Instance for every task. Task payloads and results are relayed through OCI Object Storage. Use this worker manager when you need per-task isolation, access to high-memory or specialized hardware shapes, or want to burst large workloads to OCI.
+The OCI Job worker manager offloads task execution to `OCI Container Instances <https://www.oracle.com/cloud/compute/container-instances/>`_, running each Scaler task as a dedicated containerized job. Unlike the :doc:`OCI Instance worker manager <oci_instance>`, which launches long-running worker processes, the OCI Job worker manager creates a new Container Instance for every task. Task payloads and results are relayed through OCI Object Storage. Use this worker manager when you need per-task isolation, access to high-memory or specialized hardware shapes, or want to burst large workloads to OCI.
 
 Prerequisites
 -------------
@@ -72,10 +72,10 @@ Start all services:
          object_storage_address = "tcp://127.0.0.1:8517"
 
          [[worker_manager]]
-         type = "oci_hpc"
+         type = "oci_job"
          scheduler_address = "tcp://127.0.0.1:8516"
          object_storage_address = "tcp://127.0.0.1:8517"
-         worker_manager_id = "wm-oci-hpc"
+         worker_manager_id = "wm-oci-job"
          object_storage_namespace = "<tenancy-namespace>"
          object_storage_bucket = "scaler-tasks"
          oci_region = "us-ashburn-1"
@@ -83,7 +83,7 @@ Start all services:
          availability_domain = "AD-1"
          subnet_id = "ocid1.subnet.oc1..example"
          container_image = "us-ashburn-1.ocir.io/<namespace>/<repo>:latest"
-         base_concurrency = 100
+         max_concurrent_jobs = 100
          job_timeout_seconds = 3600
 
       Run command:
@@ -99,8 +99,8 @@ Start all services:
          scaler_object_storage_server tcp://127.0.0.1:8517
          scaler_scheduler tcp://0.0.0.0:8516 \
              --object-storage-address tcp://127.0.0.1:8517
-         scaler_worker_manager oci_hpc tcp://127.0.0.1:8516 \
-             --worker-manager-id wm-oci-hpc \
+         scaler_worker_manager oci_job tcp://127.0.0.1:8516 \
+             --worker-manager-id wm-oci-job \
              --object-storage-address tcp://127.0.0.1:8517 \
              --object-storage-namespace "<tenancy-namespace>" \
              --object-storage-bucket scaler-tasks \
@@ -109,7 +109,7 @@ Start all services:
              --availability-domain AD-1 \
              --subnet-id ocid1.subnet.oc1..example \
              --container-image us-ashburn-1.ocir.io/<namespace>/<repo>:latest \
-             --base-concurrency 100 \
+             --max-concurrent-jobs 100 \
              --job-timeout-seconds 3600
 
 .. code-block:: python
@@ -146,14 +146,14 @@ How It Works
 2. Each task is serialized with ``cloudpickle`` and uploaded to OCI Object Storage.
 3. A new Container Instance is created for each task. The job runner script inside the container fetches the payload from Object Storage, deserializes and executes the function, and writes the result back to Object Storage.
 4. The worker manager polls for container completion, fetches the result from Object Storage, and returns it to the scheduler.
-5. The worker manager keeps at most ``base_concurrency`` Container Instances running to prevent exceeding OCI service limits.
+5. The worker manager keeps at most ``max_concurrent_jobs`` Container Instances running to prevent exceeding OCI service limits.
 
 Container instances authenticate to Object Storage via OCI Resource Principals — the container does not need credentials embedded in the image.
 
 Configuration Reference
 ------------------------
 
-OCI HPC Parameters
+OCI Job Parameters
 ~~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the Scaler scheduler.
@@ -162,8 +162,8 @@ OCI HPC Parameters
 * ``--object-storage-namespace`` (required): OCI Object Storage tenancy namespace.
 * ``--object-storage-bucket`` (required): OCI Object Storage bucket name for task payloads and results.
 * ``--object-storage-prefix``: Key prefix for task objects (default: ``scaler-tasks``).
-* ``--base-concurrency`` (``-bc``): Maximum number of concurrently running container instances (default: ``100``).
-  The worker manager runs at most ``ceil(--max-task-concurrency / --base-concurrency)`` worker processes, each running up to ``--base-concurrency`` container instances.
+* ``--max-concurrent-jobs`` (``-mcj``): Maximum number of concurrently running container instances (default: ``100``).
+  The worker manager runs at most ``ceil(--max-task-concurrency / --max-concurrent-jobs)`` worker processes, each running up to ``--max-concurrent-jobs`` container instances.
 * ``--job-timeout-seconds``: Maximum runtime in seconds for a single container instance (default: ``3600``).
 
 Container Instance Config
@@ -229,7 +229,7 @@ Architecture
 .. code-block:: text
 
    ┌─────────┐     ┌───────────┐     ┌──────────────────────┐     ┌──────────────────────────┐
-   │  Client │────>│ Scheduler │────>│  OCI HPC WorkerProc  │────>│ OCI Container Instances  │
+   │  Client │────>│ Scheduler │────>│  OCI Job WorkerProc  │────>│ OCI Container Instances  │
    └─────────┘     └───────────┘     └──────────────────────┘     └────────────┬─────────────┘
                                                 │                               │
                                                 v                               v
@@ -247,7 +247,7 @@ Architecture
      - Submits tasks to the scheduler using the Scaler API
    * - **Scheduler**
      - Distributes tasks to available workers via ZMQ streaming
-   * - **OCI HPC WorkerProc**
+   * - **OCI Job WorkerProc**
      - Connects to the scheduler, receives tasks, submits them as Container Instance jobs, and returns results
    * - **Object Storage**
      - Relays task payloads (serialized with ``cloudpickle``) and results between the worker manager and container instances
@@ -275,7 +275,7 @@ Ensure your IAM user or Dynamic Group has ``manage container-instances`` and ``m
 The job runner uses OCI Resource Principals to access Object Storage. Ensure the container instance's compartment has a Dynamic Group policy that grants ``manage objects`` on the bucket. The provisioner sets this up automatically.
 
 **Jobs stuck in CREATING:**
-Check OCI service limits for Container Instances in your region and availability domain. If you have hit the limit, reduce ``base_concurrency`` or request a limit increase.
+Check OCI service limits for Container Instances in your region and availability domain. If you have hit the limit, reduce ``max_concurrent_jobs`` or request a limit increase.
 
 **Container image pull errors:**
 Ensure the OCIR repository is in the same region and that the container instance's subnet can reach the OCIR endpoint. For private repositories, ensure the OCIR pull secret is accessible.

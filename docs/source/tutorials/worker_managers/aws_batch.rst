@@ -1,9 +1,7 @@
-AWS HPC Batch Worker Manager
-============================
+AWS Batch Worker Manager
+========================
 
-The AWS HPC worker manager offloads task execution to `AWS Batch <https://aws.amazon.com/batch/>`_, running each Scaler task as a containerized job on managed EC2 compute. Use this worker manager when you need to burst workloads to the cloud, access specific hardware (GPUs, high memory), or run long-running jobs at scale.
-
-The worker manager is designed as an extensible HPC framework — AWS Batch is the currently supported backend.
+The AWS Batch worker manager offloads task execution to `AWS Batch <https://aws.amazon.com/batch/>`_, running each Scaler task as a containerized job on managed EC2 compute. Use this worker manager when you need to burst workloads to the cloud, access specific hardware (GPUs, high memory), or run long-running jobs at scale.
 
 Prerequisites
 -------------
@@ -23,7 +21,7 @@ Prerequisites
       docker build -t scaler-dev -f .devcontainer/Dockerfile .
       docker run -it --rm -v $(pwd):/workspace -w /workspace scaler-dev bash
 
-.. _aws_hpc_batch_quick_start:
+.. _aws_batch_quick_start:
 
 Quick Start
 -----------
@@ -96,8 +94,8 @@ The provisioner also builds and pushes the worker image from
 ``src/scaler/worker_manager/proxy/aws_batch/remote/Dockerfile``.
 The image must use the same Python version as the client and include ``cloudpickle`` and ``boto3``.
 The provisioner also creates required AWS resources and applies required IAM
-permissions. See :ref:`aws_hpc_required_resources` and
-:ref:`aws_hpc_required_iam_permissions`.
+permissions. See :ref:`aws_batch_required_resources` and
+:ref:`aws_batch_required_iam_permissions`.
 
 Start scheduler and worker manager from one TOML file (replace account ID):
 
@@ -112,7 +110,7 @@ Start scheduler and worker manager from one TOML file (replace account ID):
    object_storage_address = "tcp://127.0.0.1:2346"
 
    [[worker_manager]]
-   type = "aws_hpc"
+   type = "aws_batch"
    scheduler_address = "tcp://127.0.0.1:2345"
    object_storage_address = "tcp://127.0.0.1:2346"
    worker_manager_id = "wm-batch"
@@ -121,7 +119,7 @@ Start scheduler and worker manager from one TOML file (replace account ID):
    s3_bucket = "scaler-batch-123456789012-us-east-1"  # replace 123456789012 with your account ID
    aws_region = "us-east-1"
    max_concurrent_jobs = 100
-   job_timeout_minutes = 60
+   job_timeout_seconds = 3600
 
 .. code-block:: bash
 
@@ -280,12 +278,12 @@ Alternatively, start each process separately:
 
    scaler_object_storage_server tcp://127.0.0.1:2346 &
    scaler_scheduler tcp://0.0.0.0:2345 --object-storage-address tcp://127.0.0.1:2346 &
-   scaler_worker_manager aws_hpc tcp://127.0.0.1:2345 -wmi wm-batch \
+   scaler_worker_manager aws_batch tcp://127.0.0.1:2345 -wmi wm-batch \
        --job-queue "$SCALER_JOB_QUEUE" --job-definition "$SCALER_JOB_DEFINITION" \
        --s3-bucket "$SCALER_S3_BUCKET" --aws-region "$SCALER_AWS_REGION" &
 
 .. note::
-   The scheduler address must be reachable from the machine running the AWS HPC worker manager. Use ``0.0.0.0`` to bind to all interfaces, or your machine's public/private IP.
+   The scheduler address must be reachable from the machine running the AWS Batch worker manager. Use ``0.0.0.0`` to bind to all interfaces, or your machine's public/private IP.
 
 Step 4: Run Tests
 ~~~~~~~~~~~~~~~~~
@@ -336,8 +334,8 @@ The worker manager keeps at most ``--max-concurrent-jobs`` Batch jobs in flight 
 Configuration Reference
 ------------------------
 
-AWS HPC Parameters
-~~~~~~~~~~~~~~~~~~
+AWS Batch Parameters
+~~~~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the Scaler scheduler.
 * ``--worker-manager-id`` (``-wmi``, required): Unique identifier for this worker manager instance.
@@ -348,8 +346,7 @@ AWS HPC Parameters
 * ``--s3-prefix``: S3 key prefix (default: ``scaler-tasks``).
 * ``--max-concurrent-jobs`` (``-mcj``): Max concurrent Batch jobs (default: ``100``).
   The worker manager runs at most ``ceil(--max-task-concurrency / --max-concurrent-jobs)`` worker processes, each submitting up to ``--max-concurrent-jobs`` jobs.
-* ``--job-timeout-minutes``: Max job runtime in minutes (default: ``60``).
-* ``--backend`` (``-b``): HPC backend (default: ``batch``).
+* ``--job-timeout-seconds``: Max job runtime in seconds (default: ``3600``).
 * ``--name`` (``-n``): Custom name for the worker manager instance.
 
 Common Parameters
@@ -475,7 +472,7 @@ Your job definition image must have the same Python version as the client (requi
 **Timeout waiting for result:**
 Check the AWS Batch console for job status. Increase ``--max-concurrent-jobs`` if jobs are queued, or check compute environment capacity.
 
-.. _aws_hpc_required_resources:
+.. _aws_batch_required_resources:
 
 Required AWS Resources
 ----------------------
@@ -517,7 +514,7 @@ The provisioner creates these resources automatically:
      - ``/aws/batch/job``
      - Job logs (30-day retention)
 
-.. _aws_hpc_required_iam_permissions:
+.. _aws_batch_required_iam_permissions:
 
 Required AWS IAM Permissions
 ----------------------------

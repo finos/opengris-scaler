@@ -1,7 +1,7 @@
-AWS Raw ECS Worker Manager
-==========================
+AWS ECS Worker Manager
+======================
 
-The AWS Raw ECS worker manager provisions Scaler workers as `AWS Fargate <https://aws.amazon.com/fargate/>`_ tasks inside an `ECS <https://aws.amazon.com/ecs/>`_ cluster. Unlike the :doc:`AWS HPC Batch worker manager <aws_hpc_batch>`, which runs each Scaler *task* as a separate cloud job, the AWS Raw ECS worker manager launches full Scaler *worker processes* in Fargate containers. This means workers connect back to the scheduler and process tasks the same way local workers do, with the scheduler handling load balancing and scaling.
+The AWS ECS worker manager provisions Scaler workers as `AWS Fargate <https://aws.amazon.com/fargate/>`_ tasks inside an `ECS <https://aws.amazon.com/ecs/>`_ cluster. Unlike the :doc:`AWS Batch worker manager <aws_batch>`, which runs each Scaler *task* as a separate cloud job, the AWS ECS worker manager launches full Scaler *worker processes* in Fargate containers. This means workers connect back to the scheduler and process tasks the same way local workers do, with the scheduler handling load balancing and scaling.
 
 Prerequisites
 -------------
@@ -130,9 +130,9 @@ services:
          object_storage_address = "tcp://127.0.0.1:8517"
 
          [[worker_manager]]
-         type = "aws_raw_ecs"
+         type = "aws_ecs"
          scheduler_address = "tcp://127.0.0.1:8516"
-         worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
+         advertised_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          children_address = "tcp://0.0.0.0:8519"
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
@@ -141,7 +141,7 @@ services:
          aws_region = "us-east-1"
          max_task_concurrency = 4
          ecs_task_cpu = 4
-         ecs_task_memory = 30
+         ecs_task_memory_gb = 30
          python_version = "3.12"
          requirements_txt = """
          opengris-scaler
@@ -159,8 +159,8 @@ services:
 
          scaler_object_storage_server tcp://127.0.0.1:8517
          scaler_scheduler tcp://0.0.0.0:8516 --object-storage-address tcp://127.0.0.1:8517 --policy-content "allocate=even_load; scaling=vanilla"
-         scaler_worker_manager aws_raw_ecs tcp://127.0.0.1:8516 \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+         scaler_worker_manager aws_ecs tcp://127.0.0.1:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \
@@ -169,7 +169,7 @@ services:
              --aws-region us-east-1 \
              --max-task-concurrency 4 \
              --ecs-task-cpu 4 \
-             --ecs-task-memory 30 \
+             --ecs-task-memory-gb 30 \
              --python-version 3.12 \
              --requirements-txt "opengris-scaler"
 
@@ -218,10 +218,10 @@ The scheduler must be reachable from the Fargate tasks. Use your machine's publi
 
 
 .. important::
-   Fargate tasks must be able to reach the scheduler address and ``children_address`` over the network. Ensure your security group allows inbound TCP on port 8516 and on the ``children_address`` port from the Fargate subnet CIDR, and that ``worker_scheduler_address`` and ``advertised_children_address`` are addresses the tasks can reach.
+   Fargate tasks must be able to reach the scheduler address and ``children_address`` over the network. Ensure your security group allows inbound TCP on port 8516 and on the ``children_address`` port from the Fargate subnet CIDR, and that ``advertised_scheduler_address`` and ``advertised_children_address`` are addresses the tasks can reach.
 
-Step 3: Start the AWS Raw ECS Worker Manager
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Step 3: Start the AWS ECS Worker Manager
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. tabs::
 
@@ -231,9 +231,9 @@ Step 3: Start the AWS Raw ECS Worker Manager
          :caption: config.toml
 
          [[worker_manager]]
-         type = "aws_raw_ecs"
+         type = "aws_ecs"
          scheduler_address = "tcp://127.0.0.1:8516"
-         worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
+         advertised_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          children_address = "tcp://0.0.0.0:8519"
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
@@ -242,7 +242,7 @@ Step 3: Start the AWS Raw ECS Worker Manager
          aws_region = "us-east-1"
          max_task_concurrency = 4
          ecs_task_cpu = 4
-         ecs_task_memory = 30
+         ecs_task_memory_gb = 30
          python_version = "3.12"
          requirements_txt = """
          opengris-scaler
@@ -261,8 +261,8 @@ Step 3: Start the AWS Raw ECS Worker Manager
 
       .. code-block:: bash
 
-         scaler_worker_manager aws_raw_ecs tcp://127.0.0.1:8516 \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+         scaler_worker_manager aws_ecs tcp://127.0.0.1:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \
@@ -271,7 +271,7 @@ Step 3: Start the AWS Raw ECS Worker Manager
              --aws-region us-east-1 \
              --max-task-concurrency 4 \
              --ecs-task-cpu 4 \
-             --ecs-task-memory 30 \
+             --ecs-task-memory-gb 30 \
              --python-version 3.12 \
              --requirements-txt "opengris-scaler"
 
@@ -293,7 +293,7 @@ Step 4: Submit Tasks
 How It Works
 ------------
 
-1. The AWS Raw ECS worker manager connects to the Scaler scheduler and sends periodic heartbeats.
+1. The AWS ECS worker manager connects to the Scaler scheduler and sends periodic heartbeats.
 2. On each heartbeat, the scheduler responds with a ``setDesiredTaskConcurrency`` command declaring the target worker count per capability set.
 3. The worker manager converges by calling ``ecs:RunTask`` to launch Fargate tasks running the Scaler worker container when the target exceeds the current count, or by stopping Fargate tasks when the target is below it.
 4. Each Fargate task runs ``scaler_cluster`` inside the container, spawning one or more worker processes (controlled by ``--ecs-task-cpu``).
@@ -302,8 +302,8 @@ How It Works
 Configuration Reference
 ------------------------
 
-AWS Raw ECS Parameters
-~~~~~~~~~~~~~~~~~~~~~~~
+AWS ECS Parameters
+~~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the Scaler scheduler. Must be reachable from Fargate tasks.
 * ``--ecs-subnets`` (required): Comma-separated list of VPC subnet IDs for Fargate tasks.
@@ -314,7 +314,7 @@ AWS Raw ECS Parameters
 * ``--ecs-task-definition``: Task definition family name (default: ``scaler-task-definition``). Created automatically if missing.
 * ``--ecs-task-image``: Container image (default: ``public.ecr.aws/v4u8j8r6/scaler:latest``).
 * ``--ecs-task-cpu``: Number of vCPUs per Fargate task (default: ``4``). Also determines the number of worker processes per task.
-* ``--ecs-task-memory``: Memory per Fargate task in GB (default: ``30``).
+* ``--ecs-task-memory-gb``: Memory per Fargate task in GB (default: ``30``).
 * ``--python-version`` (``python_version``, required): Python version for the container (e.g. ``3.12``).
 * ``--requirements-txt`` (``requirements_txt``, required): Packages to install in the container at startup. Must include ``opengris-scaler``. Can be an inline newline-separated string or a path to a file.
 * ``--max-task-concurrency`` (``-mtc``): Maximum total number of workers across all Fargate tasks (default: local CPU count). The number of tasks launched is ``ceil(max_task_concurrency / ecs_task_cpu)``, so the actual worker count may exceed ``max_task_concurrency`` by up to ``ecs_task_cpu - 1`` due to rounding.

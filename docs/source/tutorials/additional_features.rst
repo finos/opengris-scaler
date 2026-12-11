@@ -70,7 +70,7 @@ Scaler Web GUI
 --------------
 
 Scaler also provides a browser-based monitoring dashboard through ``scaler_gui``.
-It subscribes to the scheduler monitor stream and serves a real-time web UI over HTTP.
+It subscribes to the scheduler monitor stream and serves a real-time web GUI over HTTP.
 
 Start the GUI by pointing it at the scheduler monitor address:
 
@@ -80,7 +80,7 @@ Start the GUI by pointing it at the scheduler monitor address:
 
 Open ``http://127.0.0.1:50001`` in your browser.
 
-What the Web GUI shows:
+What the web GUI shows:
 
 * **Overview**: scheduler metrics, worker manager summary with each manager's pending, active, draining and stopping units, and worker-level metrics (state/CPU/PSS/free/sent/queued/lag/ITL). Click a worker for its tasks, or a host for the workers on that host.
 * **Tasks**: one row per task, with its client, worker, status, duration, peak memory and capabilities. Click a column header to sort the whole retained list by it, a client, worker or status to show only the tasks sharing it, and a task ID for its trail.

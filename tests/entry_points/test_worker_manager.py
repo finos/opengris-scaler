@@ -170,13 +170,7 @@ class TestWorkerManagerSubcommands(unittest.TestCase):
 # Tests for the scaler_worker_manager subcommand interface
 # ---------------------------------------------------------------------------
 
-_NATIVE_BASE_ARGS = [
-    "scaler_worker_manager",
-    "baremetal_native",
-    "--worker-manager-id",
-    "wm-test",
-    "tcp://127.0.0.1:6378",
-]
+_NATIVE_BASE_ARGS = ["scaler_worker_manager", "native", "--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378"]
 
 
 class TestWorkerManagerConfigFields(unittest.TestCase):
@@ -217,7 +211,7 @@ class TestWorkerManagerConfigFields(unittest.TestCase):
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         section_data = {
-            "type": "baremetal_native",
+            "type": "native",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
             "logging_level": "DEBUG",
@@ -229,7 +223,7 @@ class TestWorkerManagerConfigFields(unittest.TestCase):
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         section_data = {
-            "type": "baremetal_native",
+            "type": "native",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
             "logging_level": "DEBUG",
@@ -327,7 +321,7 @@ _ORB_AWS_EC2_AUTO_ARGV = [
 ]
 
 
-_OCI_HPC_BASE_ARGV = [
+_OCI_JOB_BASE_ARGV = [
     "tcp://127.0.0.1:6378",
     "--worker-manager-id",
     "wm-test",
@@ -346,14 +340,14 @@ _OCI_HPC_BASE_ARGV = [
 ]
 
 
-class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
-    """Tests that OCIHPCWorkerManagerConfig correctly parses fields from CLI and TOML."""
+class TestOCIJobWorkerManagerConfig(unittest.TestCase):
+    """Tests that OCIJobWorkerManagerConfig correctly parses fields from CLI and TOML."""
 
     def test_required_fields_parsed(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
-        config = OCIHPCWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_OCI_HPC_BASE_ARGV)
-        self.assertIsInstance(config, OCIHPCWorkerManagerConfig)
+        config = OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_OCI_JOB_BASE_ARGV)
+        self.assertIsInstance(config, OCIJobWorkerManagerConfig)
         self.assertEqual(config.container_instance_config.compartment_id, "ocid1.compartment.oc1..example")
         self.assertEqual(config.container_instance_config.availability_domain, "AD-1")
         self.assertEqual(config.container_instance_config.subnet_id, "ocid1.subnet.oc1.phx.example")
@@ -363,33 +357,33 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
 
     def test_defaults(self) -> None:
         from scaler.config.common.oci_container_instance import DEFAULT_OCI_INSTANCE_SHAPE, DEFAULT_OCI_REGION
-        from scaler.config.section.oci_hpc_worker_manager import (
-            DEFAULT_OCI_HPC_JOB_TIMEOUT_SECONDS,
-            DEFAULT_OCI_HPC_MAX_CONCURRENT_JOBS,
+        from scaler.config.section.oci_job_worker_manager import (
+            DEFAULT_OCI_JOB_TIMEOUT_SECONDS,
+            DEFAULT_OCI_MAX_CONCURRENT_JOBS,
             DEFAULT_OCI_OBJECT_STORAGE_PREFIX,
-            OCIHPCWorkerManagerConfig,
+            OCIJobWorkerManagerConfig,
         )
         from scaler.config.types.oci_auth_type import OCIAuthType
 
-        config = OCIHPCWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_OCI_HPC_BASE_ARGV)
+        config = OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_OCI_JOB_BASE_ARGV)
         self.assertEqual(config.object_storage_prefix, DEFAULT_OCI_OBJECT_STORAGE_PREFIX)
         self.assertEqual(config.instance_ocpus, 1.0)
         self.assertEqual(config.instance_memory_gb, 6.0)
-        self.assertEqual(config.base_concurrency, DEFAULT_OCI_HPC_MAX_CONCURRENT_JOBS)
-        self.assertEqual(config.job_timeout_seconds, DEFAULT_OCI_HPC_JOB_TIMEOUT_SECONDS)
+        self.assertEqual(config.max_concurrent_jobs, DEFAULT_OCI_MAX_CONCURRENT_JOBS)
+        self.assertEqual(config.job_timeout_seconds, DEFAULT_OCI_JOB_TIMEOUT_SECONDS)
         self.assertEqual(config.container_instance_config.instance_shape, DEFAULT_OCI_INSTANCE_SHAPE)
         self.assertEqual(config.container_instance_config.oci_region, DEFAULT_OCI_REGION)
         self.assertEqual(config.container_instance_config.auth_type, OCIAuthType.config_file)
 
     def test_optional_cli_fields(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
-        config = OCIHPCWorkerManagerConfig.parse_with_section(
+        config = OCIJobWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager",
             {},
             argv=[
-                *_OCI_HPC_BASE_ARGV,
-                "--base-concurrency",
+                *_OCI_JOB_BASE_ARGV,
+                "--max-concurrent-jobs",
                 "10",
                 "--job-timeout-seconds",
                 "1200",
@@ -401,22 +395,22 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
                 "eu-frankfurt-1",
             ],
         )
-        self.assertEqual(config.base_concurrency, 10)
+        self.assertEqual(config.max_concurrent_jobs, 10)
         self.assertEqual(config.job_timeout_seconds, 1200)
         self.assertEqual(config.instance_ocpus, 2.0)
         self.assertEqual(config.instance_memory_gb, 12.0)
         self.assertEqual(config.container_instance_config.oci_region, "eu-frankfurt-1")
 
     def test_logging_level_from_cli(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
-        config = OCIHPCWorkerManagerConfig.parse_with_section(
-            "scaler_worker_manager", {}, argv=[*_OCI_HPC_BASE_ARGV, "--logging-level", "DEBUG"]
+        config = OCIJobWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=[*_OCI_JOB_BASE_ARGV, "--logging-level", "DEBUG"]
         )
         self.assertEqual(config.logging_config.level, "DEBUG")
 
     def test_missing_compartment_id_raises(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -434,10 +428,10 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
             "bucket",
         ]
         with self.assertRaises(SystemExit):
-            OCIHPCWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_object_storage_namespace_raises(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -455,10 +449,10 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
             "bucket",
         ]
         with self.assertRaises(SystemExit):
-            OCIHPCWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_object_storage_bucket_raises(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -476,29 +470,29 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
             "namespace",
         ]
         with self.assertRaises(SystemExit):
-            OCIHPCWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_invalid_instance_ocpus_raises(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         with self.assertRaises(ValueError):
-            OCIHPCWorkerManagerConfig.parse_with_section(
-                "scaler_worker_manager", {}, argv=[*_OCI_HPC_BASE_ARGV, "--instance-ocpus", "0"]
+            OCIJobWorkerManagerConfig.parse_with_section(
+                "scaler_worker_manager", {}, argv=[*_OCI_JOB_BASE_ARGV, "--instance-ocpus", "0"]
             )
 
-    def test_invalid_base_concurrency_raises(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+    def test_invalid_max_concurrent_jobs_raises(self) -> None:
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         with self.assertRaises(ValueError):
-            OCIHPCWorkerManagerConfig.parse_with_section(
-                "scaler_worker_manager", {}, argv=[*_OCI_HPC_BASE_ARGV, "--base-concurrency", "0"]
+            OCIJobWorkerManagerConfig.parse_with_section(
+                "scaler_worker_manager", {}, argv=[*_OCI_JOB_BASE_ARGV, "--max-concurrent-jobs", "0"]
             )
 
     def test_from_toml(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         section_data = {
-            "type": "oci_hpc",
+            "type": "oci_job",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
             "compartment_id": "ocid1.compartment.oc1..example",
@@ -507,18 +501,18 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
             "container_image": "phx.ocir.io/namespace/scaler:latest",
             "object_storage_namespace": "namespace",
             "object_storage_bucket": "bucket",
-            "base_concurrency": 20,
+            "max_concurrent_jobs": 20,
             "job_timeout_seconds": 900,
         }
-        config = OCIHPCWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
-        self.assertEqual(config.base_concurrency, 20)
+        config = OCIJobWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
+        self.assertEqual(config.max_concurrent_jobs, 20)
         self.assertEqual(config.job_timeout_seconds, 900)
 
     def test_cli_overrides_toml(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         section_data = {
-            "type": "oci_hpc",
+            "type": "oci_job",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
             "compartment_id": "ocid1.compartment.oc1..example",
@@ -527,15 +521,15 @@ class TestOCIHPCWorkerManagerConfig(unittest.TestCase):
             "container_image": "phx.ocir.io/namespace/scaler:latest",
             "object_storage_namespace": "namespace",
             "object_storage_bucket": "bucket",
-            "base_concurrency": 20,
+            "max_concurrent_jobs": 20,
         }
-        config = OCIHPCWorkerManagerConfig.parse_with_section(
-            "scaler_worker_manager", section_data, argv=["--base-concurrency", "5"]
+        config = OCIJobWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", section_data, argv=["--max-concurrent-jobs", "5"]
         )
-        self.assertEqual(config.base_concurrency, 5)
+        self.assertEqual(config.max_concurrent_jobs, 5)
 
 
-_OCI_RAW_BASE_ARGV = [
+_OCI_INSTANCE_BASE_ARGV = [
     "tcp://127.0.0.1:6378",
     "--worker-manager-id",
     "wm-test",
@@ -556,14 +550,16 @@ _OCI_RAW_BASE_ARGV = [
 ]
 
 
-class TestOCIRawWorkerManagerConfig(unittest.TestCase):
-    """Tests that OCIRawWorkerManagerConfig correctly parses fields from CLI and TOML."""
+class TestOCIInstanceWorkerManagerConfig(unittest.TestCase):
+    """Tests that OCIInstanceWorkerManagerConfig correctly parses fields from CLI and TOML."""
 
     def test_required_fields_parsed(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
-        config = OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_OCI_RAW_BASE_ARGV)
-        self.assertIsInstance(config, OCIRawWorkerManagerConfig)
+        config = OCIInstanceWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=_OCI_INSTANCE_BASE_ARGV
+        )
+        self.assertIsInstance(config, OCIInstanceWorkerManagerConfig)
         self.assertEqual(config.container_instance_config.compartment_id, "ocid1.compartment.oc1..example")
         self.assertEqual(config.container_instance_config.availability_domain, "AD-1")
         self.assertEqual(config.container_instance_config.subnet_id, "ocid1.subnet.oc1.phx.example")
@@ -573,10 +569,12 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
 
     def test_defaults(self) -> None:
         from scaler.config.common.oci_container_instance import DEFAULT_OCI_INSTANCE_SHAPE, DEFAULT_OCI_REGION
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
         from scaler.config.types.oci_auth_type import OCIAuthType
 
-        config = OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_OCI_RAW_BASE_ARGV)
+        config = OCIInstanceWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=_OCI_INSTANCE_BASE_ARGV
+        )
         self.assertEqual(config.instance_ocpus, 4.0)
         self.assertEqual(config.instance_memory_gb, 30.0)
         self.assertEqual(config.container_instance_config.instance_shape, DEFAULT_OCI_INSTANCE_SHAPE)
@@ -584,13 +582,13 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
         self.assertEqual(config.container_instance_config.auth_type, OCIAuthType.config_file)
 
     def test_optional_cli_fields(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
-        config = OCIRawWorkerManagerConfig.parse_with_section(
+        config = OCIInstanceWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager",
             {},
             argv=[
-                *_OCI_RAW_BASE_ARGV,
+                *_OCI_INSTANCE_BASE_ARGV,
                 "--instance-ocpus",
                 "8.0",
                 "--instance-memory-gb",
@@ -604,15 +602,15 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
         self.assertEqual(config.container_instance_config.oci_region, "eu-frankfurt-1")
 
     def test_logging_level_from_cli(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
-        config = OCIRawWorkerManagerConfig.parse_with_section(
-            "scaler_worker_manager", {}, argv=[*_OCI_RAW_BASE_ARGV, "--logging-level", "DEBUG"]
+        config = OCIInstanceWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=[*_OCI_INSTANCE_BASE_ARGV, "--logging-level", "DEBUG"]
         )
         self.assertEqual(config.logging_config.level, "DEBUG")
 
     def test_missing_compartment_id_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -630,10 +628,10 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "opengris-scaler>=1.26.6",
         ]
         with self.assertRaises(SystemExit):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_availability_domain_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -651,10 +649,10 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "opengris-scaler>=1.26.6",
         ]
         with self.assertRaises(SystemExit):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_subnet_id_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -672,10 +670,10 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "opengris-scaler>=1.26.6",
         ]
         with self.assertRaises(SystemExit):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_container_image_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -693,10 +691,10 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "opengris-scaler>=1.26.6",
         ]
         with self.assertRaises(SystemExit):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_python_version_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -714,17 +712,17 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "opengris-scaler>=1.26.6",
         ]
         with self.assertRaises(ValueError):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_children_address_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
-        argv = [arg for arg in _OCI_RAW_BASE_ARGV if arg not in ("--children-address", "tcp://203.0.113.10:6390")]
+        argv = [arg for arg in _OCI_INSTANCE_BASE_ARGV if arg not in ("--children-address", "tcp://203.0.113.10:6390")]
         with self.assertRaisesRegex(ValueError, "children_address"):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_requirements_txt_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         argv = [
             "tcp://127.0.0.1:6378",
@@ -742,21 +740,21 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "3.12",
         ]
         with self.assertRaises(ValueError):
-            OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+            OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_invalid_instance_ocpus_raises(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         with self.assertRaises(ValueError):
-            OCIRawWorkerManagerConfig.parse_with_section(
-                "scaler_worker_manager", {}, argv=[*_OCI_RAW_BASE_ARGV, "--instance-ocpus", "0"]
+            OCIInstanceWorkerManagerConfig.parse_with_section(
+                "scaler_worker_manager", {}, argv=[*_OCI_INSTANCE_BASE_ARGV, "--instance-ocpus", "0"]
             )
 
     def test_from_toml(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         section_data = {
-            "type": "oci_raw",
+            "type": "oci_instance",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
             "children_address": "tcp://203.0.113.10:6390",
@@ -769,15 +767,15 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "instance_ocpus": 8.0,
             "instance_memory_gb": 64.0,
         }
-        config = OCIRawWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
+        config = OCIInstanceWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
         self.assertEqual(config.instance_ocpus, 8.0)
         self.assertEqual(config.instance_memory_gb, 64.0)
 
     def test_cli_overrides_toml(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         section_data = {
-            "type": "oci_raw",
+            "type": "oci_instance",
             "scheduler_address": "tcp://127.0.0.1:6378",
             "worker_manager_id": "wm-test",
             "children_address": "tcp://203.0.113.10:6390",
@@ -789,18 +787,18 @@ class TestOCIRawWorkerManagerConfig(unittest.TestCase):
             "requirements_txt": "opengris-scaler>=1.26.6",
             "instance_ocpus": 8.0,
         }
-        config = OCIRawWorkerManagerConfig.parse_with_section(
+        config = OCIInstanceWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager", section_data, argv=["--instance-ocpus", "2.0"]
         )
         self.assertEqual(config.instance_ocpus, 2.0)
 
     @unittest.skipUnless(importlib.util.find_spec("oci") is not None, "oci SDK not installed")
-    def test_oci_raw_subcommand_dispatches_worker_manager(self) -> None:
+    def test_oci_instance_subcommand_dispatches_worker_manager(self) -> None:
         with (
-            patch("sys.argv", ["scaler_worker_manager", "oci_raw", *_OCI_RAW_BASE_ARGV]),
+            patch("sys.argv", ["scaler_worker_manager", "oci_instance", *_OCI_INSTANCE_BASE_ARGV]),
             patch("scaler.entry_points.worker_manager.bootstrap_process"),
             patch("scaler.entry_points.worker_manager.register_event_loop"),
-            patch("scaler.worker_manager.cloud.oci.worker_manager.OCIInstancesWorkerManager") as mock_mgr,
+            patch("scaler.worker_manager.cloud.oci.worker_manager.OCIInstanceWorkerManager") as mock_mgr,
         ):
             mock_mgr.return_value.run.return_value = None
             from scaler.entry_points.worker_manager import main
@@ -830,21 +828,21 @@ class TestECSWorkerManagerConfig(unittest.TestCase):
     """Tests that ECSWorkerManagerConfig takes its requirements the way the other cloud worker managers do."""
 
     def test_python_worker_environment_parsed(self) -> None:
-        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 
         config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
         self.assertEqual(config.python_worker_environment.python_version, "3.12")
         self.assertEqual(config.python_worker_environment.requirements_txt, "tomli\nopengris-scaler[otel]\n")
 
     def test_missing_requirements_txt_raises(self) -> None:
-        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 
         argv = _ECS_BASE_ARGV[: _ECS_BASE_ARGV.index("--requirements-txt")]
         with self.assertRaisesRegex(ValueError, "--requirements-txt"):
             ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
     def test_missing_python_version_raises(self) -> None:
-        from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 
         argv = [arg for arg in _ECS_BASE_ARGV if arg not in ("--python-version", "3.12")]
         with self.assertRaisesRegex(ValueError, "--python-version"):
@@ -1154,7 +1152,7 @@ class TestORBAWSEC2CreateUserData(unittest.TestCase):
         script = worker_manager._create_user_data(
             "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
         )
-        self.assertIn("scaler_worker_manager baremetal_native", script)
+        self.assertIn("scaler_worker_manager native", script)
 
     def test_child_manager_dials_this_manager_as_its_unit(self) -> None:
         worker_manager = self._make_worker_manager(image_id="ami-abc123")
@@ -1171,7 +1169,7 @@ class TestORBAWSEC2CreateUserData(unittest.TestCase):
         script = worker_manager._create_user_data(
             "unit-1", workers_per_instance=4, children_address=AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
         )
-        self.assertIn("scaler_worker_manager baremetal_native", script)
+        self.assertIn("scaler_worker_manager native", script)
 
 
 class TestWorkerManagerMain(unittest.TestCase):
@@ -1187,7 +1185,7 @@ worker_manager_id = "wm-sym"
 service_name = "svc"
 """
         with patch("builtins.open", mock_open(read_data=toml_content)):
-            with patch("sys.argv", ["scaler_worker_manager", "baremetal_native", "--config", "cfg.toml"]):
+            with patch("sys.argv", ["scaler_worker_manager", "native", "--config", "cfg.toml"]):
                 from scaler.entry_points.worker_manager import main
 
                 with self.assertRaises(SystemExit) as ctx:
@@ -1198,17 +1196,17 @@ service_name = "svc"
         """When config has two entries of the same type, exit with error."""
         toml_content = b"""
 [[worker_manager]]
-type = "baremetal_native"
+type = "native"
 scheduler_address = "tcp://127.0.0.1:6378"
 worker_manager_id = "wm-1"
 
 [[worker_manager]]
-type = "baremetal_native"
+type = "native"
 scheduler_address = "tcp://127.0.0.1:6378"
 worker_manager_id = "wm-2"
 """
         with patch("builtins.open", mock_open(read_data=toml_content)):
-            with patch("sys.argv", ["scaler_worker_manager", "baremetal_native", "--config", "cfg.toml"]):
+            with patch("sys.argv", ["scaler_worker_manager", "native", "--config", "cfg.toml"]):
                 from scaler.entry_points.worker_manager import main
 
                 with self.assertRaises(SystemExit) as ctx:
@@ -1226,7 +1224,7 @@ worker_manager_id = "wm-2"
 
     def test_type_is_the_first_argument(self) -> None:
         """A type name given as the value of an option before the type does not choose the type."""
-        argv = ["scaler_worker_manager", "--worker-manager-id", "symphony", "baremetal_native", "tcp://127.0.0.1:6378"]
+        argv = ["scaler_worker_manager", "--worker-manager-id", "symphony", "native", "tcp://127.0.0.1:6378"]
         with (
             patch("sys.argv", argv),
             patch("scaler.entry_points.worker_manager.bootstrap_process") as mock_bootstrap,
@@ -1243,7 +1241,7 @@ worker_manager_id = "wm-2"
     def test_unknown_keys_are_named(self) -> None:
         toml_content = b"""
 [[worker_manager]]
-type = "baremetal_native"
+type = "native"
 scheduler_address = "tcp://127.0.0.1:6378"
 worker_manager_id = "wm"
 max_task_concurency = 1
@@ -1254,7 +1252,7 @@ unknown_to_the_native_worker_manager = 1
 """
         with (
             patch("builtins.open", mock_open(read_data=toml_content)),
-            patch("sys.argv", ["scaler_worker_manager", "baremetal_native", "--config", "cfg.toml"]),
+            patch("sys.argv", ["scaler_worker_manager", "native", "--config", "cfg.toml"]),
             patch("scaler.entry_points.worker_manager.bootstrap_process"),
             patch("scaler.entry_points.worker_manager.register_event_loop"),
             patch("scaler.worker_manager.native.worker_manager.NativeWorkerManager"),
@@ -1287,12 +1285,12 @@ unknown_to_the_native_worker_manager = 1
         self.assertEqual(str(config.worker_manager_config.children_address), children_address)
 
     @unittest.skipUnless(importlib.util.find_spec("oci") is not None, "oci SDK not installed")
-    def test_oci_hpc_subcommand_dispatches_worker_manager(self) -> None:
+    def test_oci_job_subcommand_dispatches_worker_manager(self) -> None:
         with (
-            patch("sys.argv", ["scaler_worker_manager", "oci_hpc", *_OCI_HPC_BASE_ARGV]),
+            patch("sys.argv", ["scaler_worker_manager", "oci_job", *_OCI_JOB_BASE_ARGV]),
             patch("scaler.entry_points.worker_manager.bootstrap_process"),
             patch("scaler.entry_points.worker_manager.register_event_loop"),
-            patch("scaler.worker_manager.proxy.oci.worker_manager.OCIJobsWorkerManager") as mock_mgr,
+            patch("scaler.worker_manager.proxy.oci.worker_manager.OCIJobWorkerManager") as mock_mgr,
         ):
             mock_mgr.return_value.run.return_value = None
             from scaler.entry_points.worker_manager import main
@@ -1304,7 +1302,7 @@ unknown_to_the_native_worker_manager = 1
 
 
 class TestWorkerSchedulerAddress(unittest.TestCase):
-    """Tests for WorkerManagerConfig.worker_scheduler_address and effective_worker_scheduler_address."""
+    """Tests for WorkerManagerConfig.advertised_scheduler_address and effective_advertised_scheduler_address."""
 
     def test_effective_address_falls_back_to_scheduler_address(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -1312,13 +1310,13 @@ class TestWorkerSchedulerAddress(unittest.TestCase):
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager", {}, argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378"]
         )
-        self.assertIsNone(config.worker_manager_config.worker_scheduler_address)
+        self.assertIsNone(config.worker_manager_config.advertised_scheduler_address)
         self.assertEqual(
-            config.worker_manager_config.effective_worker_scheduler_address,
+            config.worker_manager_config.effective_advertised_scheduler_address,
             config.worker_manager_config.scheduler_address,
         )
 
-    def test_worker_scheduler_address_from_cli(self) -> None:
+    def test_advertised_scheduler_address_from_cli(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         config = NativeWorkerManagerConfig.parse_with_section(
@@ -1328,51 +1326,51 @@ class TestWorkerSchedulerAddress(unittest.TestCase):
                 "--worker-manager-id",
                 "wm-test",
                 "tcp://127.0.0.1:6378",
-                "--worker-scheduler-address",
+                "--advertised-scheduler-address",
                 "tcp://203.0.113.5:6378",
             ],
         )
-        self.assertIsNotNone(config.worker_manager_config.worker_scheduler_address)
+        self.assertIsNotNone(config.worker_manager_config.advertised_scheduler_address)
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )
         self.assertEqual(repr(config.worker_manager_config.scheduler_address), "tcp://127.0.0.1:6378")
 
-    def test_worker_scheduler_address_short_flag(self) -> None:
+    def test_advertised_scheduler_address_short_flag(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager",
             {},
-            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-wsa", "tcp://203.0.113.5:6378"],
+            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-asa", "tcp://203.0.113.5:6378"],
         )
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )
 
-    def test_worker_scheduler_address_port_zero_takes_the_scheduler_port(self) -> None:
-        """A worker scheduler address naming port 0 keeps its host and takes the scheduler address's port."""
+    def test_advertised_scheduler_address_port_zero_takes_the_scheduler_port(self) -> None:
+        """An advertised scheduler address naming port 0 keeps its host and takes the scheduler address's port."""
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager",
             {},
-            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-wsa", "tcp://203.0.113.5:0"],
+            argv=["--worker-manager-id", "wm-test", "tcp://127.0.0.1:6378", "-asa", "tcp://203.0.113.5:0"],
         )
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )
 
-    def test_worker_scheduler_address_from_toml(self) -> None:
+    def test_advertised_scheduler_address_from_toml(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 
         section_data = {
-            "type": "baremetal_native",
+            "type": "native",
             "scheduler_address": "tcp://127.0.0.1:6378",
-            "worker_scheduler_address": "tcp://203.0.113.5:6378",
+            "advertised_scheduler_address": "tcp://203.0.113.5:6378",
             "worker_manager_id": "wm-test",
         }
         config = NativeWorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
         self.assertEqual(
-            repr(config.worker_manager_config.effective_worker_scheduler_address), "tcp://203.0.113.5:6378"
+            repr(config.worker_manager_config.effective_advertised_scheduler_address), "tcp://203.0.113.5:6378"
         )

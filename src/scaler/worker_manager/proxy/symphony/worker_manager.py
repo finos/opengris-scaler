@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class SymphonyWorkerProvisioner(UnitProvisioner):
     def __init__(self, config: SymphonyWorkerManagerConfig, children_address: AddressConfig) -> None:
         self._children_address = children_address
-        self._worker_scheduler_address = config.worker_manager_config.effective_worker_scheduler_address
+        self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._object_storage_address = config.worker_manager_config.object_storage_address
         self._service_name = config.service_name
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
@@ -33,7 +33,7 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         worker = create_symphony_worker(
-            address=self._worker_scheduler_address,
+            address=self._advertised_scheduler_address,
             object_storage_address=self._object_storage_address,
             service_name=self._service_name,
             capabilities=self._capabilities,

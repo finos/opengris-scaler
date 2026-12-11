@@ -1,7 +1,7 @@
 import logging
 import math
 
-from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig, AWSHPCBackend
+from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
@@ -29,7 +29,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         config = self._config
         worker = create_aws_batch_worker(
             name=config.name,
-            address=config.worker_manager_config.effective_worker_scheduler_address,
+            address=config.worker_manager_config.effective_advertised_scheduler_address,
             object_storage_address=config.worker_manager_config.object_storage_address,
             job_queue=config.job_queue,
             job_definition=config.job_definition,
@@ -43,7 +43,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
             task_queue_size=config.worker_config.per_worker_task_queue_size,
             io_threads=config.worker_config.io_threads,
             event_loop=config.worker_config.event_loop,
-            job_timeout_seconds=config.job_timeout_minutes * 60,
+            job_timeout_seconds=config.job_timeout_seconds,
             worker_manager_id=config.worker_manager_config.worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,
@@ -76,14 +76,12 @@ class AWSBatchWorkerManager:
 
     def run(self) -> None:
         config = self._config
-        logger.info(f"Starting AWS Batch Worker Manager (backend: {config.backend.name})")
-        if config.backend != AWSHPCBackend.batch:
-            raise NotImplementedError(f"backend {config.backend.name!r} is not yet implemented")
+        logger.info("Starting AWS Batch Worker Manager")
 
         mtc = config.worker_manager_config.max_task_concurrency
         max_units = math.ceil(mtc / config.max_concurrent_jobs) if mtc != -1 else -1
         runner = WorkerManagerRunner(
-            name="worker_manager_aws_hpc",
+            name="worker_manager_aws_batch",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             capabilities=config.worker_config.per_worker_capabilities.capabilities,
