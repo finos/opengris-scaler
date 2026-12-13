@@ -35,7 +35,7 @@ uvloop = [
     "uvloop; platform_system != 'Windows'",
 ]
 graphblas = [
-    "python-graphblas==2025.2.0",
+    "python-graphblas==2026.11.0",
     "numpy==2.2.6",
 ]
 aws = [
