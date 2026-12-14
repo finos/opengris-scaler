@@ -118,14 +118,22 @@ class UnitController(Looper, Reporter):
     def on_unit_hello(self, unit_id: str) -> HelloAnswer:
         """Admit a created unit, and refuse one that must not serve."""
         unit = self._units.get(unit_id)
-        if unit is None or unit.state not in (UnitState.creating, UnitState.pending, UnitState.active):
+        if unit is None:
             return HelloAnswer.refuse
-        if unit.state == UnitState.creating:
-            return HelloAnswer.ask_again
-        if unit.state == UnitState.pending:
-            logger.info(f"unit {unit_id!r} is active")
-            self._set_state(unit, UnitState.active)
-        return HelloAnswer.admit  # also for a repeat hello from an active unit
+
+        match unit.state:
+            case UnitState.creating:
+                return HelloAnswer.ask_again
+            case UnitState.pending:
+                logger.info(f"unit {unit_id!r} is active")
+                self._set_state(unit, UnitState.active)
+                return HelloAnswer.admit
+            case UnitState.active:
+                return HelloAnswer.admit  # a repeat hello
+            case UnitState.abandoned | UnitState.draining | UnitState.stopping | UnitState.destroying:
+                return HelloAnswer.refuse
+            case _:
+                assert_never(unit.state)
 
     def on_unit_disconnect(self, unit_id: str) -> None:
         """The unit is about to exit: destroy what it runs on now. A unit that still serves is lost."""
