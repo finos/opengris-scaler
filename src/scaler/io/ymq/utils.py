@@ -1,7 +1,7 @@
 import asyncio
 import concurrent.futures
 import logging
-from typing import Any, Awaitable, Callable, Concatenate, Optional, ParamSpec, TypeVar, Union
+from typing import Any, Callable, Concatenate, Optional, ParamSpec, TypeVar, Union
 
 from scaler.config.common.security import SecurityConfig
 from scaler.io.ymq import (
@@ -17,9 +17,10 @@ P = ParamSpec("P")
 T = TypeVar("T")
 
 
-async def call_async(
+def call_async(
     func: Callable[Concatenate[Callable[[Union[T, BaseException]], None], P], None], *args: P.args, **kwargs: P.kwargs
-) -> T:
+) -> asyncio.Future[T]:
+    """Calls ``func`` now and returns a future for the result its callback delivers."""
     loop = asyncio.get_running_loop()
     future = loop.create_future()
 
@@ -33,7 +34,7 @@ async def call_async(
             loop.call_soon_threadsafe(_safe_set_result, future, result)
 
     func(callback, *args, **kwargs)
-    return await future
+    return future
 
 
 def call_sync(
@@ -58,24 +59,21 @@ def call_sync(
 
 
 def run_detached(
-    awaitable: Awaitable[T], description: str, on_done_callback: Optional[Callable[[asyncio.Task[T]], None]] = None
-) -> asyncio.Task[T]:
-    """Schedule an awaitable on the running event loop without waiting for its completion.
+    future: asyncio.Future[T], description: str, on_done_callback: Optional[Callable[[asyncio.Future[T]], None]] = None
+) -> asyncio.Future[T]:
+    """Let an operation already started finish without waiting for its completion.
 
     This turns an otherwise blocking asyncio operation into a fire-and-forget one.
 
     Failures are logged instead of being propagated, as the caller does not wait for the result.
 
-    If provided, `on_done_callback` is called with the completed task once it finishes, including
-    when it is cancelled. It is typically used to remove the task from the caller's pending set.
+    If provided, `on_done_callback` is called with the completed future once it finishes, including
+    when it is cancelled. It is typically used to remove the future from the caller's pending set.
 
-    The returned task must be kept referenced by the caller until completion, as asyncio only keeps weak references to
-    running tasks. Callers are also responsible for cancelling it on teardown.
+    Callers are responsible for cancelling the returned future on teardown.
     """
 
-    task = asyncio.ensure_future(awaitable)
-
-    def on_done(completed: asyncio.Task[T]) -> None:
+    def on_done(completed: asyncio.Future[T]) -> None:
         if on_done_callback is not None:
             on_done_callback(completed)
 
@@ -97,9 +95,9 @@ def run_detached(
             # Anything that is not a peer going away is a bug, and must not be invisible at default levels.
             logger.warning(f"{description}: detached operation failed: {exception!r}", exc_info=exception)
 
-    task.add_done_callback(on_done)
+    future.add_done_callback(on_done)
 
-    return task
+    return future
 
 
 def _safe_set_result(future: asyncio.Future[T], result: T) -> None:

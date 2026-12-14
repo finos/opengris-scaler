@@ -6,10 +6,8 @@ import tblib.pickling_support
 
 # from scaler.utility.logging.utility import setup_logger
 from scaler.config.common.security import SecurityConfig
-from scaler.config.defaults import DEFAULT_PROCESSOR_KILL_DELAY_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder, AsyncConnector, AsyncObjectStorageConnector
-from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError
 from scaler.protocol.capnp import (
     ObjectInstruction,
     ObjectMetadata,
@@ -380,15 +378,8 @@ class VanillaProcessorManager(ProcessorManager):
         logger.info(f"{self._identity!r}: stop Processor[{processor_pid}], reason: {reason}")
 
     async def __stop_processor(self, holder: ProcessorHolder) -> None:
-        try:
-            # bounded: YMQ holds a send to a reset connection until a reconnect a dead processor never makes
-            await asyncio.wait_for(
-                self._binder_internal.send(holder.processor_id(), ProcessorStop(), detached=False),
-                DEFAULT_PROCESSOR_KILL_DELAY_SECONDS,
-            )
-        except (ConnectorSocketClosedByRemoteEndError, TimeoutError):
-            pass  # the processor already left or cannot be reached; join_or_kill() reaps or kills it
-
+        # detached: a processor that already left never takes the send; join_or_kill() reaps or kills it
+        await self._binder_internal.send(holder.processor_id(), ProcessorStop(), detached=True)
         holder.join_or_kill()
 
     async def __restart_current_processor(self, reason: str) -> None:

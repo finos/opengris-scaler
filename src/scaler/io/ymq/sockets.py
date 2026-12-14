@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Callable, Optional, Union
 
 from scaler.io.ymq import _ymq
@@ -24,8 +25,8 @@ class BinderSocket:
     ) -> _ymq.Address:
         return call_sync(self._base.bind_to, timeout, address, tls_config)
 
-    async def send_message(self, remote_identity: str, message_payload: _ymq.Bytes) -> None:
-        await call_async(self._base.send_message, remote_identity, message_payload)
+    def send_message(self, remote_identity: str, message_payload: _ymq.Bytes) -> asyncio.Future[None]:
+        return call_async(self._base.send_message, remote_identity, message_payload)
 
     def send_message_sync(
         self, remote_identity: str, message_payload: _ymq.Bytes, /, timeout: Optional[float] = None
@@ -115,8 +116,8 @@ class ConnectorSocket:
     def identity(self) -> str:
         return self._base.identity
 
-    async def send_message(self, message_payload: _ymq.Bytes) -> None:
-        await call_async(self._base.send_message, message_payload)
+    def send_message(self, message_payload: _ymq.Bytes) -> asyncio.Future[None]:
+        return call_async(self._base.send_message, message_payload)
 
     def send_message_sync(self, message_payload: _ymq.Bytes, /, timeout: Optional[float] = None) -> None:
         call_sync(self._base.send_message, timeout, message_payload)
