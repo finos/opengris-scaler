@@ -1,14 +1,19 @@
 import asyncio
 import unittest
+from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
 
 from opentelemetry.context import Context
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from typing_extensions import override
 
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType, TaskResult, TaskResultType
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
 from scaler.utility.telemetry import empty_trace_context
+from scaler.worker.agent import task_manager as task_manager_module
 from scaler.worker.agent.task_manager import VanillaTaskManager, _TaskState, _TaskTable
 
 NEXT_TIMEOUT_SECONDS = 1
@@ -90,6 +95,29 @@ class TestTaskTable(unittest.IsolatedAsyncioTestCase):
 
 
 class TestVanillaTaskManager(unittest.IsolatedAsyncioTestCase):
+    async def test_a_task_off_its_processor_marks_it_on_its_span_before_its_result(self) -> None:
+        """The worker task span shows when the task left its processor, apart from when its result was sent."""
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        patcher = mock.patch.object(task_manager_module, "tracer", provider.get_tracer(__name__))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        processor_manager = AsyncMock()
+        processor_manager.current_task = MagicMock(return_value=None)
+        task_manager = VanillaTaskManager(on_drained=MagicMock())
+        task_manager.register(AsyncMock(), processor_manager)
+
+        task = _task("ending", LOW_PRIORITY)
+        await task_manager.on_task_new(task)
+        task_manager.on_task_ending(task.taskId)
+        await task_manager.on_task_result(
+            TaskResult(taskId=task.taskId, resultType=TaskResultType.failed, metadata=b"", results=[])
+        )
+
+        (worker_task,) = [span for span in exporter.get_finished_spans() if span.name == "scaler.worker.task"]
+        self.assertEqual([event.name for event in worker_task.events], ["ending", "failed"])
+
     async def test_a_forced_cancel_of_an_ending_task_fails_and_its_result_is_sent(self) -> None:
         """An ending task's result is already on its way: a forced cancel fails, like the proxy's REPORTING state."""
         connector_external = AsyncMock()

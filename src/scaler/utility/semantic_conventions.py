@@ -38,6 +38,7 @@ WORKER_START_SPAN = "scaler.worker.start"
 # events on the worker task span; the scheduler task span names its events after the task event classes
 WORKER_TASK_SUSPENDED_EVENT = "suspended"
 WORKER_TASK_CANCELED_EVENT = "canceled"
+WORKER_TASK_ENDING_EVENT = "ending"  # off its processor, which finished or died, before its result is sent
 WORKER_EXITED_EVENT = "worker_exited"  # the worker left holding the task
 SCHEDULER_EXITED_EVENT = "scheduler_exited"  # the scheduler stopped holding the task
 

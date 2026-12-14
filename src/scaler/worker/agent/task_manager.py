@@ -18,6 +18,7 @@ from scaler.utility.semantic_conventions import (
     WORKER_EXITED_EVENT,
     WORKER_QUEUED_SPAN,
     WORKER_TASK_CANCELED_EVENT,
+    WORKER_TASK_ENDING_EVENT,
     WORKER_TASK_SPAN,
     WORKER_TASK_SUSPENDED_EVENT,
 )
@@ -197,6 +198,7 @@ class VanillaTaskManager(Looper, TaskManager):
         entry = self._tasks.get(task_id)
         assert entry is not None, f"ending a task this worker does not hold: {task_id!r}"
         self._tasks.set_state(entry, _TaskState.ENDING)
+        trace.get_current_span(entry.context).add_event(WORKER_TASK_ENDING_EVENT)
 
     async def on_task_result(self, result: TaskResult) -> None:
         # A task off the current processor, finished or dead, is set ENDING first: the entry is running or ending.

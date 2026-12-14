@@ -158,6 +158,7 @@ Each task is one trace:
 
 - A task requeued after its worker died or a balance cancel gets another ``scaler.scheduler.queued`` span, and a suspended task another ``scaler.worker.queued`` span.
 - A worker that exits holding a task ends its ``scaler.worker.task`` span with an error status and a ``worker_exited`` event.
+- A task whose processor died, or finished it while suspended, gets an ``ending`` event on ``scaler.worker.task`` when the worker takes it off that processor, before the worker sends its result.
 - A scheduler that exits holding a task ends its ``scaler.scheduler.task`` span with an error status and a ``scheduler_exited`` event.
 - The client does not install the SDK: ``scaler.client.task`` records only when the calling application configured OpenTelemetry, and joins the caller's trace.
 - ``scaler.client.task`` ends when the client receives the result, failure, or cancel confirmation, before a delayed future fetches the result object, and with an error status when the task failed.
