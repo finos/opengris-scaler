@@ -89,9 +89,14 @@ def _live_children(pid: int) -> List[psutil.Process]:
 
 def _is_live(process: psutil.Process) -> bool:
     try:
-        return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
+        if process.status() == psutil.STATUS_ZOMBIE:  # before wait(), which would reap a child of this process
+            return False
+        process.wait(timeout=0)  # returns once exited: Windows can list an exited process, and status() has no zombie
+    except psutil.TimeoutExpired:
+        return True
     except psutil.NoSuchProcess:
-        return False
+        pass
+    return False
 
 
 def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
@@ -174,10 +179,17 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             combo.shutdown()
 
 
-@unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
 class TestLiveChildren(unittest.TestCase):
+    def test_a_running_child_is_live(self) -> None:
+        """A child that has not exited counts as live."""
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(child.communicate, b"\n")
+
+        self.assertIn(child.pid, [process.pid for process in _live_children(os.getpid())])
+
+    @unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
     def test_an_exited_child_still_listed_is_not_live(self) -> None:
-        """A child that exited but stays listed, as a zombie here or briefly on Windows, does not count as live."""
+        """A child that exited but stays listed as a zombie does not count as live."""
         child = subprocess.Popen([sys.executable, "-c", "pass"])
         self.addCleanup(child.wait)
         process = psutil.Process(child.pid)
