@@ -41,6 +41,10 @@ WORKER_TASK_CANCELED_EVENT = "canceled"
 WORKER_EXITED_EVENT = "worker_exited"  # the worker left holding the task
 SCHEDULER_EXITED_EVENT = "scheduler_exited"  # the scheduler stopped holding the task
 
+# events on the worker start span: the worker manager's answer to the unit's hello
+WORKER_ADMITTED_EVENT = "admitted"
+WORKER_REFUSED_EVENT = "refused"
+
 # log records carry the event name in this attribute
 EVENT_NAME_ATTRIBUTE = "event.name"
 WORKER_CONNECTED_EVENT = "scaler.worker.connected"

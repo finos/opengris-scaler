@@ -189,7 +189,9 @@ A worker manager reconciles its units toward the desired task concurrency on its
 
 - ``scaler.scheduler.scaling_decision`` carries ``scaler.worker_manager.id``, ``scaler.worker_manager.desired_task_concurrency``, and ``scaler.worker_manager.previous_task_concurrency``.
 - ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised or the unit stopped before its admission.
-- ``scaler.worker.start`` ends with an error status when the worker exits before it reaches the scheduler.
+- ``scaler.worker.start`` carries an ``admitted`` event when its worker manager admits the unit.
+- A unit its worker manager refuses ends ``scaler.worker.start`` with a ``refused`` event and no error status.
+- ``scaler.worker.start`` ends with an error status when the worker exits before it reaches the scheduler for any other reason.
 - A ``create_unit`` links to the ``scaling_decision`` that last changed the desired concurrency, including a create that replaces a lost unit hours later.
 - A cloud worker manager starts each unit with ``TRACEPARENT`` set to the ``create_unit`` span that started it, and the unit's manager links its own ``create_unit`` spans to it.
 - A cloud unit's ``create_unit`` span covers its cloud API calls and its boot, and ends when its manager is admitted, before that manager creates its worker.

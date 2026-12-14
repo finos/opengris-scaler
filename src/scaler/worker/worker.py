@@ -43,8 +43,10 @@ from scaler.utility.identifiers import ProcessorID, WorkerID, WorkerManagerID
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.semantic_conventions import (
     UNIT_ID_ATTRIBUTE,
+    WORKER_ADMITTED_EVENT,
     WORKER_ID_ATTRIBUTE,
     WORKER_MANAGER_ID_ATTRIBUTE,
+    WORKER_REFUSED_EVENT,
     WORKER_START_SPAN,
 )
 from scaler.utility.signal_handler import install_async_shutdown_handler
@@ -353,11 +355,16 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         if isinstance(message, UnitAdmit):
             self._manager_timeout_manager.update_last_seen_time()
+            if not self._admitted.is_set() and self._start_span is not None:
+                self._start_span.add_event(WORKER_ADMITTED_EVENT)
             self._admitted.set()
             return
 
         if isinstance(message, UnitShutdown) and not self._admitted.is_set():
             logger.info(f"{self.identity!r}: the worker manager refused this unit, quitting")
+            if self._start_span is not None:
+                self._start_span.add_event(WORKER_REFUSED_EVENT)
+            self.__end_start_span(StatusCode.UNSET)  # the manager's decision, not a fault
             self._task.cancel()
             return
 

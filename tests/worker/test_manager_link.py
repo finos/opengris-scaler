@@ -227,6 +227,51 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             manager.destroy()
             combo.shutdown()
 
+    async def test_an_admitted_worker_records_its_admission_on_its_start_span(self) -> None:
+        """The start span of an admitted worker carries an admitted event, and ends OK once it reaches the scheduler."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
+            worker = _worker(combo, manager, telemetry_relay=True)
+            worker.start()
+        manager.worker_pid = worker.pid
+        try:
+            start = await _wait_for_relayed_span(manager, "scaler.worker.start")
+            self.assertEqual(start.status.code, Status.STATUS_CODE_OK)
+            self.assertEqual([event.name for event in start.events], ["admitted"])
+        finally:
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    async def test_a_refused_worker_ends_its_start_span_without_an_error(self) -> None:
+        """A refusal is the manager's decision, not a fault: the start span carries a refused event and no error."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT), refuse=True)
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
+            worker = _worker(combo, manager, telemetry_relay=True)
+            worker.start()
+        manager.worker_pid = worker.pid
+        try:
+            start = await _wait_for_relayed_span(manager, "scaler.worker.start")
+            self.assertEqual(start.status.code, Status.STATUS_CODE_UNSET)
+            self.assertEqual([event.name for event in start.events], ["refused"])
+        finally:
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
     async def test_a_refused_worker_quits_without_serving(self) -> None:
         """A worker the manager refuses at its hello sends no heartbeat, so it never dials the scheduler."""
         combo = SchedulerClusterCombo(n_workers=0)
