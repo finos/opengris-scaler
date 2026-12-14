@@ -77,7 +77,7 @@ class TestBalance(unittest.TestCase):
 
         futures = [client.submit(sleep_and_return_pid, 10) for _ in range(N_TASKS)]
 
-        time.sleep(3)
+        wait_until_a_worker_holds_tasks(combo.monitor_address, N_TASKS, CLUSTER_READY_TIMEOUT_SECONDS)
 
         base_config = combo._worker_manager.config
         new_manager = NativeWorkerManager(
