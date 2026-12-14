@@ -3,6 +3,7 @@ import logging
 import multiprocessing
 import os
 import random
+import signal
 import sys
 import tempfile
 import time
@@ -261,6 +262,20 @@ class TestClient(unittest.TestCase):
         with Client(self.address) as client:
             with self.assertRaises(ProcessorDiedError):
                 client.submit(func).result()
+
+    def test_processor_terminated(self) -> None:
+        """A processor sent SIGTERM mid-task exits and fails its task, instead of running on cut off from the agent."""
+        # Longer than the result timeout: a processor that survives SIGTERM still runs the task when the wait ends.
+        TASK_SECONDS = 60
+        RESULT_TIMEOUT_SECONDS = 10
+
+        def func() -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(TASK_SECONDS)
+
+        with Client(self.address) as client:
+            with self.assertRaises(ProcessorDiedError):
+                client.submit(func).result(timeout=RESULT_TIMEOUT_SECONDS)
 
     def test_non_hashable_client(self) -> None:
         def func(a: List[int]) -> List[int]:
