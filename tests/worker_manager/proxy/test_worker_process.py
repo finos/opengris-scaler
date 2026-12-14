@@ -16,6 +16,8 @@ from scaler.protocol.capnp import (
     Task,
     TaskCancel,
     TelemetryBatch,
+    UnitAdmit,
+    UnitHello,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
     WorkerHeartbeatEcho,
@@ -85,6 +87,8 @@ class _FakeManager:
     async def _on_receive(self, source: bytes, message: BaseMessage) -> None:
         if isinstance(message, TelemetryBatch):
             self.relayed.append(message)
+        elif isinstance(message, UnitHello):
+            await self._binder.send(source, UnitAdmit(), detached=True)
         elif isinstance(message, WorkerHeartbeat):
             await self._binder.send(source, WorkerHeartbeatEcho(), detached=True)
             self.heartbeat.set()

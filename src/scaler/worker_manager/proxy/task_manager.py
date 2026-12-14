@@ -78,6 +78,9 @@ class TaskManager(Looper, TaskManagerMixin):
     async def on_task_result(self, result: TaskResult) -> None:
         raise NotImplementedError("WorkerProcess never dispatches TaskResult to the proxy task manager")
 
+    def on_task_ending(self, task_id: TaskID) -> None:
+        raise NotImplementedError("the proxy has no processors: TaskActor sets REPORTING itself")
+
     def get_queued_size(self) -> int:
         return self._actor.queued_task_count
 

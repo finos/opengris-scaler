@@ -28,6 +28,7 @@ from scaler.protocol.capnp import (
     ObjectInstruction,
     ObjectMetadata,
     ProcessorInitialized,
+    ProcessorStop,
     Task,
     TaskLog,
     TaskResult,
@@ -243,6 +244,10 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                 message = self._connector_agent.receive()
                 if message is None:
                     continue
+
+                if isinstance(message, ProcessorStop):
+                    self.__log_exit("stopped on agent request")
+                    return
 
                 self.__on_connector_receive(message)
 

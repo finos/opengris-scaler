@@ -178,7 +178,7 @@ A worker manager reconciles its units toward the desired task concurrency on its
 
     scaler.scheduler.scaling_decision            the scaling policy changed a manager's desired task concurrency
 
-    scaler.worker_manager.create_unit            links to the decision; from creating one unit to its first heartbeat
+    scaler.worker_manager.create_unit            links to the decision; from creating one unit to its admission
     └─ scaler.worker.start                       a native worker, from process start to its first heartbeat echo
 
     scaler.worker_manager.create_unit            a cloud unit's manager starting its worker, linked to the create_unit
@@ -188,11 +188,11 @@ A worker manager reconciles its units toward the desired task concurrency on its
     scaler.worker_manager.destroy_unit           links to the decision; one call that destroys the unit
 
 - ``scaler.scheduler.scaling_decision`` carries ``scaler.worker_manager.id``, ``scaler.worker_manager.desired_task_concurrency``, and ``scaler.worker_manager.previous_task_concurrency``.
-- ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised or the unit stopped before its first heartbeat.
+- ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised or the unit stopped before its admission.
 - ``scaler.worker.start`` ends with an error status when the worker exits before it reaches the scheduler.
 - A ``create_unit`` links to the ``scaling_decision`` that last changed the desired concurrency, including a create that replaces a lost unit hours later.
 - A cloud worker manager starts each unit with ``TRACEPARENT`` set to the ``create_unit`` span that started it, and the unit's manager links its own ``create_unit`` spans to it.
-- A cloud unit's ``create_unit`` span covers its cloud API calls, its boot, and its manager starting a worker; the time before its manager's ``create_unit`` span starts is the API calls and the boot.
+- A cloud unit's ``create_unit`` span covers its cloud API calls and its boot, and ends when its manager is admitted, before that manager creates its worker.
 - Each call that destroys a unit is a ``scaler.worker_manager.destroy_unit`` span, carrying ``scaler.unit.id`` and ending with an error status when the call raised; a retried destroy gets another.
 - A unit shed to scale down drains first: ``scaler.worker_manager.drain_unit``, carrying ``scaler.unit.id``, lasts from the shed, after ``--scale-down-cooldown-seconds``, until the unit leaves the drain.
 - ``drain_unit`` ends with an error status when the drain did not finish: past ``--drain-timeout-seconds``, the unit went silent, or its manager destroyed it first.

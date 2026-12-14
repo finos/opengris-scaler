@@ -7,12 +7,15 @@ from opentelemetry.context import Context
 
 # from scaler.utility.logging.utility import setup_logger
 from scaler.config.common.security import SecurityConfig
+from scaler.config.defaults import DEFAULT_PROCESSOR_KILL_DELAY_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder, AsyncConnector, AsyncObjectStorageConnector
+from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError
 from scaler.protocol.capnp import (
     ObjectInstruction,
     ObjectMetadata,
     ProcessorInitialized,
+    ProcessorStop,
     Task,
     TaskResult,
     TaskResultType,
@@ -144,13 +147,13 @@ class VanillaProcessorManager(ProcessorManager):
 
         if self.current_task_id() == task_id:
             current_task = self.current_task()
-            self.__restart_current_processor(f"cancel task_id={task_id.hex()}")
+            await self.__restart_current_processor(f"cancel task_id={task_id.hex()}")
             return current_task
 
         if task_id in self._suspended_holders_by_task_id:
             suspended_holder = self._suspended_holders_by_task_id.pop(task_id)
             task = suspended_holder.task()
-            self.__kill_processor(f"cancel suspended task_id={task_id.hex()}", suspended_holder)
+            await self.__kill_processor(f"cancel suspended task_id={task_id.hex()}", suspended_holder)
             return task
 
         return None
@@ -171,6 +174,7 @@ class VanillaProcessorManager(ProcessorManager):
     async def __fail_processor(self, holder: ProcessorHolder, task: Optional[Task], process_status: str) -> None:
         if task is not None:
             self._suspended_holders_by_task_id.pop(task.taskId, None)
+            self._task_manager.on_task_ending(task.taskId)
             profile_result = self.__end_task(holder)  # profiling the task should happen before killing the processor
         else:
             profile_result = None
@@ -185,9 +189,9 @@ class VanillaProcessorManager(ProcessorManager):
 
         reason = "process died"
         if holder == self._current_holder:
-            self.__restart_current_processor(reason)
+            await self.__restart_current_processor(reason)
         else:
-            self.__kill_processor(reason, holder)
+            await self.__kill_processor(reason, holder)
 
         if task is not None:
             assert profile_result is not None
@@ -247,9 +251,7 @@ class VanillaProcessorManager(ProcessorManager):
             return False
 
         suspended_holder = self._suspended_holders_by_task_id.pop(task_id, None)
-
-        if suspended_holder is None:
-            return False
+        assert suspended_holder is not None, f"resuming a task with no suspended processor: {task_id!r}"
 
         # A suspended processor that died (e.g. killed by the OS' OOM killer) cannot be resumed. Clean it and keep the
         # current healthy processor.
@@ -258,9 +260,9 @@ class VanillaProcessorManager(ProcessorManager):
             self._can_accept_task_lock.release()
             return False
 
-        self.__kill_processor("replaced by suspended processor", self._current_holder)
-
+        replaced_holder = self._current_holder
         self._current_holder = suspended_holder
+        await self.__kill_processor("replaced by suspended processor", replaced_holder)
 
         resumed_task = suspended_holder.task()
         with attached(Context() if resumed_task is None else extract_trace_context(resumed_task.traceContext)):
@@ -284,10 +286,11 @@ class VanillaProcessorManager(ProcessorManager):
 
             holder = self._suspended_holders_by_task_id.pop(task_id)
             assert holder.processor_id() == processor_id
+            self._task_manager.on_task_ending(task_id)
 
             profile_result = self.__end_task(holder)
 
-            self.__kill_processor("task finished in suspended processor", holder)
+            await self.__kill_processor("task finished in suspended processor", holder)
 
             release_task_lock = False
         else:
@@ -316,13 +319,19 @@ class VanillaProcessorManager(ProcessorManager):
             await self._binder_internal.send(processor_id, instruction, detached=True)
 
     async def on_internal_object_instruction(self, processor_id: ProcessorID, instruction: ObjectInstruction) -> None:
+        if processor_id not in self._holders_by_processor_id:
+            # a processor finished its task while stopping: the task was cancelled or the worker is quitting
+            for object_id in instruction.objectMetadata.objectIds:
+                await self._connector_storage.delete_object(object_id)
+            return
+
         if not self.__processor_ready_to_process_object(processor_id):
             return
 
         await self._connector_external.send(instruction, detached=True)
 
-    def destroy(self, reason: str) -> None:
-        self.__kill_all_processors(reason)
+    async def destroy(self, reason: str) -> None:
+        await self.__kill_all_processors(reason)
 
     def current_processor_is_initialized(self) -> bool:
         return self._current_holder is not None and self._current_holder.initialized()
@@ -369,33 +378,50 @@ class VanillaProcessorManager(ProcessorManager):
 
         logger.info(f"{self._identity!r}: start Processor[{processor_pid}]")
 
-    def __kill_processor(self, reason: str, holder: ProcessorHolder) -> None:
+    async def __kill_processor(self, reason: str, holder: ProcessorHolder) -> None:
+        """Awaits, so callers first drop the holder from their state: other handlers run meanwhile."""
         processor_pid = holder.pid()
 
         self._profiling_manager.on_process_end(processor_pid)
 
         if holder.initialized():
             self._holders_by_processor_id.pop(holder.processor_id(), None)
-
-        holder.kill()
+            await self.__stop_processor(holder)
+        else:
+            holder.kill()  # it has not connected to the agent yet, so ProcessorStop cannot reach it
 
         logger.info(f"{self._identity!r}: stop Processor[{processor_pid}], reason: {reason}")
 
-    def __restart_current_processor(self, reason: str) -> None:
+    async def __stop_processor(self, holder: ProcessorHolder) -> None:
+        try:
+            # bounded: YMQ holds a send to a reset connection until a reconnect a dead processor never makes
+            await asyncio.wait_for(
+                self._binder_internal.send(holder.processor_id(), ProcessorStop(), detached=False),
+                DEFAULT_PROCESSOR_KILL_DELAY_SECONDS,
+            )
+        except (ConnectorSocketClosedByRemoteEndError, TimeoutError):
+            pass  # the processor already left or cannot be reached; join_or_kill() reaps or kills it
+
+        holder.join_or_kill()
+
+    async def __restart_current_processor(self, reason: str) -> None:
         assert self._current_holder is not None
 
-        self.__kill_processor(reason, self._current_holder)
+        stopped_holder = self._current_holder
         self.__start_new_processor()
+        await self.__kill_processor(reason, stopped_holder)
 
-    def __kill_all_processors(self, reason: str) -> None:
+    async def __kill_all_processors(self, reason: str) -> None:
+        holders = list(self._suspended_holders_by_task_id.values())
         if self._current_holder is not None:
-            self.__kill_processor(reason, self._current_holder)
-            self._current_holder = None
+            holders.insert(0, self._current_holder)
 
-        for processor_holder in self._suspended_holders_by_task_id.values():
-            self.__kill_processor(reason, processor_holder)
-
+        self._current_holder = None
         self._suspended_holders_by_task_id = {}
+
+        for processor_holder in holders:
+            await self.__kill_processor(reason, processor_holder)
+
         self._holders_by_processor_id = {}
 
     def __end_task(self, processor_holder: ProcessorHolder) -> ProfileResult:

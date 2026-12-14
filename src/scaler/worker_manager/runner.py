@@ -2,7 +2,7 @@ import asyncio
 import logging
 import os
 import pathlib
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, assert_never
 
 from opentelemetry.context import attach, detach
 
@@ -24,6 +24,8 @@ from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
     TelemetryBatch,
+    UnitAdmit,
+    UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -48,7 +50,7 @@ from scaler.utility.telemetry_forwarder import TelemetryForwarder
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count
 from scaler.worker_manager.mixins import UnitProvisioner
-from scaler.worker_manager.unit_controller import UnitController
+from scaler.worker_manager.unit_controller import HelloAnswer, UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,7 @@ class WorkerManagerRunner:
     Every link is a heartbeat and an echo. The runner answers each child manager heartbeat with the task concurrency
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
     A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
+    A unit says hello on every heartbeat until it is admitted or refused, for the same reason.
     The provisioner is created once the children address is bound, so its units dial the port the binder got.
     """
 
@@ -107,6 +110,7 @@ class WorkerManagerRunner:
         self._connector_parent: Optional[AsyncConnector] = None
         self._binder_children: Optional[AsyncBinder] = None
         self._ident: bytes = b""
+        self._admitted = False  # set by the parent's UnitAdmit; only a child manager waits for it
         self._task: asyncio.Task[None]
 
     async def _initialize_network(self) -> None:
@@ -146,6 +150,9 @@ class WorkerManagerRunner:
 
     async def _send_heartbeat(self) -> None:
         assert self._connector_parent is not None
+        if self._unit_id is not None and not self._admitted and not self._unit_controller.is_shutting_down():
+            await self._connector_parent.send(UnitHello(), detached=True)
+
         status = self._unit_controller.get_status()
         max_units = self._provisioner.max_units()
         max_task_concurrency = (
@@ -290,6 +297,8 @@ class WorkerManagerRunner:
             elif isinstance(message, WorkerManagerHeartbeatEcho):
                 self._parent_timeout_manager.update_last_seen_time()
                 self._on_parent_echo(message)
+            elif isinstance(message, UnitAdmit):
+                self._admitted = True
             elif isinstance(message, UnitShutdown):
                 await self._begin_shutdown()
             else:
@@ -348,6 +357,20 @@ class WorkerManagerRunner:
     async def _on_receive_child(self, source: bytes, message: BaseMessage) -> None:
         unit_id = source.decode()  # each unit dials with the unit id it was created with as its identity
 
+        if isinstance(message, UnitHello):
+            assert self._binder_children is not None
+            answer = self._unit_controller.on_unit_hello(unit_id)
+            match answer:
+                case HelloAnswer.admit:
+                    await self._binder_children.send(source, UnitAdmit(), detached=True)
+                case HelloAnswer.refuse:
+                    await self._binder_children.send(source, UnitShutdown(), detached=True)
+                case HelloAnswer.ask_again:
+                    pass  # the unit says hello again
+                case _:
+                    assert_never(answer)
+            return
+
         if isinstance(message, WorkerHeartbeat):
             assert self._binder_children is not None
             busy_processors = sum(processor.hasTask for processor in message.processors)
@@ -364,7 +387,9 @@ class WorkerManagerRunner:
             self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
             echo = WorkerManagerHeartbeatEcho(forwardsTelemetry=accepts_relayed_telemetry())
             await self._binder_children.send(source, echo, detached=True)
-            await self._binder_children.send(source, self._instruction_for(unit_id), detached=True)
+            instruction = self._instruction_for(unit_id)
+            if instruction is not None:
+                await self._binder_children.send(source, instruction, detached=True)
             return
 
         if isinstance(message, TelemetryBatch):
@@ -386,9 +411,12 @@ class WorkerManagerRunner:
             return
         buffer.put(TelemetryBatch.Signal(batch.signal), bytes(batch.payload))
 
-    def _instruction_for(self, unit_id: str) -> BaseMessage:
+    def _instruction_for(self, unit_id: str) -> Optional[BaseMessage]:
+        """What a child manager runs: nothing until it is admitted, so it starts no worker."""
         if not self._unit_controller.is_unit_serving(unit_id):
             return UnitShutdown()
+        if not self._unit_controller.is_unit_active(unit_id):
+            return None
 
         return WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[
