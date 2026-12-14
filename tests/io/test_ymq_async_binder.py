@@ -51,6 +51,18 @@ class TestYMQAsyncBinderSend(unittest.IsolatedAsyncioTestCase):
             self._binder.send(b"peer-that-never-connects", self._make_message(), detached=True), timeout=5.0
         )
 
+    async def test_detached_send_reaches_ymq_before_returning(self) -> None:
+        """A detached send is handed to YMQ before it returns, so blocking code after it cannot hold the message."""
+        connector = ConnectorSocket.connect(self._context, "peer", repr(self._binder.address))
+
+        message = self._make_message()
+        await self._binder.send(b"peer", message, detached=True)
+
+        # Blocks the event loop, as `ProcessorHolder.join_or_kill()` does after the agent sends `ProcessorStop`.
+        ymq_msg = connector.recv_message_sync(timeout=5.0)
+        assert ymq_msg.payload.data is not None
+        self.assertIsInstance(deserialize(ymq_msg.payload.data), ClientDisconnect)
+
     async def test_attached_send_propagates_socket_stop_requested_when_socket_shut_down(self) -> None:
         """detached=False surfaces SocketStopRequested when the socket is shut down mid-send.
 

@@ -72,7 +72,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
 
             with peer:
                 payload = b"x" * _STALLED_SEND_BYTES
-                sends = [asyncio.ensure_future(connector.send_message(Bytes(payload))) for _ in range(_STALLED_SENDS)]
+                sends = [connector.send_message(Bytes(payload)) for _ in range(_STALLED_SENDS)]
                 await self._assert_abort_raises_connection_lost(peer, _INVALID_MAGIC_STRING, sends)
 
             # the connector was not stopped: it reconnects, and the next send arrives
@@ -97,11 +97,11 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
 
             # queued until the peer has identified itself, then in flight, as the peer never reads
             payload = b"x" * _STALLED_SEND_BYTES
-            sends = [asyncio.ensure_future(binder.send_message("peer", Bytes(payload))) for _ in range(_STALLED_SENDS)]
+            sends = [binder.send_message("peer", Bytes(payload)) for _ in range(_STALLED_SENDS)]
             await self._assert_abort_raises_connection_lost(peer, _UNALLOCATABLE_FRAME_HEADER, sends)
 
     async def _assert_abort_raises_connection_lost(
-        self, peer: socket.socket, abort_bytes: bytes, sends: list[asyncio.Task[None]]
+        self, peer: socket.socket, abort_bytes: bytes, sends: list[asyncio.Future[None]]
     ) -> None:
         await asyncio.sleep(_SEND_SETTLE_SECONDS)
         self.assertFalse(sends[-1].done(), f"the peer never reads, so the last send should be in flight: {sends[-1]!r}")

@@ -22,7 +22,7 @@ class YMQAsyncConnector(AsyncConnector):
         self._callback: Callable[[BaseMessage], Awaitable[None]] = callback
         self._socket: Optional[ConnectorSocket] = None
 
-        self._pending_tasks: Set[asyncio.Task[None]] = set()
+        self._pending_sends: Set[asyncio.Future[None]] = set()
 
     def __del__(self) -> None:
         self.destroy()
@@ -52,8 +52,8 @@ class YMQAsyncConnector(AsyncConnector):
         if self._socket is None:
             return
 
-        for task in self._pending_tasks.copy():
-            task.cancel()
+        for sent in self._pending_sends.copy():
+            sent.cancel()
 
         self._socket.shutdown()
 
@@ -98,13 +98,13 @@ class YMQAsyncConnector(AsyncConnector):
         if self._socket is None:
             return
 
-        awaitable = self._socket.send_message(Bytes(serialize(message)))
+        sent = self._socket.send_message(Bytes(serialize(message)))
 
         if not detached:
-            await awaitable
+            await sent
             return
 
-        self._pending_tasks.add(run_detached(awaitable, self.__get_prefix(), self._pending_tasks.discard))
+        self._pending_sends.add(run_detached(sent, self.__get_prefix(), self._pending_sends.discard))
 
     def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}[{self._identity!r}]:"

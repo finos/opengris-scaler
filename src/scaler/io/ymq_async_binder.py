@@ -29,7 +29,7 @@ class YMQAsyncBinder(AsyncBinder):
         self._received: Dict[str, int] = defaultdict(lambda: 0)
         self._sent: Dict[str, int] = defaultdict(lambda: 0)
 
-        self._pending_tasks: Set[asyncio.Task[None]] = set()
+        self._pending_sends: Set[asyncio.Future[None]] = set()
 
     def __del__(self) -> None:
         self.destroy()
@@ -51,8 +51,8 @@ class YMQAsyncBinder(AsyncBinder):
         if self._socket is None:
             return
 
-        for task in self._pending_tasks.copy():
-            task.cancel()
+        for sent in self._pending_sends.copy():
+            sent.cancel()
 
         self._socket.shutdown()
 
@@ -86,14 +86,14 @@ class YMQAsyncBinder(AsyncBinder):
         assert self._socket is not None
         self.__count_sent(message.__class__.__name__)
 
-        awaitable = self._socket.send_message(to.decode(), Bytes(serialize(message)))
+        sent = self._socket.send_message(to.decode(), Bytes(serialize(message)))
 
         if not detached:
-            await awaitable
+            await sent
             return
 
-        self._pending_tasks.add(
-            run_detached(awaitable, f"{self.__get_prefix()} send to {to!r}", self._pending_tasks.discard)
+        self._pending_sends.add(
+            run_detached(sent, f"{self.__get_prefix()} send to {to!r}", self._pending_sends.discard)
         )
 
     def get_status(self) -> BinderStatus:

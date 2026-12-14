@@ -20,6 +20,7 @@ Only ``ConnectorSocket.connect`` is implemented; ``BinderSocket`` and
 listen for inbound TCP/WebSocket connections).
 """
 
+import asyncio
 import logging
 import struct
 import sys
@@ -151,8 +152,6 @@ def _drive_callback_sync(submit: Callable[[Callable[[Any], None]], None], timeou
     the underlying operation completes. The result is returned, or, if the
     callback receives an exception, that exception is raised.
     """
-    import asyncio
-
     loop = asyncio.get_event_loop()
     future: asyncio.Future[Any] = loop.create_future()
 
@@ -436,15 +435,13 @@ class ConnectorSocket:
 
         self._recv_callbacks.append(callback)
 
-    async def send_message(self, message_payload: Bytes) -> None:
-        """Async wrapper around ``send_message_with_callback``.
+    def send_message(self, message_payload: Bytes) -> asyncio.Future[None]:
+        """Future-returning wrapper around ``send_message_with_callback``, which it calls before returning.
 
         Matches the high-level surface that ``scaler.io.ymq.sockets.ConnectorSocket``
         exposes for the native C extension, so ``YMQAsyncConnector.send`` and
         friends work uniformly across native and browser backends.
         """
-        import asyncio
-
         loop = asyncio.get_event_loop()
         future: asyncio.Future[None] = loop.create_future()
 
@@ -457,12 +454,10 @@ class ConnectorSocket:
                 future.set_result(None)
 
         self.send_message_with_callback(_cb, message_payload)
-        await future
+        return future
 
     async def recv_message(self) -> Message:
         """Async wrapper around ``recv_message_with_callback``."""
-        import asyncio
-
         loop = asyncio.get_event_loop()
         future: asyncio.Future[Message] = loop.create_future()
 

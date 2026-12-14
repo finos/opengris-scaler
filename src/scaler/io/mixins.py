@@ -110,8 +110,7 @@ class AsyncBinder(Looper, Reporter, metaclass=abc.ABCMeta):
         message left the process: it waits for that and raises when it cannot, which is what the graceful
         shutdown path relies on.
 
-        The two do not order against each other on one socket: a detached send is enqueued on the next loop
-        iteration, so an attached one issued after it leaves first.
+        Both hand the message to the socket before returning control, so sends on one socket leave in call order.
         """
         raise NotImplementedError()
 
