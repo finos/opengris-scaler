@@ -21,6 +21,8 @@ from scaler.protocol.capnp import UnitCounts
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.semantic_conventions import (
+    UNIT_ABANDONED_EVENT,
+    UNIT_CREATED_EVENT,
     UNIT_ID_ATTRIBUTE,
     WORKER_MANAGER_CREATE_UNIT_SPAN,
     WORKER_MANAGER_DESTROY_UNIT_SPAN,
@@ -373,6 +375,8 @@ class UnitController(Looper, Reporter):
             return
 
         unit.handle = task.result()
+        assert unit.create_span is not None, "the create span stays open until the create returns"
+        unit.create_span.add_event(UNIT_CREATED_EVENT)
         match unit.state:
             case UnitState.creating:
                 self._set_state(unit, UnitState.pending)
@@ -447,6 +451,8 @@ class UnitController(Looper, Reporter):
 
     def _set_state(self, unit: Unit, state: UnitState, drain_error: Optional[str] = None) -> None:
         """Move `unit` to `state`; `drain_error` says why a drain that ends here did not finish."""
+        if state == UnitState.abandoned and unit.create_span is not None:
+            unit.create_span.add_event(UNIT_ABANDONED_EVENT)
         if state in (UnitState.active, UnitState.stopping) and unit.create_span is not None:
             _end_create_span(unit.create_span, state)
             unit.create_span = None

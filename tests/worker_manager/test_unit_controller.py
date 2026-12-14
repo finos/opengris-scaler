@@ -632,6 +632,23 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.__hello_all(self.controller, self.provisioner)
         (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
         self.assertEqual(create.status.status_code, StatusCode.UNSET)
+        self.assertEqual([event.name for event in create.events], ["created"])
+
+    async def test_a_unit_shed_while_its_create_is_in_flight_records_it_on_its_create_span(self) -> None:
+        """The create span shows the shed, then the create returning, and ends as an error: the unit never served."""
+        exporter = self.__record_spans()
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        self.provisioner.release_creates()
+        await self.__tick(self.controller)
+
+        (create,) = self.__spans_named(exporter, "scaler.worker_manager.create_unit")
+        self.assertEqual(create.status.status_code, StatusCode.ERROR)
+        self.assertEqual([event.name for event in create.events], ["abandoned", "created"])
 
     async def test_a_failed_create_ends_its_span_with_the_error(self) -> None:
         exporter = self.__record_spans()

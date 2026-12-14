@@ -45,6 +45,10 @@ SCHEDULER_EXITED_EVENT = "scheduler_exited"  # the scheduler stopped holding the
 WORKER_ADMITTED_EVENT = "admitted"
 WORKER_REFUSED_EVENT = "refused"
 
+# events on the worker manager's create_unit span
+UNIT_CREATED_EVENT = "created"  # the create call returned the unit's handle
+UNIT_ABANDONED_EVENT = "abandoned"  # shed while its create call was in flight
+
 # log records carry the event name in this attribute
 EVENT_NAME_ATTRIBUTE = "event.name"
 WORKER_CONNECTED_EVENT = "scaler.worker.connected"

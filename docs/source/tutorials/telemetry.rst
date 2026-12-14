@@ -189,6 +189,7 @@ A worker manager reconciles its units toward the desired task concurrency on its
 
 - ``scaler.scheduler.scaling_decision`` carries ``scaler.worker_manager.id``, ``scaler.worker_manager.desired_task_concurrency``, and ``scaler.worker_manager.previous_task_concurrency``.
 - ``scaler.worker_manager.create_unit`` carries ``scaler.unit.id``, and ends with an error status when creating the unit raised or the unit stopped before its admission.
+- ``create_unit`` carries a ``created`` event when the create call returns, and an ``abandoned`` event when the unit was shed while its create call was in flight.
 - ``scaler.worker.start`` carries an ``admitted`` event when its worker manager admits the unit.
 - A unit its worker manager refuses ends ``scaler.worker.start`` with a ``refused`` event and no error status.
 - ``scaler.worker.start`` ends with an error status when the worker exits before it reaches the scheduler for any other reason.
