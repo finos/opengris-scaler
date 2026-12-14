@@ -150,6 +150,8 @@ class UnitCounts(CapnpStruct):
     active: int
     draining: int
     stopping: int
+    creating: int
+    abandoned: int
 
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):

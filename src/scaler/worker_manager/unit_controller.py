@@ -213,10 +213,12 @@ class UnitController(Looper, Reporter):
             active_task_concurrency=sum(unit.active_task_concurrency for unit in active),
             assigned_tasks=sum(unit.assigned_tasks for unit in self._units.values()),
             units=UnitCounts(
-                pending=len(self._units_in(UnitState.creating, UnitState.pending)),
+                creating=len(self._units_in(UnitState.creating)),
+                pending=len(self._units_in(UnitState.pending)),
                 active=len(active),
                 draining=len(self._units_in(UnitState.draining)),
-                stopping=len(self._units_in(UnitState.abandoned, UnitState.stopping, UnitState.destroying)),
+                abandoned=len(self._units_in(UnitState.abandoned)),
+                stopping=len(self._units_in(UnitState.stopping, UnitState.destroying)),
             ),
         )
 

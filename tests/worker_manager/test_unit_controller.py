@@ -683,6 +683,24 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         units = self.controller.get_status().units
         self.assertEqual((units.pending, units.active, units.draining, units.stopping), (0, 0, 0, 1))
 
+    async def test_status_counts_a_unit_before_its_create_returns_apart_from_a_created_one(self) -> None:
+        """A create in flight counts as creating, one shed meanwhile as abandoned, and a created unit as pending."""
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(2 * TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        units = self.controller.get_status().units
+        self.assertEqual((units.creating, units.abandoned, units.pending), (2, 0, 0))
+
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        units = self.controller.get_status().units
+        self.assertEqual((units.creating, units.abandoned, units.pending), (1, 1, 0))
+
+        self.provisioner.release_creates()
+        await self.__tick(self.controller)
+        units = self.controller.get_status().units
+        self.assertEqual((units.creating, units.abandoned, units.pending), (0, 0, 1))
+
     async def test_a_slow_destroy_is_not_started_again(self) -> None:
         (unit_id,) = await self.__active_units(1)
 

@@ -148,9 +148,11 @@ class SchedulerMetrics:
         for detail in self._state.scalingManager.workerManagerDetails:
             manager = {WORKER_MANAGER_ID_ATTRIBUTE: detail.workerManagerID.decode()}
             observations += [
-                Observation(detail.units.active, {**manager, STATE_ATTRIBUTE: "active"}),
+                Observation(detail.units.creating, {**manager, STATE_ATTRIBUTE: "creating"}),
                 Observation(detail.units.pending, {**manager, STATE_ATTRIBUTE: "pending"}),
+                Observation(detail.units.active, {**manager, STATE_ATTRIBUTE: "active"}),
                 Observation(detail.units.draining, {**manager, STATE_ATTRIBUTE: "draining"}),
+                Observation(detail.units.abandoned, {**manager, STATE_ATTRIBUTE: "abandoned"}),
                 Observation(detail.units.stopping, {**manager, STATE_ATTRIBUTE: "stopping"}),
             ]
         return observations

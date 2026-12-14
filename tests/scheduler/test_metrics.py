@@ -195,7 +195,7 @@ class TestSchedulerMetrics(unittest.TestCase):
             lastSeenSeconds=0,
             maxTaskConcurrency=0,
             capabilities="",
-            units=UnitCounts(pending=1, active=3, draining=2, stopping=4),
+            units=UnitCounts(creating=5, pending=1, active=3, draining=2, abandoned=6, stopping=4),
         )
         scheduler_metrics.record(scheduler_state([], [detail]))
 
@@ -204,5 +204,12 @@ class TestSchedulerMetrics(unittest.TestCase):
 
         self.assertEqual(
             gauge_points(self.reader, "scaler.worker_manager.units"),
-            {key("active"): 3, key("pending"): 1, key("draining"): 2, key("stopping"): 4},
+            {
+                key("creating"): 5,
+                key("pending"): 1,
+                key("active"): 3,
+                key("draining"): 2,
+                key("abandoned"): 6,
+                key("stopping"): 4,
+            },
         )
