@@ -94,7 +94,6 @@ class SchedulerClusterCombo:
             )
             scheduler_address = address
 
-        self._shutdown_called = False
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
 
@@ -125,6 +124,7 @@ class SchedulerClusterCombo:
             security_config=self._security_config,
         )
         self._object_storage.start()
+        self._shutdown_called = False
 
         # shutdown() skips what is still None, so each process is assigned only once start() returns
         self._scheduler: Optional[SchedulerProcess] = None
