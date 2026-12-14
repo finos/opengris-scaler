@@ -116,7 +116,7 @@ A process with no endpoint of its own sends its telemetry to the process that su
 - A worker manager tells each worker it starts whether to relay.
 - So with only the scheduler's endpoint set, every worker manager, worker, and processor relays up to it; a worker manager with its own endpoint keeps its workers' telemetry off the scheduler.
 - ``telemetry_relay = false`` in a ``[[worker_manager]]`` section (``--telemetry-relay false``) makes that worker manager and its workers export nothing when they have no endpoint of their own.
-- A relaying process exports into a buffer, and sends it to its parent every second; a processor also sends after each task, and a worker manager keeps receiving while its units stop.
+- A relaying process exports into a buffer, and sends it to its parent every second; a processor also sends after each task and as its worker stops it, and a worker manager keeps receiving while its units stop.
 - The top of the chain posts each batch unparsed to ``<OTEL_EXPORTER_OTLP_ENDPOINT>/v1/traces``, ``/v1/metrics``, or ``/v1/logs`` with ``OTEL_EXPORTER_OTLP_HEADERS``, from a thread.
 - A process that would relay but lacks the ``otel`` extra logs a warning and exports nothing.
 - A full buffer drops new batches and logs a warning with the count.

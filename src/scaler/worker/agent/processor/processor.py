@@ -247,6 +247,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
                 if isinstance(message, ProcessorStop):
                     self.__log_exit("stopped on agent request")
+                    self.__relay_telemetry()  # what it holds since its last task, before the connectors go
                     return
 
                 self.__on_connector_receive(message)
