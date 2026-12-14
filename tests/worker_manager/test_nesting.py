@@ -16,6 +16,8 @@ from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
+    UnitAdmit,
+    UnitHello,
     UnitShutdown,
     WorkerManagerCommand,
     WorkerManagerDisconnectNotification,
@@ -82,6 +84,11 @@ class _FakeParent:
             if self._ready_file is not None:
                 self.ready_file_at_notification = os.path.exists(self._ready_file)
             self.child_gone.set()
+            return
+
+        if isinstance(message, UnitHello):
+            answer = UnitShutdown() if self.shutdown_requested else UnitAdmit()
+            await self._binder.send(source, answer, detached=True)
             return
 
         assert isinstance(message, WorkerManagerHeartbeat)
