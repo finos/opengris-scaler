@@ -24,12 +24,21 @@ class TestCluster(unittest.TestCase):
 
     def test_a_constructor_that_raises_leaves_no_error_on_collection(self) -> None:
         """A combo whose constructor raised before starting anything is collected without its __del__ raising."""
-        with mock.patch("sys.unraisablehook") as unraisable_hook:
-            with self.assertRaises(TypeError):
-                SchedulerClusterCombo(n_workers=1, unknown_argument=1)  # type: ignore[call-arg]
-            gc.collect()
+        malformed_address = "127.0.0.1:2345"
+        cases = [
+            (TypeError, {"unknown_argument": 1}),
+            (TypeError, {"scheduler_address": "tcp://127.0.0.1:0", "address": "tcp://127.0.0.1:0"}),
+            (ValueError, {"scheduler_address": malformed_address}),
+            (ValueError, {"object_storage_address": malformed_address}),
+            (ValueError, {"monitor_address": malformed_address}),
+        ]
+        for expected_error, kwargs in cases:
+            with self.subTest(kwargs=kwargs), mock.patch("sys.unraisablehook") as unraisable_hook:
+                with self.assertRaises(expected_error):
+                    SchedulerClusterCombo(n_workers=1, **kwargs)  # type: ignore[arg-type]
+                gc.collect()
 
-        unraisable_hook.assert_not_called()
+                unraisable_hook.assert_not_called()
 
     def test_manual_storage_address(self) -> None:
         N_TASKS = 8
