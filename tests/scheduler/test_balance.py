@@ -19,7 +19,7 @@ from scaler.config.section.scheduler import PolicyConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_a_worker_holds_tasks
 
 
 def sleep_and_return_pid(sec: int) -> int:
@@ -145,7 +145,7 @@ class TestBalance(unittest.TestCase):
                 client.submit(sleep_and_return_pid, TASK_SLEEP_SECONDS),
             ]
 
-            time.sleep(2)  # let worker_a register both tasks before it's frozen
+            wait_until_a_worker_holds_tasks(combo.monitor_address, 2, CLUSTER_READY_TIMEOUT_SECONDS)
 
             _signal_process_tree(
                 combo._worker_manager_process,
@@ -257,7 +257,7 @@ class TestBalance(unittest.TestCase):
                 client.submit_verbose(sleep_and_return_pid, (TASK_SLEEP_SECONDS,), {}, capabilities=CAPABILITIES),
             ]
 
-            time.sleep(2)  # let worker_a register both tasks before it's killed
+            wait_until_a_worker_holds_tasks(combo.monitor_address, 2, CLUSTER_READY_TIMEOUT_SECONDS)
 
             # Kill worker_a's whole tree: its socket closes, but with no graceful WorkerDisconnectNotification and
             # the timeout far off the scheduler still lists it, so the balancer will send a cancel to it.
