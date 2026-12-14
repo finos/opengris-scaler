@@ -29,7 +29,7 @@ Draining and Nesting
 --------------------
 
 A new unit says hello to its worker manager and dials the scheduler only once the manager admits it.
-A unit shed before its admission, such as one still booting when the desired task concurrency drops, is refused at its hello and exits without a task.
+A unit shed before its admission, such as one still booting when the desired task concurrency drops, holds no task, so the worker manager destroys it at once.
 A worker manager retires an admitted unit by draining it: the unit takes no new task, finishes its running tasks, then exits.
 A cloud worker manager runs a native worker manager in each resource it provisions. That child takes its desired task concurrency from its parent instead of the scheduler (see ``--parent-address`` in :doc:`baremetal_native`).
 

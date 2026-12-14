@@ -6,7 +6,7 @@ import logging
 import math
 import time
 import uuid
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, assert_never
 
 from scaler.config.constants import (
     NO_LIMIT,
@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 class UnitState(enum.Enum):
     creating = enum.auto()  # create call in flight, no handle yet
+    abandoned = enum.auto()  # create call in flight, destroyed once it returns
     pending = enum.auto()  # created, waiting for the unit's hello
     active = enum.auto()  # admitted: serving, and the only state a unit talks to the scheduler in
     draining = enum.auto()  # told to drain at its next message, or already draining; never serves again
@@ -39,7 +40,7 @@ class HelloAnswer(enum.Enum):
 @dataclasses.dataclass
 class Unit:
     unit_id: str
-    handle: Optional[UnitHandle]  # None until create_unit returns: while creating, or draining since then
+    handle: Optional[UnitHandle]  # None until create_unit returns: while creating or abandoned
     state: UnitState
     state_since: float  # time.monotonic()
     active_task_concurrency: int = 0  # task slots the unit reported
@@ -64,8 +65,8 @@ class UnitController(Looper, Reporter):
     A unit is supervised by its messages alone: its hello asks to serve, its heartbeat says it works, and its disconnect
     notification says it is gone. A unit that sends no heartbeat, such as a crashed or deadlocked worker, is lost.
 
-    A unit talks to the scheduler only once admitted, so a unit that is not active holds no task. Every unit leaves
-    service by a message: one shed before its admission is refused at its hello.
+    A unit talks to the scheduler only once admitted, so a unit that is not active holds no task. A unit shed before its
+    admission is destroyed without a drain, and refused if it says hello first.
     """
 
     def __init__(
@@ -94,7 +95,7 @@ class UnitController(Looper, Reporter):
 
         self._consecutive_unit_losses = 0
         self._create_not_before = 0.0  # time.monotonic()
-        self._terminating = False  # set by terminate(): every unit is destroyed as soon as it has a handle
+        self._terminating = False  # set by terminate(): a failed destroy is given up, not retried
 
     def set_desired_task_concurrency(self, task_concurrency: int) -> None:
         if task_concurrency != self._desired_task_concurrency:
@@ -184,7 +185,7 @@ class UnitController(Looper, Reporter):
                 pending=len(self._units_in(UnitState.creating, UnitState.pending)),
                 active=len(active),
                 draining=len(self._units_in(UnitState.draining)),
-                stopping=len(self._units_in(UnitState.stopping, UnitState.destroying)),
+                stopping=len(self._units_in(UnitState.abandoned, UnitState.stopping, UnitState.destroying)),
             ),
         )
 
@@ -200,9 +201,10 @@ class UnitController(Looper, Reporter):
         A create can take minutes, such as an ORB request polled for its instance, and the process may be killed.
         """
         self._terminating = True
+        for unit in self._units_in(UnitState.creating):
+            self._set_state(unit, UnitState.abandoned)
         for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
-            if unit.handle is not None:
-                self._set_state(unit, UnitState.stopping)
+            self._set_state(unit, UnitState.stopping)
         self._drive_destroys()
 
         while self._tasks:
@@ -225,7 +227,7 @@ class UnitController(Looper, Reporter):
         """Destroy each unit that exists but sent no heartbeat in time. A silent unit that serves counts as lost."""
         now = time.monotonic()
         for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
-            if unit.handle is None or not self._is_silent(unit, now):
+            if not self._is_silent(unit, now):
                 continue
 
             logger.warning(
@@ -244,10 +246,10 @@ class UnitController(Looper, Reporter):
         return now - unit.last_heartbeat > self._unit_timeout_seconds
 
     def _sweep_drains(self) -> None:
-        """Destroy each created unit whose drain passed its deadline."""
+        """Destroy each unit whose drain passed its deadline."""
         now = time.monotonic()
         for unit in self._units_in(UnitState.draining):
-            if unit.handle is not None and unit.drain_deadline is not None and now >= unit.drain_deadline:
+            if unit.drain_deadline is not None and now >= unit.drain_deadline:
                 logger.warning(f"unit {unit.unit_id!r} did not drain in {self._drain_timeout_seconds}s, destroying it")
                 self._set_state(unit, UnitState.stopping)
 
@@ -282,11 +284,26 @@ class UnitController(Looper, Reporter):
             self._shed(unit)
 
     def _shed(self, unit: Unit) -> None:
-        logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
-        self._set_state(unit, UnitState.draining)
-        if self._drain_timeout_seconds != NO_LIMIT:
-            margin_seconds = self._provisioner.drain_deadline_margin_seconds()
-            unit.drain_deadline = unit.state_since + self._drain_timeout_seconds + margin_seconds
+        """Drain an active unit. Destroy one not admitted at once: it never dialed the scheduler, so holds no task."""
+        match unit.state:
+            case UnitState.creating:
+                logger.info(f"abandoning unit {unit.unit_id!r}: it is destroyed once its create returns")
+                self._set_state(unit, UnitState.abandoned)
+            case UnitState.pending:
+                logger.info(f"destroying unit {unit.unit_id!r}: it was never admitted")
+                self._set_state(unit, UnitState.stopping)
+            case UnitState.active:
+                logger.info(f"draining unit {unit.unit_id!r} (assigned_tasks={unit.assigned_tasks})")
+                self._set_state(unit, UnitState.draining)
+                if self._drain_timeout_seconds != NO_LIMIT:
+                    margin_seconds = self._provisioner.drain_deadline_margin_seconds()
+                    unit.drain_deadline = unit.state_since + self._drain_timeout_seconds + margin_seconds
+            case UnitState.abandoned | UnitState.draining | UnitState.stopping | UnitState.destroying:
+                raise AssertionError(
+                    f"unit {unit.unit_id!r} is not supply, so it cannot be shed from {unit.state.name}"
+                )
+            case _:
+                assert_never(unit.state)
 
     def _dispatch_create(self) -> None:
         """Add a pending unit and create it in the background, unless the crash-loop backoff is active."""
@@ -307,11 +324,16 @@ class UnitController(Looper, Reporter):
             return
 
         unit.handle = task.result()
-        if self._terminating:
-            self._set_state(unit, UnitState.stopping)
-            self._drive_destroys()
-        elif unit.state == UnitState.creating:
-            self._set_state(unit, UnitState.pending)
+        match unit.state:
+            case UnitState.creating:
+                self._set_state(unit, UnitState.pending)
+            case UnitState.abandoned:
+                self._set_state(unit, UnitState.stopping)
+                self._drive_destroys()
+            case UnitState.pending | UnitState.active | UnitState.draining | UnitState.stopping | UnitState.destroying:
+                raise AssertionError(f"unit {unit.unit_id!r} cannot be {unit.state.name} before its create returns")
+            case _:
+                assert_never(unit.state)
 
     def _drive_destroys(self) -> None:
         """Destroy each stopping unit, and retry each destroy that failed."""
