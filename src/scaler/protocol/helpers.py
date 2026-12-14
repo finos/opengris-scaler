@@ -86,5 +86,7 @@ PROTOCOL: bidict.bidict[str, type] = bidict.bidict(
         "unitShutdown": capnp.UnitShutdown,
         "workerManagerDisconnectNotification": capnp.WorkerManagerDisconnectNotification,
         "processorStop": capnp.ProcessorStop,
+        "unitHello": capnp.UnitHello,
+        "unitAdmit": capnp.UnitAdmit,
     }
 )
