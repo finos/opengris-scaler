@@ -174,10 +174,27 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             combo.shutdown()
 
 
-@unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
 class TestLiveChildren(unittest.TestCase):
+    def test_a_running_child_is_live(self) -> None:
+        """A child that has not exited counts as live."""
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(child.communicate, b"\n")
+
+        self.assertIn(child.pid, [process.pid for process in _live_children(os.getpid())])
+
+    @unittest.skipUnless(sys.platform == "win32", "an exited process stays listed while a handle holds it on Windows")
+    def test_an_exited_child_held_by_a_handle_is_not_live(self) -> None:
+        """A child that exited but stays listed, because this process holds its handle, does not count as live."""
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(child.wait)
+        psutil.Process(child.pid).wait(TIMEOUT_SECONDS)  # does not close the Popen handle that keeps the child listed
+        self.assertIn(child.pid, [process.pid for process in psutil.Process().children()], "the child is not listed")
+
+        self.assertNotIn(child.pid, [process.pid for process in _live_children(os.getpid())])
+
+    @unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
     def test_an_exited_child_still_listed_is_not_live(self) -> None:
-        """A child that exited but stays listed, as a zombie here or briefly on Windows, does not count as live."""
+        """A child that exited but stays listed as a zombie does not count as live."""
         child = subprocess.Popen([sys.executable, "-c", "pass"])
         self.addCleanup(child.wait)
         process = psutil.Process(child.pid)
