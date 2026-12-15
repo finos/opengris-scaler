@@ -5,10 +5,18 @@ import sys
 import threading
 import time
 import unittest
-from concurrent.futures import CancelledError, Future, InvalidStateError, TimeoutError, as_completed
+from concurrent.futures import (
+    FIRST_EXCEPTION,
+    CancelledError,
+    Future,
+    InvalidStateError,
+    TimeoutError,
+    as_completed,
+    wait,
+)
 from queue import SimpleQueue
 from threading import Event
-from typing import Any, NoReturn, Tuple
+from typing import Any, List, NoReturn, Set, Tuple
 from unittest.mock import Mock
 
 from typing_extensions import override
@@ -29,6 +37,7 @@ from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_na
 CANCELLED_TASK_SECONDS = 60
 
 RESULT_TIMEOUT_SECONDS = 60
+DOWNLOAD_SECONDS = 0.1
 
 CALLBACK_AT_EXIT_SCRIPT = """
 import atexit, sys, time
@@ -344,6 +353,97 @@ class TestMockedFuture(unittest.TestCase):
 
         finished = next(it)
         self.assertTrue(finished.cancelled())
+
+    def test_mocked_state_waits_for_the_result(self) -> None:
+        """Python 3.15 awaits a future by reading `_state` and `_result`, without calling `result()`."""
+
+        future, download = self.__create_ended_future()
+        self.assertTrue(future.done())
+        self.assertFalse(future.running())
+        self.assertNotEqual(future._state, "FINISHED")
+        self.assertIn("state=finished, result not fetched yet", repr(future))
+
+        future.add_done_callback(lambda _: None)  # starts the download
+        download.set_result("Task result")
+        self.assertEqual((future._state, future._result), ("FINISHED", "Task result"))
+        self.assertIn("state=finished returned str", repr(future))
+
+    def test_mocked_timeout_of_an_ended_task(self) -> None:
+        """`done()` promises that `result()` and `exception()` raise no `TimeoutError`."""
+
+        for method_name in ("result", "exception"):
+            with self.subTest(method_name=method_name):
+                future, download = self.__create_ended_future()
+                threading.Timer(DOWNLOAD_SECONDS, download.set_result, ("Task result",)).start()
+
+                getattr(future, method_name)(timeout=0)
+                self.assertEqual(future.result(timeout=0), "Task result")
+
+    def test_mocked_ended_task_counts_once(self) -> None:
+        """`wait()` and `as_completed()` add their waiter also to the futures of tasks that ended before."""
+
+        def wait_for_all(futures: List[ScalerFuture[Any]]) -> Set[Future[Any]]:
+            return wait(futures).done
+
+        for function in (wait_for_all, as_completed):
+            with self.subTest(function=function.__name__):
+                ended, download = self.__create_ended_future()
+                _client_id, running, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=None)
+                download.set_result(1)
+                threading.Timer(DOWNLOAD_SECONDS, running.set_result, (2,)).start()
+
+                self.assertEqual(set(function([ended, running])), {ended, running})
+
+    def test_mocked_wait_lets_the_agent_continue(self) -> None:
+        """`wait()` holds the locks of its futures while it reads them, and the agent needs them for the next result."""
+
+        ended, download = self.__create_ended_future()
+        client_id, running, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=2)
+        not_done: List[Any] = []
+
+        def wait_for_first_exception() -> None:
+            not_done.append(wait([ended, running], return_when=FIRST_EXCEPTION).not_done)
+
+        waiting = threading.Thread(target=wait_for_first_exception, daemon=True)
+        waiting.start()
+        waiting.join(DOWNLOAD_SECONDS)
+
+        def agent() -> None:
+            running.set_result_ready(ObjectID.generate_object_id(client_id), TaskResultType.success)
+            download.set_result(1)
+
+        threading.Thread(target=agent, daemon=True).start()
+        waiting.join(RESULT_TIMEOUT_SECONDS)
+        self.assertEqual(not_done, [set()])
+
+    def test_mocked_force_cancel_keeps_a_result(self) -> None:
+        """A task that ends while `clear()` or `disconnect()` cancels the others keeps its result."""
+
+        _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=None)
+        outcomes: List[Any] = []
+        future.add_done_callback(lambda future: outcomes.append(future.result()))
+        future.set_result(1)
+
+        future.force_set_canceled()
+
+        self.assertEqual(outcomes, [1])
+        self.assertEqual(future.result(), 1)
+
+        # Nobody can fetch the result of this one anymore.
+
+        ended, _download = self.__create_ended_future()
+        ended.force_set_canceled()
+        self.assertTrue(ended.cancelled())
+
+    def __create_ended_future(self) -> Tuple[ScalerFuture[Any], Future[Any]]:
+        """The future of a task that has ended, and the download of its result, which the test completes."""
+
+        client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=None)
+        download: Future[Any] = Future()
+        object_buffer.fetch_object.side_effect = None
+        object_buffer.fetch_object.return_value = download
+        future.set_result_ready(ObjectID.generate_object_id(client_id), TaskResultType.success)
+        return future, download
 
     @staticmethod
     def __create_mocked_future(

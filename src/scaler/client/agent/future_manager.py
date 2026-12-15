@@ -127,23 +127,28 @@ class ClientFutureManager(FutureManager):
             if task_id not in self._task_id_to_future:
                 return
 
-            future = self._task_id_to_future.pop(task_id)
+            future = self._task_id_to_future[task_id]
             assert cancel_confirm.taskId == future.task_id
 
-            match cancel_confirm_type:
-                case TaskCancelConfirmType.canceled:
-                    future.set_canceled()
+            if cancel_confirm_type != TaskCancelConfirmType.cancelFailed:
+                del self._task_id_to_future[task_id]
 
-                case TaskCancelConfirmType.cancelNotFound:
-                    logger.error(f"{task_id!r}: task to cancel not found")
-                    future.set_canceled()
+        # Completing a future should occur without holding the lock: `concurrent.futures.wait()` takes it while it holds
+        # the future's own lock.
 
-                case TaskCancelConfirmType.cancelFailed:
-                    logger.error(f"{task_id!r}: task cancel failed")
-                    self._task_id_to_future[task_id] = future
+        match cancel_confirm_type:
+            case TaskCancelConfirmType.canceled:
+                future.set_canceled()
 
-                case _:
-                    assert_never(cancel_confirm_type)
+            case TaskCancelConfirmType.cancelNotFound:
+                logger.error(f"{task_id!r}: task to cancel not found")
+                future.set_canceled()
+
+            case TaskCancelConfirmType.cancelFailed:
+                logger.error(f"{task_id!r}: task cancel failed")
+
+            case _:
+                assert_never(cancel_confirm_type)
 
     @staticmethod
     def __get_result_object_id(result: TaskResult) -> Optional[ObjectID]:

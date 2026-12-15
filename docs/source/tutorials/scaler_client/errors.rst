@@ -26,6 +26,7 @@ Scaler has a few errors of its own, which ``scaler`` exports:
      - The client is used after ``disconnect()``, ``shutdown()`` or the end of its ``with`` block.
    * - ``MissingObjects``
      - A task refers to an object that the client has cleared, or that another client sent.
+       Also raised by ``result()`` if the client has cleared a result before it was read.
 
 Losing the cluster
 ------------------

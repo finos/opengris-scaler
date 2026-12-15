@@ -531,6 +531,10 @@ class TestClient(unittest.TestCase):
             finished_future = client.submit(round, 3.14)
             finished_future.result()
 
+            unread_future = client.submit(round, 3.14)
+            while not unread_future.done():
+                time.sleep(0.01)
+
             arg_reference = client.send_object(0.5)
             unfinished_future = client.submit(noop_sleep, arg_reference)
 
@@ -541,6 +545,10 @@ class TestClient(unittest.TestCase):
             with self.assertRaises(CancelledError):
                 unfinished_future.result()
             self.assertTrue(unfinished_future.cancelled())
+
+            # clear() deletes the results that nobody has read
+            with self.assertRaises(MissingObjects):
+                unread_future.result(timeout=RESULT_TIMEOUT_SECONDS)
 
             # using an old reference should fail
             with self.assertRaises(MissingObjects):

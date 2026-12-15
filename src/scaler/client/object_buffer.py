@@ -12,6 +12,7 @@ from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.serializer.mixins import Serializer
 from scaler.io.mixins import SyncConnector
 from scaler.protocol.capnp import ObjectInstruction, ObjectMetadata
+from scaler.utility.exceptions import MissingObjects
 from scaler.utility.identifiers import ClientID, ObjectID
 from scaler.utility.serialization import deserialize_failure
 
@@ -104,6 +105,10 @@ class ObjectBuffer:
 
             self._pending_objects.clear()
 
+    def add_result_object(self, object_id: ObjectID) -> None:
+        """Adds a task's result, which `fetch_object()` can fetch until `clear()` deletes it."""
+        self._valid_object_ids.add(object_id)
+
     def fetch_object(
         self, object_id: ObjectID, is_exception: bool, delete_after_fetch: bool
     ) -> concurrent.futures.Future[Any]:
@@ -150,7 +155,11 @@ class ObjectBuffer:
     async def __get_object(self, object_id: ObjectID, is_exception: bool, delete_after_fetch: bool) -> Any:
         connector_storage = await self._bridge.object_storage_connector()
 
+        if not self.is_valid_object_id(object_id):  # the server would wait until somebody sends this object again
+            raise MissingObjects("the client has cleared the result of this task")
+
         payload = await connector_storage.get_object(object_id)
+        self._valid_object_ids.discard(object_id)
 
         if delete_after_fetch:
             await connector_storage.delete_object(object_id)

@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import threading
 import unittest
 from unittest.mock import Mock
 
@@ -12,9 +13,11 @@ from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.io.mixins import SyncConnector
-from scaler.protocol.capnp import Task
+from scaler.protocol.capnp import Task, TaskCancelConfirm, TaskCancelConfirmType
 from scaler.utility.exceptions import DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
+
+LOCK_TIMEOUT_SECONDS = 5
 
 
 async def _add(x: int, y: int) -> int:
@@ -80,6 +83,28 @@ class TestClientFutureManager(unittest.IsolatedAsyncioTestCase):
         exceptions = [self.manager.get_end(), self.manager.get_end(), *(future.exception() for future in futures)]
         self.assertEqual({repr(exception) for exception in exceptions}, {"DisconnectedError('lost the connection')"})
         self.assertEqual(len({id(exception) for exception in exceptions}), len(exceptions))
+
+    async def test_a_cancel_confirm_does_not_hold_the_lock_while_it_waits_for_the_future(self) -> None:
+        """`concurrent.futures.wait()` holds the future's lock and takes this one, to start the download of a result."""
+        future = self._create_task_future()
+        self.manager.add_future(future)
+        agent = threading.Thread(
+            target=self.manager.on_task_cancel_confirm, args=(self._confirm_cancel(future),), daemon=True
+        )
+
+        with future._condition:
+            agent.start()
+            agent.join(0.1)
+            self.assertTrue(agent.is_alive())
+            self.assertTrue(self.manager._lock.acquire(timeout=0))
+            self.manager._lock.release()
+
+        agent.join(LOCK_TIMEOUT_SECONDS)
+        self.assertTrue(future.cancelled())
+
+    @staticmethod
+    def _confirm_cancel(future: ScalerFuture[int]) -> TaskCancelConfirm:
+        return TaskCancelConfirm(taskId=future.task_id, cancelConfirmType=TaskCancelConfirmType.canceled)
 
     @staticmethod
     def _create_task_future() -> ScalerFuture[int]:
