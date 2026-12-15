@@ -1,7 +1,9 @@
 import asyncio
 import inspect
 import threading
+import time
 import unittest
+from typing import List, Optional
 from unittest.mock import Mock
 
 from typing_extensions import override
@@ -13,11 +15,12 @@ from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.io.mixins import SyncConnector
-from scaler.protocol.capnp import Task, TaskCancelConfirm, TaskCancelConfirmType
+from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType
 from scaler.utility.exceptions import DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 
 LOCK_TIMEOUT_SECONDS = 5
+CANCEL_TIMEOUT_SECONDS = 0.5
 
 
 async def _add(x: int, y: int) -> int:
@@ -102,12 +105,50 @@ class TestClientFutureManager(unittest.IsolatedAsyncioTestCase):
         agent.join(LOCK_TIMEOUT_SECONDS)
         self.assertTrue(future.cancelled())
 
+    async def test_every_cancel_is_requested_before_the_first_wait(self) -> None:
+        """Newest first, as a worker that stops a running task starts its next one. A graph is canceled as a whole."""
+        connector, graph_task_id = Mock(spec=SyncConnector), TaskID.generate_task_id()
+        futures = [
+            *(self._create_task_future(connector) for _ in range(2)),
+            *(self._create_task_future(connector, graph_task_id) for _ in range(3)),
+            self._create_task_future(connector),
+        ]
+        for future in futures:
+            self.manager.add_future(future)
+
+        expected_task_ids = [futures[5].task_id, graph_task_id, futures[1].task_id, futures[0].task_id]
+        requested_task_ids: List[TaskID] = []
+
+        def confirm_after_the_last_request(task_cancel: TaskCancel) -> None:
+            requested_task_ids.append(task_cancel.taskId)
+            if len(requested_task_ids) == len(expected_task_ids):
+                for future in futures:
+                    self.manager.on_task_cancel_confirm(self._confirm_cancel(future))
+
+        connector.send.side_effect = confirm_after_the_last_request
+        self.manager.cancel_all_futures(timeout_seconds=CANCEL_TIMEOUT_SECONDS)
+
+        self.assertEqual(requested_task_ids, expected_task_ids)
+
+    async def test_cancel_all_futures_gives_up_on_a_scheduler_that_does_not_confirm(self) -> None:
+        futures = [self._create_task_future() for _ in range(3)]
+        for future in futures:
+            self.manager.add_future(future)
+
+        start = time.monotonic()
+        self.manager.cancel_all_futures(timeout_seconds=CANCEL_TIMEOUT_SECONDS)
+
+        self.assertLess(time.monotonic() - start, CANCEL_TIMEOUT_SECONDS * len(futures))
+        self.assertTrue(all(future.cancelled() for future in futures))
+
     @staticmethod
     def _confirm_cancel(future: ScalerFuture[int]) -> TaskCancelConfirm:
         return TaskCancelConfirm(taskId=future.task_id, cancelConfirmType=TaskCancelConfirmType.canceled)
 
     @staticmethod
-    def _create_task_future() -> ScalerFuture[int]:
+    def _create_task_future(
+        connector: Optional[SyncConnector] = None, group_task_id: Optional[TaskID] = None
+    ) -> ScalerFuture[int]:
         client_id = ClientID.generate_client_id()
         return ScalerFuture(
             task=Task(
@@ -119,9 +160,9 @@ class TestClientFutureManager(unittest.IsolatedAsyncioTestCase):
                 capabilities={},
             ),
             is_delayed=True,
-            group_task_id=None,
+            group_task_id=group_task_id,
             serializer=DefaultSerializer(),
-            connector_agent=Mock(spec=SyncConnector),
+            connector_agent=connector or Mock(spec=SyncConnector),
             object_buffer=Mock(spec=ObjectBuffer),
             bridge=Mock(spec=ClientAgentBridge),
         )

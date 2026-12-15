@@ -55,7 +55,10 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
         )
 
     def notice_scheduler_activity(self) -> None:
-        self._last_scheduler_contact = time.time()
+        # After a longer silence this process did not run, and the scheduler dropped it: `routine()` ends the client.
+        now = time.time()
+        if now - self._last_scheduler_contact <= self._death_timeout_seconds:
+            self._last_scheduler_contact = now
 
     async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho) -> None:
         if not self._connected:

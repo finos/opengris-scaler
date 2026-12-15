@@ -70,6 +70,11 @@ class ScalerFuture(concurrent.futures.Future[_T]):
     def task_id(self) -> TaskID:
         return self._task_id
 
+    @property
+    def canceled_task_id(self) -> TaskID:
+        """The task that `cancel()` cancels: a graph can only be canceled as a whole."""
+        return self._task_id if self._group_task_id is None else self._group_task_id
+
     def profiling_info(self) -> ProfileResult:
         with self._condition:
             if self._profiling_info is None:
@@ -187,12 +192,7 @@ class ScalerFuture(concurrent.futures.Future[_T]):
             if not self._cancel_requested:
                 # Send cancellation request to the server
                 cancel_flags = TaskCancel.TaskCancelFlags(force=True)
-
-                if self._group_task_id is not None:
-                    self._connector_agent.send(TaskCancel(taskId=self._group_task_id, flags=cancel_flags))
-                else:
-                    self._connector_agent.send(TaskCancel(taskId=self._task_id, flags=cancel_flags))
-
+                self._connector_agent.send(TaskCancel(taskId=self.canceled_task_id, flags=cancel_flags))
                 self._cancel_requested = True
 
             # Wait for the answer from the server, can either be a cancel confirmation, or the results if the task

@@ -1,7 +1,9 @@
+import atexit
 import dataclasses
 import functools
 import logging
 import sys
+import weakref
 from collections import Counter
 from contextlib import suppress
 from types import TracebackType
@@ -15,6 +17,7 @@ from scaler.client.object_reference import ObjectReference
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.client.serializer.mixins import Serializer
 from scaler.config.common.security import SecurityConfig
+from scaler.config.constants import CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS
 from scaler.config.defaults import DEFAULT_CLIENT_TIMEOUT_SECONDS, DEFAULT_HEARTBEAT_INTERVAL_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import NetworkBackend, SyncConnector
@@ -53,6 +56,16 @@ class _CallNode:
         for arg in self.args:
             if not isinstance(arg, str):
                 raise TypeError(f"argument `{arg}` must be a string and the string has to be in the graph")
+
+
+_clients: "weakref.WeakSet[Client]" = weakref.WeakSet()
+
+
+@atexit.register
+def _disconnect_clients() -> None:
+    """For a script that ends without `disconnect()`: the agents' threads have stopped once `__del__()` runs."""
+    for client in list(_clients):
+        client.disconnect()
 
 
 class Client:
@@ -163,6 +176,7 @@ class Client:
         )
 
         self._connector_agent = self._bridge.connector  # last, as it makes `disconnect()` wait for the agent
+        _clients.add(self)
 
     @property
     def identity(self) -> ClientID:
@@ -274,8 +288,10 @@ class Client:
             function_object_id, args, kwargs, call_cache, delayed=True, capabilities=capabilities
         )
 
-        self._future_manager.add_future(future)
         self._object_buffer.commit_send_objects()
+
+        # after the upload: if Ctrl-C ends that, the task is never sent, and nobody would confirm its cancel
+        self._future_manager.add_future(future)
         assert self._connector_agent is not None
         self._connector_agent.send(task)
         return future
@@ -344,18 +360,17 @@ class Client:
             for args in iterable_list
         ]
 
-        for _, future in submissions:
-            self._future_manager.add_future(future)
         self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
-        for task, _ in submissions:
+        for task, future in submissions:
+            self._future_manager.add_future(future)
             self._connector_agent.send(task)
 
         try:
             return [future.result() for _, future in submissions]
         except BaseException:
             # As Executor.map() does: nobody can read the other results anymore. Nobody needs the scheduler's answers.
-            for _, future in submissions:
+            for _, future in reversed(submissions):  # a worker that stops a task starts its next one
                 with suppress(TimeoutError):
                     future.cancel(timeout=0)
             raise
@@ -406,6 +421,8 @@ class Client:
             node_name_to_argument, call_graph, keys, call_cache, block, capabilities
         )
 
+        self._object_buffer.commit_send_objects()
+
         # future needs to be added first to avoid having task completes too early
         self._future_manager.add_future(
             self._future_factory(
@@ -424,7 +441,6 @@ class Client:
         for future in compute_futures.values():
             self._future_manager.add_future(future)
 
-        self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
         self._connector_agent.send(graph_task)
 
@@ -486,17 +502,18 @@ class Client:
         if self._connector_agent is None:
             return
 
-        if self._future_manager.get_end() is not None:
+        assert self._bridge is not None
+        if not self._bridge.is_alive():
             self.__destroy()
             return
 
         logger.info(f"ScalerClient: disconnect from {self._scheduler_address!r}")
 
-        self._future_manager.cancel_all_futures()
-
-        self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
-
-        self.__destroy()
+        try:
+            self._future_manager.cancel_all_futures(CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS)
+        finally:  # also on Ctrl-C, as the scheduler then cancels the rest
+            self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
+            self.__destroy()
 
     def __receive_shutdown_response(self) -> None:
         assert self._connector_agent is not None
@@ -523,7 +540,7 @@ class Client:
 
         logger.info(f"ScalerClient: request shutdown for {self._scheduler_address!r}")
 
-        self._future_manager.cancel_all_futures()
+        self._future_manager.cancel_all_futures(CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS)
 
         self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.shutdown))
         try:

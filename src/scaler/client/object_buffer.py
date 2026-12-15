@@ -168,7 +168,12 @@ class ObjectBuffer:
 
         # Deserializing a large object takes a significant amount of time, so it does not run on the agent's event
         # loop.
-        return await asyncio.get_running_loop().run_in_executor(None, deserializer, payload)
+        try:
+            deserialization = asyncio.get_running_loop().run_in_executor(None, deserializer, payload)
+        except RuntimeError:  # no thread can start anymore while the interpreter waits for the script's last threads
+            return deserializer(payload)
+
+        return await deserialization
 
     def __construct_serializer(self) -> ObjectCache:
         serializer_payload = cloudpickle.dumps(self._serializer, protocol=pickle.HIGHEST_PROTOCOL)

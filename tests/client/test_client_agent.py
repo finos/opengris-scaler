@@ -1,8 +1,10 @@
 import asyncio
 import errno
+import functools
 import time
 import unittest
-from typing import Any, Awaitable, Callable, Optional
+from concurrent.futures import Future
+from typing import Any, Awaitable, Callable, Optional, Set, Type, cast
 from unittest.mock import Mock, patch
 
 from typing_extensions import override
@@ -10,11 +12,12 @@ from typing_extensions import override
 from scaler.client.agent.agent_future import AgentFuture
 from scaler.client.agent.client_agent import ClientAgent
 from scaler.client.agent.future_manager import ClientFutureManager
+from scaler.client.agent.heartbeat_manager import ClientHeartbeatManager
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.config.types.address import AddressConfig
-from scaler.io.mixins import NetworkBackend
+from scaler.io.mixins import AsyncConnector, NetworkBackend
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
-from scaler.protocol.capnp import BaseMessage, TaskLog
+from scaler.protocol.capnp import BaseMessage, ClientDisconnect, TaskLog
 from scaler.utility.exceptions import ClientQuitException, DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID
 
@@ -49,7 +52,7 @@ class _FakeConnector:
 
         await asyncio.Event().wait()
 
-    async def send(self, *_args: Any, **_kwargs: Any) -> None:
+    async def send(self, message: BaseMessage, *, detached: bool) -> None:
         pass
 
     def destroy(self) -> None:
@@ -71,6 +74,44 @@ class _BusySchedulerConnector(_FakeConnector):
         await asyncio.sleep(self.MESSAGE_INTERVAL_SECONDS)
         if time.monotonic() < self._idle_at:
             await self.callback(TaskLog(taskId=b"", logType=TaskLog.LogType.stdout, content=""))
+
+
+class _LeavingClientConnector(_FakeConnector):
+    """A client that calls `disconnect()`."""
+
+    @override
+    async def routine(self) -> None:
+        await self.callback(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
+
+
+class _DetachingConnector(_FakeConnector):
+    """Sends a detached message as YMQ's connector does: in the next iteration of the event loop."""
+
+    def __init__(self, address: str) -> None:
+        super().__init__(address)
+        self.sent_message_types: Set[Type[BaseMessage]] = set()
+
+    @override
+    async def send(self, message: BaseMessage, *, detached: bool) -> None:
+        assert detached
+        self._sending = asyncio.ensure_future(self._send(message))
+
+    async def _send(self, message: BaseMessage) -> None:
+        if not self.is_destroyed:
+            self.sent_message_types.add(type(message))
+
+
+class TestClientHeartbeatManager(unittest.IsolatedAsyncioTestCase):
+    async def test_a_process_that_was_stopped_is_disconnected(self) -> None:
+        """Such as a suspended laptop. The messages that it reads first are from before the scheduler dropped it."""
+        manager = ClientHeartbeatManager(TIMEOUT_SECONDS, storage_address_future=Future())
+        manager.register(connector_external=cast(AsyncConnector, _FakeConnector(SCHEDULER)))
+        await manager.routine()
+
+        with patch("time.time", return_value=time.time() + 2 * TIMEOUT_SECONDS):
+            manager.notice_scheduler_activity()
+            with self.assertRaisesRegex(DisconnectedError, "did not answer"):
+                await manager.routine()
 
 
 class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
@@ -116,6 +157,12 @@ class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
         await self._run_agent(client=_FakeConnector(SCHEDULER, routine_error=ClientQuitException("disconnected")))
         self._assert_end(ClientQuitException, "disconnected")
 
+    async def test_the_client_tells_the_scheduler_that_it_leaves(self) -> None:
+        """Without this message, the scheduler keeps the tasks and objects of the client until its timeout."""
+        scheduler = _DetachingConnector(SCHEDULER)
+        await self._run_agent(client=_LeavingClientConnector(SCHEDULER), scheduler=scheduler)
+        self.assertIn(ClientDisconnect, scheduler.sent_message_types)
+
     async def test_a_defect_is_also_raised_in_the_agent(self) -> None:
         with self.assertRaisesRegex(TypeError, "a defect"):
             await self._run_agent(scheduler=_FakeConnector(SCHEDULER, routine_error=TypeError("a defect")))
@@ -156,12 +203,14 @@ class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
     def _create_agent(
         self, client: _FakeConnector, scheduler: _FakeConnector, object_storage: _FakeConnector
     ) -> ClientAgent:
-        def create_scheduler_connector(identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]) -> Any:
-            scheduler.callback = callback
-            return scheduler
+        def create(
+            connector: _FakeConnector, identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]
+        ) -> Any:
+            connector.callback = callback
+            return connector
 
         backend = Mock(spec=NetworkBackend)
-        backend.create_async_connector.side_effect = create_scheduler_connector
+        backend.create_async_connector.side_effect = functools.partial(create, scheduler)
         backend.create_async_object_storage_connector.return_value = object_storage
 
         self.future_manager = ClientFutureManager(DefaultSerializer())
@@ -173,7 +222,7 @@ class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
             timeout_seconds=TIMEOUT_SECONDS,
             heartbeat_interval_seconds=TIMEOUT_SECONDS,
             serializer=DefaultSerializer(),
-            internal_connector_factory=Mock(return_value=client),
+            internal_connector_factory=functools.partial(create, client),
             object_storage_address=OBJECT_STORAGE,
         )
 

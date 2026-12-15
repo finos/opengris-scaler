@@ -126,7 +126,7 @@ class FutureManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def cancel_all_futures(self) -> None:
+    def cancel_all_futures(self, timeout_seconds: Optional[float] = None) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod

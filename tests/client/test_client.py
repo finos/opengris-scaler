@@ -12,6 +12,7 @@ import unittest
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from multiprocessing.context import SpawnProcess
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple, Type
+from unittest.mock import patch
 
 import numpy as np
 from typing_extensions import override
@@ -20,6 +21,7 @@ from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
+from scaler.config.constants import CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.types.worker import WorkerCapabilities
 from scaler.utility.exceptions import DisconnectedError, MissingObjects, ProcessorDiedError
@@ -365,6 +367,20 @@ class TestClient(unittest.TestCase):
             client.disconnect()
             client.disconnect()
             client.disconnect()
+
+    def test_ctrl_c_during_an_upload(self) -> None:
+        """Nobody confirms the cancel of a task that the client did not send, so `disconnect()` must not wait for it."""
+        with Client(self.address) as client:
+            with patch.object(client._object_buffer, "commit_send_objects", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    client.submit(noop, 1)
+                with self.assertRaises(KeyboardInterrupt):
+                    client.map(noop, [1])
+                with self.assertRaises(KeyboardInterrupt):
+                    client.get({"a": 1, "b": (noop, "a")}, ["b"])
+
+            start = time.monotonic()
+        self.assertLess(time.monotonic() - start, CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS)
 
     def test_processor_died(self) -> None:
         def func() -> None:

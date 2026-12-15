@@ -7,7 +7,7 @@ Call ``result()`` to retrieve the value.
 ``submit(fn, *args, **kwargs)`` runs ``fn(*args, **kwargs)`` on a worker, as ``concurrent.futures.Executor.submit()`` does.
 When the arguments do not fit the function, ``result()`` raises the ``TypeError``.
 
-Read the results before the client disconnects, which the end of a ``with Client(...)`` block does.
+Read the results before the client disconnects, which the end of a ``with Client(...)`` block or of the script does.
 Unfinished tasks are cancelled then, and a result that ``result()`` did not fetch yet is lost.
 
 .. literalinclude:: ../../../../examples/simple_client.py

@@ -2,7 +2,9 @@ import asyncio
 import copy
 import logging
 import threading
+import time
 from concurrent.futures import Future, InvalidStateError
+from contextlib import suppress
 from typing import Any, Dict, Optional, Set, assert_never
 
 from scaler.client.agent.agent_future import AgentFuture
@@ -49,7 +51,8 @@ class ClientFutureManager(FutureManager):
 
         future.end(end)
 
-    def cancel_all_futures(self) -> None:
+    def cancel_all_futures(self, timeout_seconds: Optional[float] = None) -> None:
+        """Cancels every task, and waits at most `timeout_seconds` in total until the scheduler has confirmed that."""
         with self._lock:
             futures_to_cancel = list(self._task_id_to_future.values())
 
@@ -57,20 +60,25 @@ class ClientFutureManager(FutureManager):
         # `cancel()` is blocking, and requires the manager to process result and cancel confirm messages.
 
         logger.info(f"canceling {len(futures_to_cancel)} task(s)")
+
+        # All requests go out before the first wait, the newest task first: a worker that stops a task starts its next.
+        for future in {future.canceled_task_id: future for future in reversed(futures_to_cancel)}.values():
+            with suppress(TimeoutError):
+                future.cancel(timeout=0)
+
+        deadline = None if timeout_seconds is None else time.monotonic() + timeout_seconds
+        unconfirmed_count = 0
         for future in futures_to_cancel:
             try:
-                future.cancel()
-            except Exception:
-                logger.exception("failed to cancel future during disconnect")
+                future.cancel(timeout=None if deadline is None else max(0, deadline - time.monotonic()))
+            except TimeoutError:
+                unconfirmed_count += 1
 
-            # The network-driven cancel above may not transition the future to CANCELLED if the
-            # agent thread races to set an exception/result on it during the cancel-confirm
-            # round-trip (e.g. end_all_futures runs while we are waiting on the cancel
-            # confirm, leaving the future FINISHED instead of CANCELLED). The client is
-            # disconnecting; the original outcome is no longer reachable to user code, so
-            # collapse to CANCELLED so callers observing the future see a consistent state.
-            if not future.cancelled():
-                future.force_set_canceled()
+            # Its task may have ended in the meantime, with a result that nobody can fetch anymore.
+            future.force_set_canceled()
+
+        if unconfirmed_count > 0:
+            logger.warning(f"the scheduler did not confirm {unconfirmed_count} cancel(s) in {timeout_seconds} seconds")
 
     def end_all_futures(self, end: Exception) -> None:
         with self._lock:
