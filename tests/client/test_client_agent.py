@@ -18,7 +18,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncConnector, NetworkBackend
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
 from scaler.protocol.capnp import BaseMessage, ClientDisconnect, TaskLog
-from scaler.utility.exceptions import ClientQuitException, DisconnectedError, ObjectStorageException
+from scaler.utility.exceptions import ClientQuitError, DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID
 
 SCHEDULER = "tcp://127.0.0.1:1"
@@ -154,8 +154,8 @@ class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):
         self._assert_end(DisconnectedError, f"lost the connection to object storage {OBJECT_STORAGE}")
 
     async def test_the_client_disconnects(self) -> None:
-        await self._run_agent(client=_FakeConnector(SCHEDULER, routine_error=ClientQuitException("disconnected")))
-        self._assert_end(ClientQuitException, "disconnected")
+        await self._run_agent(client=_FakeConnector(SCHEDULER, routine_error=ClientQuitError("disconnected")))
+        self._assert_end(ClientQuitError, "disconnected")
 
     async def test_the_client_tells_the_scheduler_that_it_leaves(self) -> None:
         """Without this message, the scheduler keeps the tasks and objects of the client until its timeout."""

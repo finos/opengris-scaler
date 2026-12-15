@@ -38,7 +38,7 @@ class DeserializeObjectError(Exception):
     pass
 
 
-class MissingObjects(Exception):
+class MissingObjectError(Exception):
     """A task refers to an object that its client has not sent, or has cleared since."""
 
     pass
@@ -48,7 +48,7 @@ class ClientShutdownException(Exception):
     pass
 
 
-class ClientQuitException(Exception):
+class ClientQuitError(Exception):
     """The client is used after its user disconnected it."""
 
     pass

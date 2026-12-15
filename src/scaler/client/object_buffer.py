@@ -12,7 +12,7 @@ from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.serializer.mixins import Serializer
 from scaler.io.mixins import SyncConnector
 from scaler.protocol.capnp import ObjectInstruction, ObjectMetadata
-from scaler.utility.exceptions import MissingObjects
+from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.identifiers import ClientID, ObjectID
 from scaler.utility.serialization import deserialize_failure
 
@@ -156,7 +156,7 @@ class ObjectBuffer:
         connector_storage = await self._bridge.object_storage_connector()
 
         if not self.is_valid_object_id(object_id):  # the server would wait until somebody sends this object again
-            raise MissingObjects("the client has cleared the result of this task")
+            raise MissingObjectError("the client has cleared the result of this task")
 
         payload = await connector_storage.get_object(object_id)
         self._valid_object_ids.discard(object_id)

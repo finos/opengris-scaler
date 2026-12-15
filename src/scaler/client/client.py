@@ -25,7 +25,7 @@ from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
 from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
-from scaler.utility.exceptions import MissingObjects
+from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
@@ -596,7 +596,7 @@ class Client:
             return self._object_buffer.buffer_send_object(arg, name, call_cache).object_id
 
         if not self._object_buffer.is_valid_object_id(arg.object_id):
-            raise MissingObjects(f"unknown object: {arg.object_id!r}.")
+            raise MissingObjectError(f"unknown object: {arg.object_id!r}.")
 
         return arg.object_id
 

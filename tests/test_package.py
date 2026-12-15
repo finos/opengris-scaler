@@ -3,10 +3,10 @@ import unittest
 import scaler
 
 ERRORS_TO_CATCH = (
-    "ClientQuitException",
+    "ClientQuitError",
     "DeserializeObjectError",
     "DisconnectedError",
-    "MissingObjects",
+    "MissingObjectError",
     "ProcessorDiedError",
     "SchedulerError",
     "TaskExceptionNotSerializableError",

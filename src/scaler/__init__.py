@@ -3,10 +3,10 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 from scaler.utility.exceptions import (
-    ClientQuitException,
+    ClientQuitError,
     DeserializeObjectError,
     DisconnectedError,
-    MissingObjects,
+    MissingObjectError,
     ProcessorDiedError,
     SchedulerError,
     TaskExceptionNotSerializableError,
@@ -31,10 +31,10 @@ logging.getLogger("scaler").addHandler(logging.NullHandler())
 __all__ = [
     "__version__",
     "Client",
-    "ClientQuitException",
+    "ClientQuitError",
     "DeserializeObjectError",
     "DisconnectedError",
-    "MissingObjects",
+    "MissingObjectError",
     "ProcessorDiedError",
     "ScalerFuture",
     "Scheduler",

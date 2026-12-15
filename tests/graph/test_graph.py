@@ -8,7 +8,7 @@ from typing import Any, Dict, List, NoReturn, Tuple
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
-from scaler.utility.exceptions import MissingObjects
+from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
@@ -191,7 +191,7 @@ class TestGraph(unittest.TestCase):
             client.clear()
 
             for reference in (cleared_reference, other_client.send_object(5)):
-                with self.assertRaises(MissingObjects):
+                with self.assertRaises(MissingObjectError):
                     client.get({"a": reference, "b": (inc, "a")}, keys=["b"])
 
     def test_keys_can_be_any_iterable(self) -> None:

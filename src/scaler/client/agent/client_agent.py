@@ -31,7 +31,7 @@ from scaler.protocol.capnp import (
     TaskResult,
 )
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
-from scaler.utility.exceptions import ClientQuitException, DisconnectedError, ObjectStorageException
+from scaler.utility.exceptions import ClientQuitError, DisconnectedError, ObjectStorageException
 from scaler.utility.identifiers import ClientID
 
 logger = logging.getLogger(__name__)
@@ -124,7 +124,7 @@ class ClientAgent(threading.Thread):
         try:
             self.__initialize()
             await self.__get_loops()
-        except (ClientQuitException, DisconnectedError) as e:
+        except (ClientQuitError, DisconnectedError) as e:
             self.__end(e)
         except YMQException as e:
             self.__end(DisconnectedError(f"lost the connection to scheduler {self._scheduler_address!r}: {e.message}"))

@@ -22,9 +22,9 @@ Scaler has a few errors of its own, which ``scaler`` exports:
      - The scheduler failed while it handled the task. Its log has the reason.
    * - ``DisconnectedError``
      - The client cannot reach the scheduler or the object storage, or has lost it.
-   * - ``ClientQuitException``
+   * - ``ClientQuitError``
      - The client is used after ``disconnect()``, ``shutdown()`` or the end of its ``with`` block.
-   * - ``MissingObjects``
+   * - ``MissingObjectError``
      - A task refers to an object that the client has cleared, or that another client sent.
        Also raised by ``result()`` if the client has cleared a result before it was read.
 

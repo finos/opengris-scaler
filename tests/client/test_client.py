@@ -24,7 +24,7 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.types.worker import WorkerCapabilities
-from scaler.utility.exceptions import DisconnectedError, MissingObjects, ProcessorDiedError
+from scaler.utility.exceptions import DisconnectedError, MissingObjectError, ProcessorDiedError
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
@@ -563,11 +563,11 @@ class TestClient(unittest.TestCase):
             self.assertTrue(unfinished_future.cancelled())
 
             # clear() deletes the results that nobody has read
-            with self.assertRaises(MissingObjects):
+            with self.assertRaises(MissingObjectError):
                 unread_future.result(timeout=RESULT_TIMEOUT_SECONDS)
 
             # using an old reference should fail
-            with self.assertRaises(MissingObjects):
+            with self.assertRaises(MissingObjectError):
                 client.submit(noop_sleep, arg_reference).result()
 
             # but new tasks should work fine
