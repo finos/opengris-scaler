@@ -104,7 +104,7 @@ class ObjectCache(threading.Thread):
         self._cached_objects_alive_since[object_id] = time.time()
 
         if isinstance(obj, DeserializeObjectError):
-            raise obj
+            raise obj.with_traceback(None)  # the cached error must not collect the frames of every task
 
         return obj
 

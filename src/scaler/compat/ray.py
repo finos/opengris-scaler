@@ -110,7 +110,7 @@ def scaler_init(
     logging_level: str = DEFAULT_LOGGING_LEVEL,
     logging_config_file: Optional[str] = None,
     # client-specific options
-    profiling: bool = False,
+    profiling: Optional[bool] = None,
     timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
     serializer: Serializer = DefaultSerializer(),
     stream_output: bool = False,

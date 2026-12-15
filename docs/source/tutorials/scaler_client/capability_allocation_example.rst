@@ -17,6 +17,11 @@ Why this matters:
 * Capability constraints route tasks to compatible workers.
 * Non-constrained tasks can use general workers, improving cluster utilization.
 
+How tasks and workers are matched:
+
+* The scheduler only looks at capabilities if its allocation policy does, such as ``allocate=capability``. See :doc:`../policy_engine`.
+* Only the names count: a worker with ``gpu=1`` also runs tasks that ask for ``{"gpu": 2}``.
+
 .. _client-capabilities:
 
 Client capabilities

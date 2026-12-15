@@ -1,4 +1,5 @@
 import time
+import traceback
 import unittest
 from typing import Any
 from unittest.mock import Mock
@@ -58,6 +59,20 @@ class ObjectCacheDeserializeFailureTest(unittest.TestCase):
             self.cache.get_object(self.object_id)
         self.assertIn("ModuleNotFoundError", str(ctx.exception))
         self.assertIn("numpy", str(ctx.exception))
+
+    def test_the_error_of_an_object_does_not_grow_with_every_task(self) -> None:
+        """One error serves all tasks that use the object, and each raise would add its frames to the traceback."""
+        self.serializer.deserialize.side_effect = ModuleNotFoundError("No module named 'numpy'")
+        self.cache.add_object(self.client, self.object_id, b"payload-bytes")
+
+        frame_counts = []
+        for _ in range(2):
+            try:
+                self.cache.get_object(self.object_id)
+            except DeserializeObjectError as error:
+                frame_counts.append(len(traceback.extract_tb(error.__traceback__)))
+
+        self.assertEqual(frame_counts, [2, 2])
 
     def test_copy_object_raises_deserialize_error(self) -> None:
         self.serializer.deserialize.side_effect = ModuleNotFoundError("No module named 'numpy'")

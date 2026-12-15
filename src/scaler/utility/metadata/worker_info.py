@@ -86,7 +86,7 @@ def _get_failed_imports(exception: BaseException) -> Set[str]:
     current: Optional[BaseException] = exception
     while current is not None and id(current) not in seen:  # `raise error from error` refers to itself
         seen.add(id(current))
-        if isinstance(current, ImportError) and current.name is not None:
+        if isinstance(current, ImportError) and isinstance(current.name, str):
             modules.add(current.name.partition(".")[0])
         current = current.__cause__ or current.__context__
 
@@ -96,7 +96,8 @@ def _get_failed_imports(exception: BaseException) -> Set[str]:
 @functools.cache  # reads a file of every package, 0.2 s for 150 of them
 def _get_installed_packages() -> Dict[str, str]:
     packages: Dict[str, str] = {}
-    for distribution in importlib.metadata.distributions():
+    path = [entry for entry in sys.path if isinstance(entry, str)]  # imports skip other entries, distributions() fails
+    for distribution in importlib.metadata.distributions(path=path):
         try:
             name, version = _normalize(distribution.metadata["Name"]), distribution.version
         except Exception:  # a broken package must not hide the error of the task

@@ -388,7 +388,7 @@ class TestClient(unittest.TestCase):
             os._exit(1)  # noqa
 
         with Client(self.address) as client:
-            with self.assertRaises(ProcessorDiedError):
+            with self.assertRaisesRegex(ProcessorDiedError, "died with exit code 1"):
                 client.submit(func).result()
 
     def test_an_error_names_the_worker_that_it_comes_from(self) -> None:

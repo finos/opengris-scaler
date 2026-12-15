@@ -13,7 +13,7 @@ Scaler has a few errors of its own, which ``scaler`` exports:
    * - Error
      - Meaning
    * - ``ProcessorDiedError``
-     - The process that ran the task died, for example because it used too much memory. The text has its exit code.
+     - The process that ran the task died, for example because it used too much memory. The text has its exit code, see :ref:`exit-codes`.
    * - ``DeserializeObjectError``
      - The worker cannot load the function or an argument, for example because it does not have a package that they use.
    * - ``TaskExceptionNotSerializableError``
@@ -84,7 +84,23 @@ The exception ends with where the task ran, and how that differs from the client
         error = client.submit(parse, "one").exception()
         print(repr(error), error.worker_info.host, error.worker_info.packages["cloudpickle"])
 
+Type checkers do not know this attribute, so typed code reads it with ``getattr(error, "worker_info")``.
+
 A task that another task submitted keeps the worker that it failed on, also when the outer task lets the error through.
+
+.. _exit-codes:
+
+Exit codes of a process that died
+---------------------------------
+
+The text of ``ProcessorDiedError`` ends with the exit code of the process that ran the task:
+
+* ``-9 (SIGKILL)``: something killed the process, usually the operating system or Kubernetes because the memory was used up.
+* ``-11 (SIGSEGV)`` and ``-6 (SIGABRT)``: native code crashed, such as a C extension.
+* ``0`` or a positive number: the task ended the process, for example with ``sys.exit()`` or ``os._exit()``.
+  ``ProcessPoolExecutor`` raises the ``SystemExit`` in the script instead, which ends it.
+
+On Windows, a crash has a large positive number, such as ``3221225477`` for an access violation.
 
 Different Python versions
 -------------------------

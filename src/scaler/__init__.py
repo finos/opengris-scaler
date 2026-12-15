@@ -69,7 +69,7 @@ def _browser_unsupported_stub(name: str, reason: str) -> Any:
     return _BrowserUnsupported
 
 
-def __getattr__(name: str) -> Any:
+def _import_on_first_use(name: str) -> Any:
     if name in {"Client", "ScalerFuture"}:
         module = import_module(".client.client", __name__)
         return getattr(module, name)
@@ -101,3 +101,7 @@ def __getattr__(name: str) -> Any:
         return getattr(module, name)
 
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:  # a type checker would accept every name
+    __getattr__ = _import_on_first_use

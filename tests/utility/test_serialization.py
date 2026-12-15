@@ -86,6 +86,18 @@ class TestSerializeFailure(unittest.TestCase):
 
         self.assertEqual(restored.__notes__, ["for the third row", describe_worker(worker)])
 
+    def test_notes_that_are_no_text_do_not_hide_the_error(self) -> None:
+        worker = get_worker_info(ValueError())
+        for notes in (None, [1, None]):
+            with self.subTest(notes=notes):
+                error = ValueError("boom")
+                setattr(error, "__notes__", notes)
+
+                restored = deserialize_failure(serialize_failure(error, worker))
+
+                self.assertEqual(repr(restored), "ValueError('boom')")
+                self.assertEqual(restored.__notes__, [*(notes or ()), describe_worker(worker)])
+
     def test_the_error_of_a_nested_task_is_compared_with_the_outermost_client_only(self) -> None:
         worker = dataclasses.replace(get_worker_info(), host="nested")
         error = deserialize_failure(serialize_failure(ValueError("boom"), worker))
@@ -94,6 +106,18 @@ class TestSerializeFailure(unittest.TestCase):
         restored = deserialize_failure(serialize_failure(error, get_worker_info(error)))
 
         self.assertEqual(restored.__notes__, [describe_worker(worker)])
+
+    def test_a_chain_of_causes_that_is_too_long_to_pickle_keeps_its_text(self) -> None:
+        """A function that wraps the error of its own call in another one raises such a chain when it never stops."""
+        error = ValueError("level 0")
+        for level in range(1, 2 * sys.getrecursionlimit()):
+            cause, error = error, ValueError(f"level {level}")
+            error.__cause__ = cause
+
+        restored = deserialize_failure(serialize_failure(error))
+
+        self.assertIsInstance(restored, TaskExceptionNotSerializableError)
+        self.assertEqual(str(restored), f"ValueError: {error}")
 
     def test_exception_with_broken_str_still_serializes(self) -> None:
         class BrokenStr(Exception):

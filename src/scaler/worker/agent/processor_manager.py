@@ -171,9 +171,11 @@ class VanillaProcessorManager(ProcessorManager):
         # (`Process.exitcode` reaps on read). Name the signal so an OOM kill (SIGKILL) is obvious in the logs
         # instead of just "zombie". Logged before the kill below, so the diagnosis is not separated from the
         # processor it describes by the restart's own logging.
-        death = f"process_status={process_status!r} exitcode={describe_exitcode(holder.exitcode())}"
+        exitcode = describe_exitcode(holder.exitcode())
         task_note = f", task_id={task.taskId.hex()}" if task is not None else ""
-        logger.warning(f"{self._identity!r}: Processor[{holder.pid()}] died: {death}{task_note}")
+        logger.warning(
+            f"{self._identity!r}: Processor[{holder.pid()}] died: {process_status=} {exitcode=!s}{task_note}"
+        )
 
         reason = "process died"
         if holder == self._current_holder:
@@ -189,7 +191,8 @@ class VanillaProcessorManager(ProcessorManager):
             result_object_id = ObjectID.generate_object_id(source)
             # in a thread, as reading the installed packages can take seconds on a network drive
             worker_info = await asyncio.to_thread(get_worker_info)
-            result_object_bytes = serialize_failure(ProcessorDiedError(death), worker_info)
+            error = ProcessorDiedError(f"the process that ran the task died with exit code {exitcode}")
+            result_object_bytes = serialize_failure(error, worker_info)
 
             await self._connector_storage.set_object(result_object_id, result_object_bytes)
             await self._connector_external.send(

@@ -20,11 +20,10 @@ class _Failure:
 
 def serialize_failure(exception: BaseException, worker_info: Optional[WorkerInfo] = None) -> bytes:
     """`worker_info` is where the task failed, None if that was not on a worker."""
-    # Without this, only the exception classes that existed when the process started keep their traceback.
-    tblib.pickling_support.install(exception)
-
     payload: Optional[bytes]
     try:
+        # Without this, only the exception classes that existed when the process started keep their traceback.
+        tblib.pickling_support.install(exception)
         # As for results, cloudpickle keeps the classes that the client's script defines.
         payload = cloudpickle.dumps(exception, protocol=pickle.HIGHEST_PROTOCOL)
     except Exception:  # it holds a lock, a socket, a file handle or the like
@@ -53,7 +52,8 @@ def _attach_worker_info(exception: BaseException, worker_info: WorkerInfo) -> No
     attributes["worker_info"] = worker_info
 
     # The exception of a nested task has a note already, which compares its worker with the one of the outer task.
-    notes = [note for note in attributes.get("__notes__", ()) if not note.startswith(NOTE_PREFIX)]
+    # A class can set __notes__ to anything, as Python's own traceback module expects.
+    notes = [note for note in attributes.get("__notes__") or () if not str(note).startswith(NOTE_PREFIX)]
     attributes["__notes__"] = [*notes, describe_worker(worker_info)]
 
 

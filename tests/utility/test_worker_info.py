@@ -1,13 +1,15 @@
 import dataclasses
 import platform
 import re
+import sys
 import unittest
 from typing import Optional, Set
+from unittest import mock
 
 import cloudpickle
 import numpy as np
 
-from scaler.utility.metadata.worker_info import WorkerInfo, describe_worker, get_worker_info
+from scaler.utility.metadata.worker_info import WorkerInfo, _get_installed_packages, describe_worker, get_worker_info
 from scaler.utility.network_util import get_hostname
 
 HERE = f"Worker host {get_hostname()}, Python {platform.python_version()}"
@@ -33,6 +35,15 @@ class TestWorkerInfo(unittest.TestCase):
 
         assert imported_modules is not None
         self.assertIn("not_installed", imported_modules)
+
+    def test_ignores_a_failed_import_whose_name_is_no_text(self) -> None:
+        self.assertEqual(get_worker_info(ImportError(name=5)), get_worker_info(ValueError()))  # type: ignore[arg-type]
+
+    def test_reads_the_packages_when_an_entry_of_the_path_is_no_string(self) -> None:
+        """`sys.path.append(os.environ.get("NOT_SET"))` leaves one behind, and imports skip it."""
+        _get_installed_packages.cache_clear()
+        with mock.patch.object(sys, "path", [None, *sys.path]):
+            self.assertEqual(get_worker_info(ValueError()).packages["cloudpickle"], cloudpickle.__version__)
 
     def test_the_error_of_a_nested_task_keeps_its_worker(self) -> None:
         error = ValueError()

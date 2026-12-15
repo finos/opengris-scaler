@@ -3,6 +3,7 @@ import dataclasses
 import functools
 import logging
 import sys
+import warnings
 import weakref
 from collections import Counter
 from contextlib import suppress
@@ -73,7 +74,7 @@ class Client:
         self,
         address: Optional[str] = None,
         *,
-        profiling: bool = False,
+        profiling: Optional[bool] = None,
         timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         serializer: Serializer = DefaultSerializer(),
@@ -88,8 +89,8 @@ class Client:
         :param address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
                        when running inside a worker context.
         :type address: Optional[str]
-        :param profiling: No effect: every task is profiled, see `ScalerFuture.profiling_info()`.
-        :type profiling: bool
+        :param profiling: Deprecated, has no effect: every task is profiled, see `ScalerFuture.profiling_info()`.
+        :type profiling: Optional[bool]
         :param timeout_seconds: Seconds without an answer from the scheduler, also while connecting to it.
                                 After them, the client's futures and calls raise `DisconnectedError`.
         :type timeout_seconds: int
@@ -107,9 +108,11 @@ class Client:
                              the task it runs in, and any other client uses `{}`.
         :type capabilities: Optional[Dict[str, int]]
         """
+        if profiling is not None:
+            warnings.warn("Client(profiling=...) is deprecated: every task is profiled", DeprecationWarning, 2)
+
         self.__initialize__(
             address,
-            profiling,
             timeout_seconds,
             heartbeat_interval_seconds,
             serializer,
@@ -122,7 +125,6 @@ class Client:
     def __initialize__(
         self,
         address: Optional[str],
-        profiling: bool,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer = DefaultSerializer(),
@@ -138,7 +140,6 @@ class Client:
 
         self._serializer = serializer
 
-        self._profiling = profiling
         self._stream_output = stream_output
         self._identity = ClientID.generate_client_id()
         self._security_config = security_config
@@ -223,7 +224,6 @@ class Client:
 
         return {
             "address": repr(self._scheduler_address),
-            "profiling": self._profiling,
             "stream_output": self._stream_output,
             "timeout_seconds": self._timeout_seconds,
             "heartbeat_interval_seconds": self._heartbeat_interval_seconds,
@@ -234,7 +234,6 @@ class Client:
         # TODO: fix copy the serializer
         self.__initialize__(
             address=state["address"],
-            profiling=state["profiling"],
             stream_output=state["stream_output"],
             timeout_seconds=state["timeout_seconds"],
             heartbeat_interval_seconds=state["heartbeat_interval_seconds"],
@@ -273,7 +272,7 @@ class Client:
         :type fn: Callable
         :param args: positional arguments will be passed to function
         :param kwargs: keyword arguments will be passed to function
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
         :return: future of the submitted task
@@ -314,7 +313,7 @@ class Client:
         :type fn: Callable[..., _T]
         :param iterables: one or more iterables, each providing one argument to the function
         :type iterables: Iterable[Any]
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
         :return: list of results, where each result is the return value of fn
@@ -343,7 +342,7 @@ class Client:
         :type fn: Callable[..., _T]
         :param iterable: iterable of argument iterables to unpack and pass to the function
         :type iterable: Iterable[Iterable[Any]]
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
         :return: list of results, where each result is the return value of fn
@@ -378,11 +377,11 @@ class Client:
     def get(
         self,
         graph: Mapping[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
-        keys: List[str],
+        keys: Iterable[str],
         *,
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
-    ) -> Dict[str, Union[Any, ScalerFuture[Any]]]:
+    ) -> Dict[str, Any]:
         """
         .. code-block:: python
            :linenos:
@@ -397,13 +396,13 @@ class Client:
         :param graph: dictionary presentation of task graphs
         :type graph: Mapping[str, Union[Any, Tuple[Union[Callable, str], ...]]]
         :param keys: list of keys want to get results from computed graph
-        :type keys: List[str]
+        :type keys: Iterable[str]
         :param block: if True, it will directly return a dictionary that maps from keys to results
         :return: dictionary of mapping keys to futures, or map to results if block=True is specified
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :rtype: Dict[ScalerFuture]
+        :rtype: Dict[str, Any]
         """
 
         self.__assert_client_not_stopped()
@@ -411,6 +410,7 @@ class Client:
         if capabilities is None:
             capabilities = self._capabilities
 
+        keys = list(keys)
         graph = cull_graph(graph, keys)
 
         call_cache: Dict[int, ObjectCache] = {}
@@ -567,18 +567,10 @@ class Client:
             if not isinstance(keyword, str):
                 raise TypeError("keywords must be strings")  # as a call with **kwargs raises
 
-            if isinstance(arg, ObjectReference):
-                if not self._object_buffer.is_valid_object_id(arg.object_id):
-                    raise MissingObjects(f"unknown object: {arg.object_id!r}.")
-
-                object_id = arg.object_id
-            else:
-                object_id = self._object_buffer.buffer_send_object(arg, None, call_cache).object_id
-
             function_args.append(
                 Task.Argument(
                     type=Task.Argument.ArgumentType.objectID,
-                    data=object_id,
+                    data=self.__get_object_id(arg, None, call_cache),
                     keyword=keyword,
                     shared=Client.__is_shared(arg),
                 )
@@ -598,6 +590,16 @@ class Client:
         # the caller registers the future, once every task of the call is built
         return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
 
+    def __get_object_id(self, arg: Any, name: Optional[str], call_cache: Dict[int, ObjectCache]) -> ObjectID:
+        """Buffers the argument for the next upload, unless it refers to an object that the client has sent already."""
+        if not isinstance(arg, ObjectReference):
+            return self._object_buffer.buffer_send_object(arg, name, call_cache).object_id
+
+        if not self._object_buffer.is_valid_object_id(arg.object_id):
+            raise MissingObjects(f"unknown object: {arg.object_id!r}.")
+
+        return arg.object_id
+
     @staticmethod
     def __is_shared(arg: Any) -> bool:
         """Whether the tasks of a processor share the argument, where each gets its own copy otherwise."""
@@ -616,12 +618,7 @@ class Client:
                 call_graph[node_name] = _CallNode(func=node[0], args=node[1:])  # type: ignore[arg-type]
                 continue
 
-            if isinstance(node, ObjectReference):
-                object_id = node.object_id
-            else:
-                object_id = self._object_buffer.buffer_send_object(node, node_name, call_cache).object_id
-
-            node_name_to_argument[node_name] = (object_id, node)
+            node_name_to_argument[node_name] = (self.__get_object_id(node, node_name, call_cache), node)
 
         return node_name_to_argument, call_graph
 
@@ -737,7 +734,7 @@ class Client:
         else:
             task_priority = 0
 
-        return TaskFlags(profiling=self._profiling, priority=task_priority, stream_output=self._stream_output)
+        return TaskFlags(priority=task_priority, stream_output=self._stream_output)
 
     def __assert_client_not_stopped(self) -> None:
         end = self._future_manager.get_end()

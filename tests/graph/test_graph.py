@@ -8,6 +8,7 @@ from typing import Any, Dict, List, NoReturn, Tuple
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
+from scaler.utility.exceptions import MissingObjects
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
@@ -182,6 +183,20 @@ class TestGraph(unittest.TestCase):
             with ScopedLogger("test reference data key"):
                 results = client.get(graph, keys=["e", "d", "c"])
                 self.assertEqual(results, {"e": 4, "d": 7, "c": 3})
+
+    def test_a_reference_to_an_object_that_the_client_does_not_hold(self) -> None:
+        """As submit(), get() raises at once: the graph would wait forever for an object that was deleted."""
+        with Client(address=self.address) as client, Client(address=self.address) as other_client:
+            cleared_reference = client.send_object(5)
+            client.clear()
+
+            for reference in (cleared_reference, other_client.send_object(5)):
+                with self.assertRaises(MissingObjects):
+                    client.get({"a": reference, "b": (inc, "a")}, keys=["b"])
+
+    def test_keys_can_be_any_iterable(self) -> None:
+        with Client(address=self.address) as client:
+            self.assertEqual(client.get({"a": 1, "b": (inc, "a")}, keys=iter(["b", "a"])), {"b": 2, "a": 1})
 
     def test_none_value(self) -> None:
         def func(a: int, optional_param_can_be_none: None) -> int:
