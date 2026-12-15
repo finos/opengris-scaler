@@ -326,7 +326,6 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
     def __cache_required_object_ids(self, task: Task) -> None:
         shared_object_ids = [
             ObjectID.generate_serializer_object_id(task.source),
-            ObjectID(task.funcObjectId),
             *(ObjectID(argument.data) for argument in task.functionArgs if argument.shared),
         ]
         for object_id in shared_object_ids:
@@ -336,6 +335,10 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         for object_id in [ObjectID(argument.data) for argument in task.functionArgs if not argument.shared]:
             if not self._object_cache.has_payload(object_id):
                 self._object_cache.add_payload(object_id, self._connector_storage.get_object(object_id))
+
+        function_id = ObjectID(task.funcObjectId)
+        if not self._object_cache.has_function(function_id):
+            self._object_cache.add_function(function_id, self._connector_storage.get_object(function_id))
 
     def __get_argument(self, task: Task, argument: Task.Argument) -> Any:
         object_id = ObjectID(argument.data)
@@ -348,7 +351,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         task_flags = retrieve_task_flags_from_task(task)
 
         try:
-            function = self._object_cache.get_object(ObjectID(task.funcObjectId))
+            function = self._object_cache.get_function(task.source, ObjectID(task.funcObjectId))
 
             args, kwargs = split_arguments(
                 task, [self.__get_argument(task, argument) for argument in task.functionArgs]

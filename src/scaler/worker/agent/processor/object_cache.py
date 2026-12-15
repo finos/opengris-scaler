@@ -5,7 +5,8 @@ import multiprocessing
 import sys
 import threading
 import time
-from typing import Any, Dict, Optional
+from types import FunctionType
+from typing import Any, Callable, Dict, Optional, Union
 
 import cloudpickle
 import psutil
@@ -32,6 +33,7 @@ class ObjectCache(threading.Thread):
         self._cached_objects: Dict[ObjectID, Any] = {}
         self._cached_objects_alive_since: Dict[ObjectID, float] = dict()
         self._cached_payloads: Dict[ObjectID, bytes] = {}
+        self._cached_functions: Dict[ObjectID, Union[FunctionType, type, bytes]] = {}  # bytes: to be copied
         self._process = psutil.Process(multiprocessing.current_process().pid)
         # malloc_trim is glibc-only: macOS and Windows skip the optional RSS-trim hook
         self._libc: Optional[ctypes.CDLL]
@@ -79,11 +81,15 @@ class ObjectCache(threading.Thread):
     def add_payload(self, object_id: ObjectID, payload: bytes) -> None:
         self._cached_payloads[object_id] = payload
 
+    def add_function(self, object_id: ObjectID, payload: bytes) -> None:
+        self._cached_functions[object_id] = payload
+
     def del_object(self, object_id: ObjectID) -> None:
         self._serializers.pop(object_id, None)
         self._cached_objects_alive_since.pop(object_id, None)
         self._cached_objects.pop(object_id, None)
         self._cached_payloads.pop(object_id, None)
+        self._cached_functions.pop(object_id, None)
 
     def has_object(self, object_id: ObjectID) -> bool:
         return object_id in self._cached_objects or object_id in self._serializers
@@ -91,9 +97,24 @@ class ObjectCache(threading.Thread):
     def has_payload(self, object_id: ObjectID) -> bool:
         return object_id in self._cached_payloads
 
+    def has_function(self, object_id: ObjectID) -> bool:
+        return object_id in self._cached_functions
+
     def copy_object(self, client: ClientID, object_id: ObjectID) -> Any:
         """A new copy of the object, which its task may change without another task seeing it."""
         return self.__deserialize(client, object_id, self._cached_payloads[object_id])
+
+    def get_function(self, client: ClientID, object_id: ObjectID) -> Callable[..., Any]:
+        """Tasks share a function or a class. Any other callable holds data, so each task gets its own copy."""
+        function = self._cached_functions[object_id]
+        if not isinstance(function, bytes):
+            return function
+
+        function = self.__deserialize(client, object_id, function)
+        if isinstance(function, (FunctionType, type)):
+            self._cached_functions[object_id] = function
+
+        return function
 
     def get_object(self, object_id: ObjectID) -> Any:
         if object_id not in self._cached_objects:
@@ -142,3 +163,4 @@ class ObjectCache(threading.Thread):
         self._cached_objects.clear()
         self._cached_objects_alive_since.clear()
         self._cached_payloads.clear()
+        self._cached_functions.clear()

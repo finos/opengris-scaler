@@ -212,15 +212,15 @@ class TestClient(unittest.TestCase):
 
         combo.shutdown()
 
-    def test_heavy_function(self) -> None:
+    def test_heavy_object(self) -> None:
         with Client(self.address) as client:
             size = 500_000_000
             number_of_tasks = 10000
             tasks = [random.randint(0, 100) for _ in range(number_of_tasks)]
-            function = functools.partial(heavy_function, payload=b"1" * size)
 
-            with ScopedLogger(f"submit {len(tasks)} heavy function (500mb) for {number_of_tasks} tasks"):
-                results = client.map(function, tasks)
+            with ScopedLogger(f"submit {number_of_tasks} tasks that read one object of 500 MB"):
+                payload = client.send_object(b"1" * size)
+                results = client.map(heavy_function, tasks, [payload] * number_of_tasks)
 
             expected = [task * size for task in tasks]
             self.assertEqual(results, expected)
@@ -451,6 +451,28 @@ class TestClient(unittest.TestCase):
             self.assertEqual(client.map(append, [items] * len(numbers), numbers), changed_once)
             self.assertEqual(client.map(append, [[] for _ in numbers], numbers), changed_once)
             self.assertEqual(list(client.get(graph, [f"append {number}" for number in numbers]).values()), changed_once)
+
+    def test_tasks_do_not_share_what_their_function_holds(self) -> None:
+        """As with ProcessPoolExecutor, such as the random number generator of an object whose method is submitted."""
+
+        class Counter:
+            count = 0
+
+            def increment(self, amount: int) -> int:
+                self.count += amount
+                return self.count
+
+            __call__ = increment
+
+        def append(items: List[int], item: int) -> List[int]:
+            items.append(item)
+            return items
+
+        ones = [1] * (self._workers * 3)  # enough for a worker to run several of them
+        with Client(self.address) as client:
+            self.assertEqual(client.map(Counter().increment, ones), ones)
+            self.assertEqual(client.map(Counter(), ones), ones)
+            self.assertEqual(client.map(functools.partial(append, []), ones), [[1]] * len(ones))
 
     def test_tasks_of_a_processor_share_a_sent_object(self) -> None:
         """A reference saves deserializing a large object for every task."""

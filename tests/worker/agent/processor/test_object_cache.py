@@ -1,7 +1,8 @@
+import functools
 import time
 import traceback
 import unittest
-from typing import Any
+from typing import Any, Callable, Dict
 from unittest.mock import Mock
 
 import cloudpickle
@@ -87,6 +88,40 @@ class ObjectCacheDeserializeFailureTest(unittest.TestCase):
         self.cache.add_object(self.client, self.object_id, b"payload-bytes")
 
         self.assertEqual(self.cache.get_object(self.object_id), {"hello": "world"})
+
+
+class ObjectCacheFunctionTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.client = ClientID(b"Client|test")
+        self.object_id = _make_object_id()
+        self.cache = _make_cache()
+        self.cache.add_serializer(self.client, DefaultSerializer())
+
+    def test_tasks_share_a_function_or_class_only(self) -> None:
+        """What another callable holds would carry the changes of one task to the next."""
+
+        class Adder:
+            def add(self, number: int) -> int:
+                return number
+
+        callables: Dict[Callable[..., Any], bool] = {
+            (lambda: None): True,
+            Adder: True,
+            Adder().add: False,
+            functools.partial(sum, [1]): False,
+        }
+        for function, is_shared in callables.items():
+            with self.subTest(function=function):
+                self.cache.add_function(self.object_id, cloudpickle.dumps(function))
+                functions = [self.cache.get_function(self.client, self.object_id) for _ in range(2)]
+                self.assertEqual(functions[0] is functions[1], is_shared)
+
+    def test_get_function_raises_deserialize_error(self) -> None:
+        self.cache.add_function(self.object_id, b"not a pickle")
+
+        with self.assertRaises(DeserializeObjectError):
+            self.cache.get_function(self.client, self.object_id)
 
 
 class ObjectCacheSerializerTest(unittest.TestCase):

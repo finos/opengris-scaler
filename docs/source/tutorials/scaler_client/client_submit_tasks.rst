@@ -29,7 +29,8 @@ Each call sends its function and arguments as they are at that moment, as ``Proc
 A change between two calls reaches the tasks of the second one, also a change to what the function is bound to.
 
 Every task gets its own copy of an argument, so it can change the argument without another task seeing it.
-The tasks that run on the same processor share the function, with everything it is bound to, and a client argument.
+The same goes for a function that holds data, such as a bound method, a ``functools.partial`` or a callable object.
+The tasks that run on the same processor share any other function, and a client argument.
 
 What the client saves:
 
@@ -46,7 +47,7 @@ Use :py:func:`~Client.send_object()` for a large object that many tasks only rea
 It returns a lightweight reference that you can pass wherever an argument is expected, and saves:
 
 * **Deserialization**: each processor deserializes the object once, and its tasks share it.
-  A plain argument is deserialized for every task.
+  A plain argument is deserialized for every task, and so is a function that holds data.
 * **Serialization**: the client serializes the object once.
   A plain argument is serialized again for every :py:func:`~Client.submit()` call.
 
