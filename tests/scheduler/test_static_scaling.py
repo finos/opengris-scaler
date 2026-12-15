@@ -69,10 +69,13 @@ class TestStaticScalingPolicy(unittest.TestCase):
         )
 
     def test_a_manager_without_a_limit_needs_a_count(self) -> None:
-        """With no count there is no finite number of workers to ask an unlimited manager for."""
+        """An unlimited manager without a count gets no command and an error in the log, not an exception."""
         policy = StaticScalingPolicy(None, {WorkerManagerID(b"native"): 3})
-        with self.assertRaises(ValueError):
-            _desired_task_concurrency(policy, WorkerManagerID(b"other"), max_task_concurrency=NO_LIMIT)
+        other = WorkerManagerID(b"other")
+        info = WorkerManagerInfo(manager_id=other, max_task_concurrency=NO_LIMIT, worker_count=0, capabilities={})
+        cluster_state = ClusterState(n_tasks=0, n_workers=0, n_draining_workers=0, managers={other: info})
+        with self.assertLogs("scaler.scheduler.policies.scaling.static", level="ERROR"):
+            self.assertEqual(policy.get_scaling_commands(worker_manager_id=other, cluster_state=cluster_state), [])
         self.assertEqual(
             _desired_task_concurrency(policy, WorkerManagerID(b"native"), max_task_concurrency=NO_LIMIT), 3
         )

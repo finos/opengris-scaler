@@ -23,7 +23,10 @@ from scaler.protocol.capnp import Task, TaskResultType
 from scaler.utility.exceptions import WorkerDiedError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
+
+# outlasts the cancel request, which a task that returns at once can beat once the workers are ready
+CANCELLED_TASK_SECONDS = 60
 
 RESULT_TIMEOUT_SECONDS = 60
 
@@ -48,11 +51,9 @@ class TestFuture(unittest.TestCase):
         logging_test_name(self)
         self._workers = 3
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
+        self.addCleanup(self.cluster.shutdown)
+        wait_until_workers_ready(self.cluster.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
         self.address = self.cluster.get_address()
-
-    @override
-    def tearDown(self) -> None:
-        self.cluster.shutdown()
 
     def test_callback(self) -> None:
         done_called_event = Event()
@@ -104,19 +105,6 @@ class TestFuture(unittest.TestCase):
         )
         self.assertEqual((script.returncode, script.stdout, script.stderr), (0, "cancelled: True\n", ""))
 
-    def test_callback_error_is_ignored(self) -> None:
-        """A callback's exception never reaches the caller, also when the future is already done."""
-
-        def fail(_: ScalerFuture[int]) -> NoReturn:
-            raise ValueError("this callback fails")
-
-        _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=1)
-        future.add_done_callback(fail)
-        future.set_result(1)
-        future.add_done_callback(fail)
-
-        self.assertEqual(future.result(), 1)
-
     def test_as_completed(self) -> None:
         with Client(address=self.address) as client:
             fut = client.submit(math.sqrt, 100.0)
@@ -137,7 +125,7 @@ class TestFuture(unittest.TestCase):
 
     def test_cancel(self) -> None:
         with Client(address=self.address) as client:
-            fut = client.submit(math.sqrt, 100.0)
+            fut = client.submit(noop_sleep, CANCELLED_TASK_SECONDS)
             self.assertTrue(fut.cancel())
 
             self.assertTrue(fut.cancelled())
@@ -170,6 +158,26 @@ class TestFuture(unittest.TestCase):
 
         with self.assertRaises(CancelledError):
             fut.result()
+
+
+class TestMockedFuture(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+
+    def test_callback_error_is_ignored(self) -> None:
+        """A callback's exception never reaches the caller, also when the future is already done."""
+
+        def fail(_: ScalerFuture[int]) -> NoReturn:
+            raise ValueError("this callback fails")
+
+        _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=1)
+        future.add_done_callback(fail)
+        future.set_result(1)
+        future.add_done_callback(fail)
+
+        self.assertEqual(future.result(), 1)
 
     def test_mocked_success(self) -> None:
         task_result = "Task result"

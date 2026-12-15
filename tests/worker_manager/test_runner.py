@@ -4,7 +4,7 @@ import os
 import tempfile
 import time
 import unittest
-from typing import Optional
+from typing import List, Optional
 from unittest.mock import AsyncMock, MagicMock
 
 from typing_extensions import override
@@ -19,7 +19,9 @@ from scaler.protocol.capnp import (
     Task,
     TaskCancel,
     TaskCapability,
+    UnitAdmit,
     UnitCounts,
+    UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -27,6 +29,7 @@ from scaler.protocol.capnp import (
     WorkerManagerCommand,
     WorkerManagerDisconnectNotification,
     WorkerManagerHeartbeat,
+    WorkerManagerHeartbeatEcho,
 )
 from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
@@ -96,8 +99,11 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
         controller = self.runner._unit_controller
         controller.set_desired_task_concurrency(3 * TASK_CONCURRENCY_PER_UNIT)
         await controller.routine()
-        await asyncio.sleep(0)
+        for _ in range(3):  # let each create return
+            await asyncio.sleep(0)
         first, second, busiest = list(controller._units)
+        for unit_id in (first, second, busiest):
+            controller.on_unit_hello(unit_id)
         for unit_id in (first, second):
             await self.__child_heartbeat(unit_id, assigned_tasks=0)
         await self.__child_heartbeat(busiest, assigned_tasks=TASK_CONCURRENCY_PER_UNIT)
@@ -107,6 +113,121 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
 
         for unit_id in (first, second, busiest):
             self.assertEqual(await self.__child_heartbeat(unit_id, assigned_tasks=0), TASK_CONCURRENCY_PER_UNIT)
+
+
+class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
+    @override
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+        self.provisioner = MagicMock(spec=UnitProvisioner)
+
+        def create_unit(unit_id: str) -> str:
+            return unit_id
+
+        self.provisioner.create_unit = AsyncMock(side_effect=create_unit)
+        self.provisioner.max_units.return_value = NO_LIMIT
+        self.provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
+        self.provisioner.startup_timeout_seconds.return_value = 60
+        self.runner = WorkerManagerRunner(
+            name="test_runner",
+            worker_manager_config=WorkerManagerConfig(
+                scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+                worker_manager_id=WorkerManagerID(b"mgr"),
+            ),
+            heartbeat_interval_seconds=5,
+            capabilities={},
+            create_provisioner=lambda _children_address: self.provisioner,
+            children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
+            parent_address=AddressConfig.from_string("tcp://127.0.0.1:3"),
+            unit_id="child-unit",
+        )
+        # _get_loops creates the controller after the bind, which never runs here
+        self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
+        self.binder = AsyncMock()
+        self.runner._binder_children = self.binder
+        self.parent = AsyncMock()
+        self.runner._connector_parent = self.parent
+
+    async def __created_unit(self) -> str:
+        self.runner._unit_controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.runner._unit_controller.routine()
+        for _ in range(3):  # let the create return
+            await asyncio.sleep(0)
+        (unit_id,) = self.runner._unit_controller._units
+        return unit_id
+
+    async def __answers_to(self, unit_id: str, message: object) -> List[type]:
+        self.binder.send.reset_mock()
+        await self.runner._on_receive_child(unit_id.encode(), message)  # type: ignore[arg-type]
+        return [type(call.args[1]) for call in self.binder.send.call_args_list]
+
+    async def test_a_created_unit_is_admitted_at_its_hello(self) -> None:
+        unit_id = await self.__created_unit()
+        self.assertEqual(await self.__answers_to(unit_id, UnitHello()), [UnitAdmit])
+        self.assertTrue(self.runner._unit_controller.is_unit_active(unit_id))
+
+    async def test_a_hello_during_the_create_gets_no_answer(self) -> None:
+        """The unit says hello again on its next heartbeat interval."""
+        create_returns = asyncio.Event()
+
+        async def create_unit(unit_id: str) -> str:
+            await create_returns.wait()
+            return unit_id
+
+        self.provisioner.create_unit = AsyncMock(side_effect=create_unit)
+        self.runner._unit_controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.runner._unit_controller.routine()
+        (unit_id,) = self.runner._unit_controller._units
+
+        self.assertEqual(await self.__answers_to(unit_id, UnitHello()), [])
+
+        create_returns.set()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        self.assertEqual(await self.__answers_to(unit_id, UnitHello()), [UnitAdmit])
+
+    async def test_a_unit_shed_before_its_admission_is_refused_at_its_hello(self) -> None:
+        unit_id = await self.__created_unit()
+        self.runner._unit_controller.begin_shutdown()
+        await self.runner._unit_controller.routine()
+
+        self.assertEqual(await self.__answers_to(unit_id, UnitHello()), [UnitShutdown])
+
+    async def test_an_unknown_unit_is_refused_at_its_hello(self) -> None:
+        self.assertEqual(await self.__answers_to("unknown", UnitHello()), [UnitShutdown])
+
+    async def test_a_child_manager_gets_no_command_before_its_admission(self) -> None:
+        """A child manager starts no worker, so it holds no task, until it is admitted."""
+        unit_id = await self.__created_unit()
+        heartbeat = deserialize(
+            serialize(
+                WorkerManagerHeartbeat(
+                    maxTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
+                    capabilities=dict_to_capabilities({}),
+                    workerManagerID=WorkerManagerID(unit_id.encode()),
+                    activeTaskConcurrency=0,
+                    assignedTasks=0,
+                    units=UnitCounts(),
+                )
+            )
+        )
+        self.assertEqual(await self.__answers_to(unit_id, heartbeat), [WorkerManagerHeartbeatEcho])
+
+        await self.__answers_to(unit_id, UnitHello())
+        self.assertEqual(
+            await self.__answers_to(unit_id, heartbeat), [WorkerManagerHeartbeatEcho, WorkerManagerCommand]
+        )
+
+    async def test_a_child_manager_says_hello_with_each_heartbeat_until_admitted(self) -> None:
+        await self.runner._send_heartbeat()
+        sent = [type(call.args[0]) for call in self.parent.send.call_args_list]
+        self.assertEqual(sent, [UnitHello, WorkerManagerHeartbeat])
+
+        await self.runner._on_receive_parent(UnitAdmit())
+        self.parent.send.reset_mock()
+        await self.runner._send_heartbeat()
+        self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [WorkerManagerHeartbeat])
 
 
 class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):

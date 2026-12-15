@@ -285,6 +285,8 @@ class ObjectInstruction(BaseMessage):
 
 class WorkerDisconnectNotification(BaseMessage): ...
 class UnitShutdown(BaseMessage): ...
+class UnitHello(BaseMessage): ...
+class UnitAdmit(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class ClientDisconnect(BaseMessage):
@@ -352,6 +354,7 @@ class StateGraphTask(BaseMessage):
         target = 1
 
 class ProcessorInitialized(BaseMessage): ...
+class ProcessorStop(BaseMessage): ...
 
 class InformationRequest(BaseMessage):
     request: bytes
@@ -389,6 +392,9 @@ class Message(CapnpUnionStruct):
     workerDisconnectNotification: WorkerDisconnectNotification
     unitShutdown: UnitShutdown
     workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
+    processorStop: ProcessorStop
+    unitHello: UnitHello
+    unitAdmit: UnitAdmit
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]

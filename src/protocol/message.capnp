@@ -139,6 +139,15 @@ struct WorkerDisconnectNotification {
 struct UnitShutdown {
 }
 
+# Unit -> its worker manager, on every heartbeat interval until answered: admit me. A worker dials the scheduler only
+# once admitted. The manager answers UnitAdmit, UnitShutdown to refuse, or nothing while the unit's create is in flight.
+struct UnitHello {
+}
+
+# Worker manager -> unit: serve. Answers UnitHello.
+struct UnitAdmit {
+}
+
 # Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.
 struct WorkerManagerDisconnectNotification {
 }
@@ -222,6 +231,9 @@ struct StateGraphTask {
 struct ProcessorInitialized {
 }
 
+struct ProcessorStop {
+}
+
 struct InformationRequest {
     request @0 :Data;
 }
@@ -272,5 +284,10 @@ struct Message {
 
         unitShutdown @27 :UnitShutdown;
         workerManagerDisconnectNotification @28 :WorkerManagerDisconnectNotification;
+
+        processorStop @29 :ProcessorStop;
+
+        unitHello @30 :UnitHello;
+        unitAdmit @31 :UnitAdmit;
     }
 }

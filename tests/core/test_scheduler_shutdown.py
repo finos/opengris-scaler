@@ -1,13 +1,12 @@
 import os
 import tempfile
-import time
 import unittest
 
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 SCHEDULER_EXIT_TIMEOUT_SECONDS = 30
 
@@ -27,7 +26,7 @@ class TestSchedulerShutdown(unittest.TestCase):
         self.addCleanup(cluster.shutdown)
 
         with Client(address=address) as client:
-            client.submit(time.sleep, 0).result()  # the cluster is up
+            wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
             client.shutdown()
 
         assert cluster._scheduler is not None

@@ -176,27 +176,23 @@ class ProcessorHolder:
 
         return True
 
-    def kill(self) -> None:
-        # On POSIX this maps to SIGTERM and gives the processor a chance to run its __interrupt handler
-        # (which destroys connectors to break blocking ZMQ reads). On Windows psutil.terminate() is
-        # TerminateProcess and is unconditional; the SIGKILL fallback below is unnecessary but harmless.
-        try:
-            self._process.terminate()
-        except psutil.NoSuchProcess:
+    def join_or_kill(self) -> None:
+        """Waits for the processor to exit after it was sent ProcessorStop, and kills it if it has not in time."""
+        self._processor.join(DEFAULT_PROCESSOR_KILL_DELAY_SECONDS)
+
+        if self._processor.exitcode is not None:
             self.set_task(None)
             return
 
-        self._processor.join(DEFAULT_PROCESSOR_KILL_DELAY_SECONDS)
+        # a processor busy in user code or suspended does not read ProcessorStop in time
+        logger.warning(f"Processor[{self.pid()}] does not stop in time, killing it.")
+        self.kill()
 
-        if self._processor.exitcode is None:
-            # TODO: some processors fail to interrupt because of a blocking 0mq call. Ideally we should interrupt
-            # these blocking calls instead of sending a SIGKILL signal.
+    def kill(self) -> None:
+        try:
+            self._process.kill()
+        except psutil.NoSuchProcess:
+            pass
 
-            logger.warning(f"Processor[{self.pid()}] does not terminate in time, send SIGKILL.")
-            try:
-                self._process.kill()
-            except psutil.NoSuchProcess:
-                pass
-            self._processor.join()
-
+        self._processor.join()
         self.set_task(None)

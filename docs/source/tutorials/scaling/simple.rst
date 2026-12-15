@@ -111,7 +111,8 @@ The ``scaling`` option controls how worker capacity grows or shrinks.
   * Requests a fixed task concurrency from each worker manager, whatever the load.
   * ``static`` requests the maximum task concurrency each worker manager advertises.
 
-    * A worker manager started with ``--max-task-concurrency -1`` advertises no maximum, and the scheduler will raise an error.
+    * A worker manager started with ``--max-task-concurrency -1`` advertises no maximum: the scheduler sends it no command and logs an error.
+      Give it a count with ``static:N`` or ``static[<counts>]``.
 
   * ``static:N`` requests ``N``, capped at that maximum. ``static:0`` stops every worker.
   * ``static[<counts>]`` requests a count per worker manager, see `Static counts`_.
@@ -129,6 +130,7 @@ The ``scaling`` option controls how worker capacity grows or shrinks.
 
   * Capability-aware autoscaling for heterogeneous clusters.
   * Groups demand by capability and scales per capability group.
+  * A worker manager serves a group when it offers each of the group's capability names: values are not compared, as in task allocation.
   * Scale up when ``tasks / capable_workers > 5``.
   * Scale down when ``tasks / capable_workers < 0.5``.
 
