@@ -1,7 +1,11 @@
 import logging
 from typing import Dict, List, Mapping, Tuple
 
-from scaler.config.constants import NO_LIMIT, SCALING_POLICY_VANILLA_LOWER_RATIO, SCALING_POLICY_VANILLA_UPPER_RATIO
+from scaler.config.constants import (
+    NO_LIMIT,
+    SCALING_POLICY_INCREMENTAL_LOWER_RATIO,
+    SCALING_POLICY_INCREMENTAL_UPPER_RATIO,
+)
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.estimators.incremental_ratio import IncrementalRatioEstimator
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
@@ -24,7 +28,8 @@ class VanillaScalingPolicy(ScalingPolicy):
     def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds]) -> None:
         self._bounds = bounds
         self._estimator = IncrementalRatioEstimator(
-            lower_task_ratio=SCALING_POLICY_VANILLA_LOWER_RATIO, upper_task_ratio=SCALING_POLICY_VANILLA_UPPER_RATIO
+            lower_task_ratio=SCALING_POLICY_INCREMENTAL_LOWER_RATIO,
+            upper_task_ratio=SCALING_POLICY_INCREMENTAL_UPPER_RATIO,
         )
         self._logged_desired_by_manager: Dict[WorkerManagerID, int] = {}
 

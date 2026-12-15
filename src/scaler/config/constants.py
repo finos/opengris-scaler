@@ -15,8 +15,8 @@ RESOURCE_CPU_MAX = 2**16 - 1
 DEFAULT_MONITOR_PORT_OFFSET = 2
 
 # vanilla scaling adds a worker above the upper tasks-per-worker ratio and shrinks below the lower one
-SCALING_POLICY_VANILLA_LOWER_RATIO = 1
-SCALING_POLICY_VANILLA_UPPER_RATIO = 10
+SCALING_POLICY_INCREMENTAL_LOWER_RATIO = 1
+SCALING_POLICY_INCREMENTAL_UPPER_RATIO = 10
 
 # capability scaling asks one worker per this many tasks of a capability set
 SCALING_POLICY_CAPABILITY_RATIO = 5
