@@ -19,7 +19,7 @@ from scaler.config.section.scheduler import PolicyConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_a_worker_holds_tasks
 
 
 def sleep_and_return_pid(sec: int) -> int:
@@ -77,7 +77,7 @@ class TestBalance(unittest.TestCase):
 
         futures = [client.submit(sleep_and_return_pid, 10) for _ in range(N_TASKS)]
 
-        time.sleep(3)
+        wait_until_a_worker_holds_tasks(combo.monitor_address, N_TASKS, CLUSTER_READY_TIMEOUT_SECONDS)
 
         base_config = combo._worker_manager.config
         new_manager = NativeWorkerManager(
@@ -145,7 +145,7 @@ class TestBalance(unittest.TestCase):
                 client.submit(sleep_and_return_pid, TASK_SLEEP_SECONDS),
             ]
 
-            time.sleep(2)  # let worker_a register both tasks before it's frozen
+            wait_until_a_worker_holds_tasks(combo.monitor_address, 2, CLUSTER_READY_TIMEOUT_SECONDS)
 
             _signal_process_tree(
                 combo._worker_manager_process,
@@ -246,7 +246,7 @@ class TestBalance(unittest.TestCase):
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
             logging_paths=(log_path,),
         )
-        assert combo._worker_manager_process is not None and combo._scheduler is not None
+        assert combo._worker_manager_process is not None
         address = combo.scheduler_address
 
         client = Client(scheduler_address=address)
@@ -257,7 +257,7 @@ class TestBalance(unittest.TestCase):
                 client.submit_verbose(sleep_and_return_pid, (TASK_SLEEP_SECONDS,), {}, capabilities=CAPABILITIES),
             ]
 
-            time.sleep(2)  # let worker_a register both tasks before it's killed
+            wait_until_a_worker_holds_tasks(combo.monitor_address, 2, CLUSTER_READY_TIMEOUT_SECONDS)
 
             # Kill worker_a's whole tree: its socket closes, but with no graceful WorkerDisconnectNotification and
             # the timeout far off the scheduler still lists it, so the balancer will send a cancel to it.
@@ -287,20 +287,13 @@ class TestBalance(unittest.TestCase):
                     "test setup did not reach the scenario under test"
                 )
 
-            # The balancer has now sent its cancel to the departed worker's closed socket; that send must
-            # be swallowed, not tear the scheduler down.
-            time.sleep(2)
-            self.assertTrue(
-                combo._scheduler.is_alive(),
-                "scheduler exited after a balance-cancel send to a departed worker (its socket had closed)",
-            )
-
+            # The tasks reroute only after the worker timeout, so their results prove the scheduler handled the
+            # balance-cancel it sent to the dead worker's closed socket.
             done, not_done = wait_futures(futures, timeout=TASK_SLEEP_SECONDS + 20)
-            if not_done:
-                self.fail("a task never completed: worker_a's tasks were not rerouted after it died mid balance-cancel")
-
             for future in done:
-                self.assertIsInstance(future.result(), int)
+                self.assertIsInstance(future.result(), int)  # raises the error of a task the scheduler failed
+            if not_done:
+                self.fail("a task never completed: the scheduler stopped, or worker_a's tasks were not rerouted")
         finally:
             if second_manager_process is not None:
                 second_manager_process.terminate()

@@ -11,7 +11,7 @@ from scaler import Client, SchedulerClusterCombo
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 
 def inc(i: int) -> int:
@@ -42,14 +42,11 @@ class TestGraph(unittest.TestCase):
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
-        self.combo = SchedulerClusterCombo(n_workers=3, event_loop="builtin")
+        self._workers = 3
+        self.combo = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
+        self.addCleanup(self.combo.shutdown)
+        wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
         self.address = self.combo.scheduler_address
-        # self.address = "tcp://127.0.0.1:2345"
-
-    @override
-    def tearDown(self) -> None:
-        self.combo.shutdown()
-        pass
 
     def test_graph(self) -> None:
         # fmt: off
