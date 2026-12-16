@@ -88,5 +88,5 @@ class TestAdvertisedObjectStorageAddress(unittest.TestCase):
             multiprocessing.get_context("spawn").Process(target=_run_native_worker_manager, args=(worker_manager,))
         )
 
-        with Client(address=repr(scheduler_address)) as client:
+        with Client(scheduler_address=repr(scheduler_address)) as client:
             self.assertEqual(client.submit(abs, -3).result(timeout=TASK_TIMEOUT_SECONDS), 3)

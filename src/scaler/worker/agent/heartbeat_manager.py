@@ -118,7 +118,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
             queueSize=self._task_queue_size,
             queuedTasks=queued_tasks,
             latencyMicroseconds=self._latency_microseconds,
-            taskLock=self._processor_manager.can_accept_task(),
+            taskLock=not self._processor_manager.can_accept_task(),
             processors=[self.__get_processor_status_from_holder(processor) for processor in processors],
             capabilities=dict_to_capabilities(self._capabilities),
             workerManagerID=self._worker_manager_id,

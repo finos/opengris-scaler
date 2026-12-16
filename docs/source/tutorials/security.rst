@@ -75,5 +75,5 @@ The client connects over a ``tls://`` address and needs no certificate:
 
     from scaler.client.client import Client
 
-    with Client(address="tls://127.0.0.1:8526") as client:
+    with Client(scheduler_address="tls://127.0.0.1:8526") as client:
         print(client.submit(round, 3.14).result())

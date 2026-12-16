@@ -1238,7 +1238,7 @@ function GettingStartedCard({ schedulerAddress, ready }) {
   const addr = schedulerAddress || "tcp://<scheduler-address>:2345";
   const snippet = `from scaler import Client
 
-with Client(address="${addr}") as client:
+with Client(scheduler_address="${addr}") as client:
     result = client.submit(pow, 2, 10).result()
     print(result)  # 1024`;
 
@@ -1758,7 +1758,7 @@ function TryItTab({ isActive, theme, schedulerAddress, workerRequirements }) {
     "# This is the address of the scheduler you launched",
     `SCHEDULER_ADDRESS = "${schedulerAddress}"`,
     "",
-    "with Client(address=SCHEDULER_ADDRESS) as client:",
+    "with Client(scheduler_address=SCHEDULER_ADDRESS) as client:",
     "    futures = [client.submit(pow, 2, n) for n in range(8)]",
     "    results = [f.result() for f in futures]",
     "",

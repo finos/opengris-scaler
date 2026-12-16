@@ -2,7 +2,7 @@ import logging
 import time
 import unittest
 from datetime import timedelta
-from typing import NoReturn, Optional
+from typing import Callable, NoReturn, Optional
 
 from scaler.config.types.address import AddressConfig
 from scaler.io.network_backends import get_network_backend_from_env
@@ -39,19 +39,48 @@ def failing_preload() -> NoReturn:
 
 def wait_until_workers_ready(monitor_address: str, n_workers: int, timeout_seconds: float) -> None:
     """Blocks until n_workers workers each have an initialized processor, as the scheduler's monitor reports."""
-    deadline = time.monotonic() + timeout_seconds
     ready_workers = 0
 
-    def on_message(message: BaseMessage) -> None:
+    def is_reached(state: StateScheduler) -> bool:
         nonlocal ready_workers
+        ready_workers = sum(
+            any(processor.initialized for processor in worker.processorStatuses)
+            for worker in state.workerManager.workers
+        )
+        return ready_workers >= n_workers
+
+    _watch_scheduler_state(monitor_address, is_reached, timeout_seconds)
+    if ready_workers < n_workers:
+        raise TimeoutError(f"{ready_workers} of {n_workers} workers ready after {timeout_seconds} seconds")
+
+
+def wait_until_a_worker_holds_tasks(monitor_address: str, n_tasks: int, timeout_seconds: float) -> None:
+    """Blocks until one worker holds n_tasks tasks sent by the scheduler, as the scheduler's monitor reports."""
+    most_held_tasks = 0
+
+    def is_reached(state: StateScheduler) -> bool:
+        nonlocal most_held_tasks
+        most_held_tasks = max((worker.sent for worker in state.workerManager.workers), default=0)
+        return most_held_tasks >= n_tasks
+
+    _watch_scheduler_state(monitor_address, is_reached, timeout_seconds)
+    if most_held_tasks < n_tasks:
+        raise TimeoutError(
+            f"the busiest worker holds {most_held_tasks} of {n_tasks} tasks after {timeout_seconds} seconds"
+        )
+
+
+def _watch_scheduler_state(
+    monitor_address: str, is_reached: Callable[[StateScheduler], bool], timeout_seconds: float
+) -> None:
+    """Feeds each state the scheduler's monitor reports to is_reached, until it returns True or the timeout passes."""
+    deadline = time.monotonic() + timeout_seconds
+
+    def on_message(message: BaseMessage) -> None:
         if not isinstance(message, StateScheduler):
             return
 
-        ready_workers = sum(
-            any(processor.initialized for processor in worker.processorStatuses)
-            for worker in message.workerManager.workers
-        )
-        if ready_workers >= n_workers or time.monotonic() > deadline:
+        if is_reached(message) or time.monotonic() > deadline:
             subscriber.destroy()
 
     backend = get_network_backend_from_env()
@@ -65,6 +94,3 @@ def wait_until_workers_ready(monitor_address: str, n_workers: int, timeout_secon
         subscriber.run()
     finally:
         backend.destroy()
-
-    if ready_workers < n_workers:
-        raise TimeoutError(f"{ready_workers} of {n_workers} workers ready after {timeout_seconds} seconds")

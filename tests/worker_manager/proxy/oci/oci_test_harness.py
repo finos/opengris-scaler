@@ -583,7 +583,7 @@ def main() -> None:
         _print_header("Phase 4: Scheduler Task Tests")
 
         try:
-            with Client(address=args.scheduler) as client:
+            with Client(scheduler_address=args.scheduler) as client:
                 print("  Connected to scheduler")
 
                 tests_to_run = list(SCHEDULER_TESTS.keys()) if args.test == "all" else [args.test]

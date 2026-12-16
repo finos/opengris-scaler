@@ -17,6 +17,8 @@ struct Task {
     struct Argument {
         type @0 :ArgumentType;
         data @1 :Data;
+        keyword @2 :Text;   # the parameter that takes this argument, empty for a positional argument
+        shared @3 :Bool;    # the tasks of a processor get the same object, otherwise each gets its own copy
 
         enum ArgumentType {
             task @0;
@@ -135,6 +137,15 @@ struct WorkerDisconnectNotification {
 # Parent -> unit (owner -> scheduler, scheduler -> worker manager, worker manager -> worker or child manager): finish
 # the running tasks, take no new one, then exit.
 struct UnitShutdown {
+}
+
+# Unit -> its worker manager, on every heartbeat interval until answered: admit me. A worker dials the scheduler only
+# once admitted. The manager answers UnitAdmit, UnitShutdown to refuse, or nothing while the unit's create is in flight.
+struct UnitHello {
+}
+
+# Worker manager -> unit: serve. Answers UnitHello.
+struct UnitAdmit {
 }
 
 # Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.
@@ -275,5 +286,8 @@ struct Message {
         workerManagerDisconnectNotification @28 :WorkerManagerDisconnectNotification;
 
         processorStop @29 :ProcessorStop;
+
+        unitHello @30 :UnitHello;
+        unitAdmit @31 :UnitAdmit;
     }
 }

@@ -19,6 +19,7 @@ from scaler.protocol.capnp import (
     ObjectInstruction,
     Task,
     TaskCancel,
+    UnitAdmit,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeatEcho,
@@ -28,6 +29,7 @@ from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, ProcessorStatusProvider
 from scaler.worker_manager.proxy.task_manager import TaskManager
@@ -96,6 +98,9 @@ class WorkerProcess(_SpawnProcess):
 
         self._heartbeat_received: bool = False
         self._backoff_message_queue: Deque[BaseMessage] = deque()
+
+        # Set by the manager's UnitAdmit: the worker dials the scheduler only after it.
+        self._admitted = asyncio.Event()
 
     @property
     def identity(self) -> WorkerID:
@@ -259,6 +264,16 @@ class WorkerProcess(_SpawnProcess):
             self._manager_timeout_manager.update_last_seen_time()
             return
 
+        if isinstance(message, UnitAdmit):
+            self._manager_timeout_manager.update_last_seen_time()
+            self._admitted.set()
+            return
+
+        if isinstance(message, UnitShutdown) and not self._admitted.is_set():
+            logger.info(f"{self.identity!r}: the worker manager refused this unit, quitting")
+            self._task.cancel()
+            return
+
         if isinstance(message, UnitShutdown):
             self.__drain("the worker manager asked")
             return
@@ -269,6 +284,8 @@ class WorkerProcess(_SpawnProcess):
         raise TimeoutError("timeout when connect to scheduler, quitting")
 
     def __on_manager_timeout(self) -> None:
+        if not self._admitted.is_set():
+            raise TimeoutError("no answer from the worker manager to this unit's hello, quitting")
         self.__drain("no heartbeat echo from the worker manager")
 
     def __drain(self, reason: str) -> None:
@@ -283,15 +300,25 @@ class WorkerProcess(_SpawnProcess):
         self._task.cancel()
 
     async def __main_loop(self) -> None:
-        assert self._connector_external is not None and self._connector_manager is not None
-        assert self._connector_storage is not None
-
-        await self._connector_external.connect(
-            self._address, ConnectorRemoteType.Binder, security_config=self._security_config
-        )
+        assert self._connector_manager is not None
 
         await self._connector_manager.connect(
             self._worker_manager_address, ConnectorRemoteType.Binder, security_config=self._security_config
+        )
+        await asyncio.gather(
+            create_async_loop_routine(self._connector_manager.routine, 0),
+            create_async_loop_routine(self._manager_timeout_manager.routine, 1),
+            self.__serve_once_admitted(),
+        )
+
+    async def __serve_once_admitted(self) -> None:
+        assert self._connector_external is not None and self._connector_storage is not None
+        assert self._connector_manager is not None
+
+        await say_hello_until_admitted(self._connector_manager, self._admitted, self._heartbeat_interval_seconds)
+
+        await self._connector_external.connect(
+            self._address, ConnectorRemoteType.Binder, security_config=self._security_config
         )
 
         if self._object_storage_address is not None:
@@ -299,11 +326,9 @@ class WorkerProcess(_SpawnProcess):
 
         await asyncio.gather(
             create_async_loop_routine(self._connector_external.routine, 0),
-            create_async_loop_routine(self._connector_manager.routine, 0),
             create_async_loop_routine(self._connector_storage.routine, 0),
             create_async_loop_routine(self._heartbeat_manager.routine, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._timeout_manager.routine, 1),
-            create_async_loop_routine(self._manager_timeout_manager.routine, 1),
             create_async_loop_routine(self._execution_backend.routine, 0),
             create_async_loop_routine(self._task_manager.routine, 0),
             create_async_loop_routine(self._task_manager.upload_results, 0),
@@ -319,9 +344,11 @@ class WorkerProcess(_SpawnProcess):
     async def __notify_of_exit(self) -> None:
         """Tell the scheduler and the manager this worker is leaving: the scheduler re-dispatches our tasks instead of
         waiting out the heartbeat timeout, and the manager reaps this process at once. Runs on every exit path.
+        A unit never admitted never dialed the scheduler.
         """
+        connector_external = self._connector_external if self._admitted.is_set() else None
         await asyncio.gather(
-            self.__send_exit_notification(self._connector_external, "scheduler"),
+            self.__send_exit_notification(connector_external, "scheduler"),
             self.__send_exit_notification(self._connector_manager, "manager"),
         )
 

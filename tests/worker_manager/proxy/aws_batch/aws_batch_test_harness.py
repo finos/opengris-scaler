@@ -155,7 +155,7 @@ def main() -> None:
         print(f"AWS Credentials: Unable to verify ({e})")
 
     try:
-        with Client(address=args.scheduler) as client:
+        with Client(scheduler_address=args.scheduler) as client:
             print("Connected to scheduler")
 
             tests_to_run = list(TESTS.keys()) if args.test == "all" else [args.test]

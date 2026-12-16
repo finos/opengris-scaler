@@ -17,6 +17,11 @@ Why this matters:
 * Capability constraints route tasks to compatible workers.
 * Non-constrained tasks can use general workers, improving cluster utilization.
 
+How tasks and workers are matched:
+
+* The scheduler only looks at capabilities if its allocation policy does, such as ``allocate=capability``. See :doc:`../policy_engine`.
+* Only the names count: a worker with ``gpu=1`` also runs tasks that ask for ``{"gpu": 2}``.
+
 .. _client-capabilities:
 
 Client capabilities
@@ -28,6 +33,6 @@ A client serialized into a task keeps its capabilities.
 
 .. code:: python
 
-    with Client(address="tcp://127.0.0.1:2345", capabilities={"gpu": 1}) as client:
+    with Client(scheduler_address="tcp://127.0.0.1:2345", capabilities={"gpu": 1}) as client:
         client.submit(gpu_task, 16.0)  # requires gpu
         client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities={})  # requires nothing

@@ -5,8 +5,8 @@ time, but is still guaranteed to surface before the bad value can be used."""
 
 import unittest
 
-from scaler.io.utility import deserialize
-from scaler.protocol.capnp import StateTask, TaskState
+from scaler.io.utility import deserialize, serialize
+from scaler.protocol.capnp import StateTask, TaskState, UnitShutdown, WorkerDisconnectNotification
 from scaler.utility.exceptions import CapnpDeserializationError
 
 
@@ -34,8 +34,6 @@ class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
     def test_deserialize_known_ordinal_succeeds(self) -> None:
         msg = StateTask(state=TaskState.success, taskId=b"t", functionName=b"f", worker=b"w")
         # deserialize() expects a Message-wrapped payload; build a Message envelope.
-        from scaler.io.utility import serialize
-
         payload = serialize(msg)
         decoded = deserialize(payload)
         assert isinstance(decoded, StateTask)
@@ -53,8 +51,6 @@ class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
         # Wrap StateTask in a Message envelope, then patch the inner state ordinal.
         # deserialize() itself succeeds (lazy); the ValueError surfaces when the
         # caller first reads the invalid enum field.
-        from scaler.io.utility import serialize
-
         good = serialize(StateTask(state=TaskState.inactive, taskId=b"t", functionName=b"f", worker=b"w"))
         baseline = serialize(StateTask(state=TaskState.success, taskId=b"t", functionName=b"f", worker=b"w"))
         diff_indices = [i for i in range(min(len(good), len(baseline))) if good[i] != baseline[i]]
@@ -73,6 +69,15 @@ class TestDeserializeUnknownEnumOrdinal(unittest.TestCase):
         # wrapper translates to CapnpDeserializationError.
         with self.assertRaises(CapnpDeserializationError):
             deserialize(b"not a real capnp payload xxxxxxxxxxxxxxxxxxxxxxxxx")
+
+    def test_a_message_type_of_a_later_release_reads_as_none(self) -> None:
+        """deserialize() logs such a message and every receiver skips None, so a peer may be of a later release."""
+        payload = bytearray(serialize(UnitShutdown()))
+        other_type = serialize(WorkerDisconnectNotification())
+        (type_offset,) = [offset for offset, (a, b) in enumerate(zip(payload, other_type)) if a != b]
+        payload[type_offset] = 255
+
+        self.assertIsNone(deserialize(bytes(payload)))
 
 
 if __name__ == "__main__":
