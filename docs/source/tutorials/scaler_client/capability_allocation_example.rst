@@ -28,6 +28,6 @@ A client serialized into a task keeps its capabilities.
 
 .. code:: python
 
-    with Client(address="tcp://127.0.0.1:2345", capabilities={"gpu": 1}) as client:
+    with Client(scheduler_address="tcp://127.0.0.1:2345", capabilities={"gpu": 1}) as client:
         client.submit(gpu_task, 16.0)  # requires gpu
         client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities={})  # requires nothing

@@ -72,11 +72,11 @@ wherever a positional argument is expected.
 
     def main():
         address = "tcp://127.0.0.1:2345"
-        cluster = SchedulerClusterCombo(address=address, n_workers=3)
+        cluster = SchedulerClusterCombo(scheduler_address=address, n_workers=3)
         heavy_map = b"1" * 10_000_000
         arguments = [random.randint(0, 100) for _ in range(100)]
 
-        with Client(address=address) as client:
+        with Client(scheduler_address=address) as client:
             heavy_map_ref = client.send_object(heavy_map, name="heavy_map")
             futures = [client.submit(lookup, heavy_map_ref, i) for i in arguments]
             print([future.result() for future in futures])
@@ -109,7 +109,7 @@ Task profiling values are available after the task completes.
         return sec * 1
 
 
-    client = Client(address="tcp://127.0.0.1:2345")
+    client = Client(scheduler_address="tcp://127.0.0.1:2345")
     fut = client.submit(calculate, 1, profiling=True)
 
     # Ensure task execution is complete

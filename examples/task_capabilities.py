@@ -60,7 +60,7 @@ def main() -> None:
     gpu_manager_process = multiprocessing.get_context("spawn").Process(target=gpu_manager.run)
     gpu_manager_process.start()
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         gpu_future = client.submit_verbose(gpu_task, args=(16.0,), kwargs={}, capabilities={"gpu": 1})
         cpu_future = client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities={})
         gpu_future.result()

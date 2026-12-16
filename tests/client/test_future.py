@@ -38,7 +38,7 @@ class TestFuture(unittest.TestCase):
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
         self.addCleanup(self.cluster.shutdown)
         wait_until_workers_ready(self.cluster.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.scheduler_address
 
     def test_callback(self) -> None:
         done_called_event = Event()
@@ -48,20 +48,20 @@ class TestFuture(unittest.TestCase):
             self.assertAlmostEqual(fut.result(), 4.0)
             done_called_event.set()
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(math.sqrt, 16.0)
             fut.add_done_callback(on_done_callback)
             done_called_event.wait()  # wait for the callback to be called, DO NOT call result().
 
     def test_as_completed(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(math.sqrt, 100.0)
 
             for finished in as_completed([fut], timeout=5):
                 self.assertAlmostEqual(finished.result(), 10.0)
 
     def test_state(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(noop_sleep, 0.5)
             self.assertTrue(fut.running())
             self.assertFalse(fut.done())
@@ -72,7 +72,7 @@ class TestFuture(unittest.TestCase):
             self.assertTrue(fut.done())
 
     def test_cancel(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(noop_sleep, CANCELLED_TASK_SECONDS)
             self.assertTrue(fut.cancel())
 
@@ -90,7 +90,7 @@ class TestFuture(unittest.TestCase):
             self.assertFalse(fut.cancelled())
 
     def test_exception(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(math.sqrt, "16")
 
             with self.assertRaises(TypeError):
@@ -101,7 +101,7 @@ class TestFuture(unittest.TestCase):
             self.assertIsInstance(fut.exception(), TypeError)
 
     def test_client_disconnected(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(noop_sleep, 10.0)
 
         with self.assertRaises(CancelledError):

@@ -18,9 +18,9 @@ The fastest way to get going is with ``SchedulerClusterCombo``, which starts a s
        return a + b
 
    if __name__ == "__main__":
-       cluster = SchedulerClusterCombo(address="tcp://127.0.0.1:8516", n_workers=4)
+       cluster = SchedulerClusterCombo(scheduler_address="tcp://127.0.0.1:8516", n_workers=4)
 
-       with Client(address="tcp://127.0.0.1:8516") as client:
+       with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
            future = client.submit(add, 2, 3)
            print(future.result())  # 5
 
@@ -66,7 +66,7 @@ Start the scheduler with ``scaling=static``, then start a worker manager, then s
    def add(a, b):
        return a + b
 
-   with Client(address="tcp://127.0.0.1:8516") as client:
+   with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
        future = client.submit(add, 2, 3)
        print(future.result())  # 5
 
@@ -106,7 +106,7 @@ With ``scaling=vanilla``, the scheduler's scaling policy starts and stops worker
    def square(x):
        return x * x
 
-   with Client(address="tcp://127.0.0.1:8516") as client:
+   with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
        futures = client.map(square, range(100))
        print([f.result() for f in futures])
 
