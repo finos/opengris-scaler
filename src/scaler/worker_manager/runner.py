@@ -5,7 +5,7 @@ import pathlib
 import signal
 import sys
 import time
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, assert_never
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -25,6 +25,8 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
+    UnitAdmit,
+    UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -40,7 +42,7 @@ from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count
 from scaler.worker_manager.mixins import UnitProvisioner
-from scaler.worker_manager.unit_controller import UnitController
+from scaler.worker_manager.unit_controller import HelloAnswer, UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,7 @@ class WorkerManagerRunner:
     Every link is a heartbeat and an echo. The runner answers each child manager heartbeat with the task concurrency
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
     A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
+    A unit says hello on every heartbeat until it is admitted or refused, for the same reason.
     A lost parent link keeps the fleet: the runner dials the parent again until it answers.
     It drains the fleet only once the parent stays silent for `unit_timeout_seconds`.
     So a parent that restarts finds the fleet again.
@@ -101,6 +104,7 @@ class WorkerManagerRunner:
         self._connector_parent: Optional[AsyncConnector] = None
         self._binder_children: Optional[AsyncBinder] = None
         self._ident: bytes = b""
+        self._admitted = False  # set by the parent's UnitAdmit; only a child manager waits for it
         self._task: asyncio.Task[None]
 
     async def _initialize_network(self) -> None:
@@ -154,6 +158,8 @@ class WorkerManagerRunner:
     async def _send_heartbeat(self) -> None:
         if self._connector_parent is None or self._left_parent:
             return  # no dial has started yet, or the parent was told this unit is gone
+        if self._unit_id is not None and not self._admitted and not self._unit_controller.is_shutting_down():
+            await self._connector_parent.send(UnitHello(), detached=True)
 
         status = self._unit_controller.get_status()
         max_units = self._provisioner.max_units()
@@ -260,6 +266,7 @@ class WorkerManagerRunner:
 
             await asyncio.sleep(WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS)
 
+        self._admitted = False  # a parent that restarted does not know this unit
         self._parent_heard_at = time.monotonic()
         logger.info(f"{self._ident!r}: linked to the parent {self._parent_address!r}")
 
@@ -337,6 +344,8 @@ class WorkerManagerRunner:
                 await self._handle_command(message)
             elif isinstance(message, WorkerManagerHeartbeatEcho):
                 pass  # _receive_from_parent records every message from the parent
+            elif isinstance(message, UnitAdmit):
+                self._admitted = True
             elif isinstance(message, UnitShutdown):
                 await self._begin_shutdown()
             else:
@@ -378,6 +387,20 @@ class WorkerManagerRunner:
     async def _on_receive_child(self, source: bytes, message: BaseMessage) -> None:
         unit_id = source.decode()  # each unit dials with the unit id it was created with as its identity
 
+        if isinstance(message, UnitHello):
+            assert self._binder_children is not None
+            answer = self._unit_controller.on_unit_hello(unit_id)
+            match answer:
+                case HelloAnswer.admit:
+                    await self._binder_children.send(source, UnitAdmit(), detached=True)
+                case HelloAnswer.refuse:
+                    await self._binder_children.send(source, UnitShutdown(), detached=True)
+                case HelloAnswer.ask_again:
+                    pass  # the unit says hello again
+                case _:
+                    assert_never(answer)
+            return
+
         if isinstance(message, WorkerHeartbeat):
             assert self._binder_children is not None
             busy_processors = sum(processor.hasTask for processor in message.processors)
@@ -393,7 +416,9 @@ class WorkerManagerRunner:
             assert self._binder_children is not None
             self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
             await self._binder_children.send(source, WorkerManagerHeartbeatEcho(), detached=True)
-            await self._binder_children.send(source, self._instruction_for(unit_id), detached=True)
+            instruction = self._instruction_for(unit_id)
+            if instruction is not None:
+                await self._binder_children.send(source, instruction, detached=True)
             return
 
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):
@@ -403,9 +428,12 @@ class WorkerManagerRunner:
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
 
-    def _instruction_for(self, unit_id: str) -> BaseMessage:
+    def _instruction_for(self, unit_id: str) -> Optional[BaseMessage]:
+        """What a child manager runs: nothing until it is admitted, so it starts no worker."""
         if not self._unit_controller.is_unit_serving(unit_id):
             return UnitShutdown()
+        if not self._unit_controller.is_unit_active(unit_id):
+            return None
 
         return WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[

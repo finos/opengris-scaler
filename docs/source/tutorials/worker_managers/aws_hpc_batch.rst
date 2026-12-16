@@ -135,7 +135,7 @@ Start scheduler and worker manager from one TOML file (replace account ID):
    def heavy_computation(x):
        return x ** 2
 
-   with Client(address="tcp://127.0.0.1:2345") as client:
+   with Client(scheduler_address="tcp://127.0.0.1:2345") as client:
        results = client.map(heavy_computation, range(50))
        print(results)
 
@@ -306,10 +306,8 @@ Or use the Scaler client directly:
    def heavy_computation(x):
        return x ** 2
 
-   with Client(address="tcp://<SCHEDULER_IP>:2345") as client:
-       futures = client.map(heavy_computation, range(50))
-       results = [f.result() for f in futures]
-       print(results)
+   with Client(scheduler_address="tcp://<SCHEDULER_IP>:2345") as client:
+       print(client.map(heavy_computation, range(50)))
 
 Cleanup
 ~~~~~~~

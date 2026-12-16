@@ -1,15 +1,28 @@
 import math
+import operator
+import subprocess
+import sys
 import threading
 import time
 import unittest
-from concurrent.futures import CancelledError, Future, InvalidStateError, TimeoutError, as_completed
+from concurrent.futures import (
+    FIRST_EXCEPTION,
+    CancelledError,
+    Future,
+    InvalidStateError,
+    TimeoutError,
+    as_completed,
+    wait,
+)
+from queue import SimpleQueue
 from threading import Event
-from typing import Any, Tuple
+from typing import Any, List, NoReturn, Set, Tuple
 from unittest.mock import Mock
 
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.future import ScalerFuture
 from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
@@ -18,11 +31,22 @@ from scaler.protocol.capnp import Task, TaskResultType
 from scaler.utility.exceptions import WorkerDiedError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.serialization import deserialize_failure
 from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 # outlasts the cancel request, which a task that returns at once can beat once the workers are ready
 CANCELLED_TASK_SECONDS = 60
+
+RESULT_TIMEOUT_SECONDS = 60
+DOWNLOAD_SECONDS = 0.1
+
+CALLBACK_AT_EXIT_SCRIPT = """
+import atexit, sys, time
+from scaler import Client
+
+client = Client(sys.argv[1])
+atexit.register(client.disconnect)
+client.submit(time.sleep, 60).add_done_callback(lambda future: print("cancelled:", future.cancelled()))
+"""
 
 
 def noop_sleep(sec: int) -> None:
@@ -38,30 +62,67 @@ class TestFuture(unittest.TestCase):
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
         self.addCleanup(self.cluster.shutdown)
         wait_until_workers_ready(self.cluster.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.scheduler_address
 
     def test_callback(self) -> None:
         done_called_event = Event()
 
-        def on_done_callback(fut: ScalerFuture) -> None:
+        def on_done_callback(fut: ScalerFuture[float]) -> None:
             self.assertTrue(fut.done())
             self.assertAlmostEqual(fut.result(), 4.0)
             done_called_event.set()
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(math.sqrt, 16.0)
             fut.add_done_callback(on_done_callback)
             done_called_event.wait()  # wait for the callback to be called, DO NOT call result().
 
+    def test_callback_uses_client(self) -> None:
+        """A callback can submit a task and wait for its result, as with a ThreadPoolExecutor."""
+        results: SimpleQueue[float] = SimpleQueue()
+
+        with Client(scheduler_address=self.address) as client:
+            client.submit(math.sqrt, 16.0).add_done_callback(
+                lambda future: results.put(client.submit(math.sqrt, future.result()).result())
+            )
+
+            self.assertEqual(results.get(timeout=RESULT_TIMEOUT_SECONDS), 2.0)
+
+    def test_callback_disconnects_the_client(self) -> None:
+        """A callback can disconnect its own client."""
+        outcomes: SimpleQueue[str] = SimpleQueue()
+
+        def disconnect(_: ScalerFuture[float]) -> None:
+            try:
+                client.disconnect()
+                outcomes.put("disconnected")
+            except BaseException as e:
+                outcomes.put(repr(e))
+
+        client = Client(scheduler_address=self.address)
+        client.submit(math.sqrt, 16.0).add_done_callback(disconnect)
+
+        self.assertEqual(outcomes.get(timeout=RESULT_TIMEOUT_SECONDS), "disconnected")
+
+    def test_callback_at_exit(self) -> None:
+        """The callbacks of cancelled tasks also run when the client disconnects while the interpreter exits."""
+        script = subprocess.run(
+            [sys.executable, "-c", CALLBACK_AT_EXIT_SCRIPT, self.address],
+            capture_output=True,
+            text=True,
+            timeout=RESULT_TIMEOUT_SECONDS,
+        )
+        self.assertEqual((script.returncode, script.stdout, script.stderr), (0, "cancelled: True\n", ""))
+
     def test_as_completed(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(math.sqrt, 100.0)
 
             for finished in as_completed([fut], timeout=5):
                 self.assertAlmostEqual(finished.result(), 10.0)
 
     def test_state(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(noop_sleep, 0.5)
             self.assertTrue(fut.running())
             self.assertFalse(fut.done())
@@ -72,7 +133,7 @@ class TestFuture(unittest.TestCase):
             self.assertTrue(fut.done())
 
     def test_cancel(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(noop_sleep, CANCELLED_TASK_SECONDS)
             self.assertTrue(fut.cancel())
 
@@ -90,7 +151,7 @@ class TestFuture(unittest.TestCase):
             self.assertFalse(fut.cancelled())
 
     def test_exception(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(math.sqrt, "16")
 
             with self.assertRaises(TypeError):
@@ -101,7 +162,7 @@ class TestFuture(unittest.TestCase):
             self.assertIsInstance(fut.exception(), TypeError)
 
     def test_client_disconnected(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             fut = client.submit(noop_sleep, 10.0)
 
         with self.assertRaises(CancelledError):
@@ -113,6 +174,19 @@ class TestMockedFuture(unittest.TestCase):
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
+
+    def test_callback_error_is_ignored(self) -> None:
+        """A callback's exception never reaches the caller, also when the future is already done."""
+
+        def fail(_: ScalerFuture[int]) -> NoReturn:
+            raise ValueError("this callback fails")
+
+        _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=1)
+        future.add_done_callback(fail)
+        future.set_result(1)
+        future.add_done_callback(fail)
+
+        self.assertEqual(future.result(), 1)
 
     def test_mocked_success(self) -> None:
         task_result = "Task result"
@@ -280,20 +354,109 @@ class TestMockedFuture(unittest.TestCase):
         finished = next(it)
         self.assertTrue(finished.cancelled())
 
+    def test_mocked_state_waits_for_the_result(self) -> None:
+        """Python 3.15 awaits a future by reading `_state` and `_result`, without calling `result()`."""
+
+        future, download = self.__create_ended_future()
+        self.assertTrue(future.done())
+        self.assertFalse(future.running())
+        self.assertNotEqual(future._state, "FINISHED")
+        self.assertIn("state=finished, result not fetched yet", repr(future))
+
+        future.add_done_callback(lambda _: None)  # starts the download
+        download.set_result("Task result")
+        self.assertEqual((future._state, future._result), ("FINISHED", "Task result"))
+        self.assertIn("state=finished returned str", repr(future))
+
+    def test_mocked_timeout_of_an_ended_task(self) -> None:
+        """`done()` promises that `result()` and `exception()` raise no `TimeoutError`."""
+
+        for method_name in ("result", "exception"):
+            with self.subTest(method_name=method_name):
+                future, download = self.__create_ended_future()
+                threading.Timer(DOWNLOAD_SECONDS, download.set_result, ("Task result",)).start()
+
+                getattr(future, method_name)(timeout=0)
+                self.assertEqual(future.result(timeout=0), "Task result")
+
+    def test_mocked_ended_task_counts_once(self) -> None:
+        """`wait()` and `as_completed()` add their waiter also to the futures of tasks that ended before."""
+
+        def wait_for_all(futures: List[ScalerFuture[Any]]) -> Set[Future[Any]]:
+            return wait(futures).done
+
+        for function in (wait_for_all, as_completed):
+            with self.subTest(function=function.__name__):
+                ended, download = self.__create_ended_future()
+                _client_id, running, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=None)
+                download.set_result(1)
+                threading.Timer(DOWNLOAD_SECONDS, running.set_result, (2,)).start()
+
+                self.assertEqual(set(function([ended, running])), {ended, running})
+
+    def test_mocked_wait_lets_the_agent_continue(self) -> None:
+        """`wait()` holds the locks of its futures while it reads them, and the agent needs them for the next result."""
+
+        ended, download = self.__create_ended_future()
+        client_id, running, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=2)
+        not_done: List[Any] = []
+
+        def wait_for_first_exception() -> None:
+            not_done.append(wait([ended, running], return_when=FIRST_EXCEPTION).not_done)
+
+        waiting = threading.Thread(target=wait_for_first_exception, daemon=True)
+        waiting.start()
+        waiting.join(DOWNLOAD_SECONDS)
+
+        def agent() -> None:
+            running.set_result_ready(ObjectID.generate_object_id(client_id), TaskResultType.success)
+            download.set_result(1)
+
+        threading.Thread(target=agent, daemon=True).start()
+        waiting.join(RESULT_TIMEOUT_SECONDS)
+        self.assertEqual(not_done, [set()])
+
+    def test_mocked_force_cancel_keeps_a_result(self) -> None:
+        """A task that ends while `clear()` or `disconnect()` cancels the others keeps its result."""
+
+        _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=None)
+        outcomes: List[Any] = []
+        future.add_done_callback(lambda future: outcomes.append(future.result()))
+        future.set_result(1)
+
+        future.force_set_canceled()
+
+        self.assertEqual(outcomes, [1])
+        self.assertEqual(future.result(), 1)
+
+        # Nobody can fetch the result of this one anymore.
+
+        ended, _download = self.__create_ended_future()
+        ended.force_set_canceled()
+        self.assertTrue(ended.cancelled())
+
+    def __create_ended_future(self) -> Tuple[ScalerFuture[Any], Future[Any]]:
+        """The future of a task that has ended, and the download of its result, which the test completes."""
+
+        client_id, future, _connector_agent, object_buffer = self.__create_mocked_future(future_result=None)
+        download: Future[Any] = Future()
+        object_buffer.fetch_object.side_effect = None
+        object_buffer.fetch_object.return_value = download
+        future.set_result_ready(ObjectID.generate_object_id(client_id), TaskResultType.success)
+        return future, download
+
     @staticmethod
     def __create_mocked_future(
         future_result: Any, is_delayed: bool = True
-    ) -> Tuple[ClientID, ScalerFuture, Mock, Mock]:
+    ) -> Tuple[ClientID, ScalerFuture[Any], Mock, Mock]:
         client_id = ClientID.generate_client_id()
         connector_agent = Mock(spec=SyncConnector)
         object_buffer = Mock(spec=ObjectBuffer)
 
         def fetch_object(object_id: ObjectID, is_exception: bool, delete_after_fetch: bool) -> Future[Any]:
-            # The object storage server is not available, the serialized result is returned immediately.
-            payload = DefaultSerializer.serialize(future_result)
-
+            # The object storage server is not available, the result is returned immediately.
             fetched: Future[Any] = Future()
-            fetched.set_result(deserialize_failure(payload) if is_exception else DefaultSerializer.deserialize(payload))
+            fetched.set_result(future_result)
             return fetched
 
         object_buffer.fetch_object.side_effect = fetch_object
@@ -307,6 +470,9 @@ class TestMockedFuture(unittest.TestCase):
             capabilities={},
         )
 
+        bridge = Mock(spec=ClientAgentBridge)
+        bridge.run_callbacks.side_effect = operator.call
+
         future = ScalerFuture(
             task=task,
             is_delayed=is_delayed,
@@ -314,6 +480,7 @@ class TestMockedFuture(unittest.TestCase):
             serializer=DefaultSerializer(),
             connector_agent=connector_agent,
             object_buffer=object_buffer,
+            bridge=bridge,
         )
 
         future.set_running_or_notify_cancel()
