@@ -1,4 +1,5 @@
 import asyncio
+import faulthandler
 import logging
 import os
 import pathlib
@@ -11,6 +12,8 @@ from scaler.config.constants import (
     WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
     WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
+    WORKER_MANAGER_WATCHDOG_RESET_INTERVAL_SECONDS,
+    WORKER_MANAGER_WATCHDOG_TIMEOUT_SECONDS,
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
@@ -33,6 +36,7 @@ from scaler.protocol.capnp import (
 )
 from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
+from scaler.utility.process_bootstrap import get_crash_dump_stream
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count
@@ -174,6 +178,9 @@ class WorkerManagerRunner:
                 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
                 swallow_routine_errors=True,
             ),
+            create_async_loop_routine(
+                self._reset_watchdog, WORKER_MANAGER_WATCHDOG_RESET_INTERVAL_SECONDS, swallow_routine_errors=True
+            ),
             self._quit_when_shut_down(),
         ]
 
@@ -185,10 +192,18 @@ class WorkerManagerRunner:
             logger.exception(f"{self._ident!r}: failed with unhandled exception:\n{e}")
         except Exception:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
+        finally:
+            faulthandler.cancel_dump_traceback_later()  # terminate() may take longer than the watchdog allows
 
         # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
         await self._unit_controller.terminate()
         self._remove_ready_file()
+
+    async def _reset_watchdog(self) -> None:
+        """Restart the countdown to the exit of a hung process, with code 1 and every thread's stack in the log."""
+        faulthandler.dump_traceback_later(
+            WORKER_MANAGER_WATCHDOG_TIMEOUT_SECONDS, exit=True, file=get_crash_dump_stream()
+        )
 
     def _create_unit_controller(self, children_address: AddressConfig) -> None:
         self._provisioner = self._create_provisioner(children_address)

@@ -35,3 +35,9 @@ WORKER_MANAGER_UNIT_STABLE_SECONDS = 60
 
 # the crash-loop backoff doubles on each consecutive loss, up to this many times
 WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
+
+# a worker manager whose event loop is blocked this long exits: one ORB release blocks it 58 s if EC2 is unreachable
+WORKER_MANAGER_WATCHDOG_TIMEOUT_SECONDS = 600
+
+# how often the event loop of a worker manager resets that countdown
+WORKER_MANAGER_WATCHDOG_RESET_INTERVAL_SECONDS = 1
