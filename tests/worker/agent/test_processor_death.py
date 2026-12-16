@@ -27,7 +27,7 @@ class TestIdleProcessorDeath(unittest.TestCase):
 
     def test_a_worker_takes_the_next_task_after_its_idle_processor_died(self) -> None:
         """The OS may kill an idle processor that still holds the memory of its last task."""
-        with Client(self.cluster.get_address()) as client:
+        with Client(self.cluster.scheduler_address) as client:
             dead_pid, worker_pid = client.submit(get_pids).result(RESULT_TIMEOUT_SECONDS)
 
             os.kill(dead_pid, signal.SIGKILL)  # pyrefly: ignore[missing-attribute, unused-ignore]

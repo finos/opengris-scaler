@@ -80,7 +80,7 @@ The exception ends with where the task ran, and how that differs from the client
         return int(text)
 
 
-    with Client(address="tcp://127.0.0.1:2345") as client:
+    with Client(scheduler_address="tcp://127.0.0.1:2345") as client:
         error = client.submit(parse, "one").exception()
         print(repr(error), error.worker_info.host, error.worker_info.packages["cloudpickle"])
 

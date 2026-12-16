@@ -73,7 +73,7 @@ class TestLostObjectStorage(unittest.TestCase):
         self.addCleanup(self.combo.shutdown)
 
     def test_a_pending_future_and_later_calls_raise(self) -> None:
-        with Client(self.combo.get_address()) as client:
+        with Client(self.combo.scheduler_address) as client:
             future = client.submit(round, 3.14)
 
             assert self.combo._object_storage is not None

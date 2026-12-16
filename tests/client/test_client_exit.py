@@ -29,7 +29,7 @@ class TestExitWithoutDisconnect(unittest.TestCase):
                 script = f"futures = [client.submit(time.sleep, {TASK_SECONDS}) for _ in range(2)]\n{ending}"
                 self.assertEqual(self._run(script).returncode, exit_code)
 
-                with Client(self.combo.get_address()) as client:
+                with Client(self.combo.scheduler_address) as client:
                     self.assertEqual(client.submit(abs, -1).result(timeout=TIMEOUT_SECONDS), 1)
 
     def test_a_thread_that_outlives_the_script_uses_the_client(self) -> None:
@@ -44,7 +44,9 @@ class TestExitWithoutDisconnect(unittest.TestCase):
         self.assertEqual((process.returncode, process.stdout.strip()), (0, "[1, 2]"), process.stderr)
 
     def _run(self, script: str) -> "subprocess.CompletedProcess[str]":
-        setup = f"import threading, time\nfrom scaler import Client\nclient = Client({self.combo.get_address()!r})\n"
+        setup = (
+            f"import threading, time\nfrom scaler import Client\nclient = Client({self.combo.scheduler_address!r})\n"
+        )
         return subprocess.run(
             [sys.executable, "-c", setup + script], capture_output=True, text=True, timeout=TIMEOUT_SECONDS
         )

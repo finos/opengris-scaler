@@ -45,7 +45,7 @@ def _build_worker_manager(combo: SchedulerClusterCombo, manager_id: str) -> Nati
     return NativeWorkerManager(
         NativeWorkerManagerConfig(
             worker_manager_config=WorkerManagerConfig(
-                scheduler_address=combo._address,
+                scheduler_address=combo._scheduler_address,
                 worker_manager_id=WorkerManagerID.from_string(manager_id),
                 object_storage_address=combo._object_storage_address,
                 max_task_concurrency=1,
@@ -76,7 +76,7 @@ class TestClusterDisconnect(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
 
     @override
     def tearDown(self) -> None:
@@ -140,7 +140,7 @@ class TestGracefulWorkerShutdown(unittest.TestCase):
         self.combo = SchedulerClusterCombo(
             n_workers=0, event_loop="builtin", worker_timeout_seconds=_HEARTBEAT_TIMEOUT_SECONDS
         )
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
         self.client = Client(self.address)
         self._manager_processes: List[multiprocessing.Process] = []
 

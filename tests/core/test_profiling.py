@@ -29,8 +29,8 @@ class TestProfiling(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.cluster = SchedulerClusterCombo(n_workers=2, per_worker_task_queue_size=2, event_loop="builtin")
-        self.address = self.cluster.get_address()
-        self.client = Client(address=self.address)
+        self.address = self.cluster.scheduler_address
+        self.client = Client(scheduler_address=self.address)
 
     @override
     def tearDown(self) -> None:
@@ -40,7 +40,7 @@ class TestProfiling(unittest.TestCase):
     def test_the_profiling_parameter_is_deprecated(self) -> None:
         """Libraries still pass it, and a client inside a task must not repeat the warning."""
         with self.assertWarnsRegex(DeprecationWarning, "every task is profiled") as caught:
-            client = Client(address=self.address, profiling=True)
+            client = Client(scheduler_address=self.address, profiling=True)
         self.addCleanup(client.disconnect)
         self.assertEqual(caught.filename, __file__)
 
