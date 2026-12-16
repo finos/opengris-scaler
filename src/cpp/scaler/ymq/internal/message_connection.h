@@ -44,6 +44,8 @@ public:
         Disconnected,
         // Disconnected because the remote sent another magic string, so a reconnect would meet the same refusal.
         ProtocolMismatch,
+        // Disconnected because another process answers at the remote's address: a reconnect would meet it again.
+        IdentityMismatch,
     };
 
     using RemoteIdentityCallback = scaler::utility::MoveOnlyFunction<void(Identity)>;
