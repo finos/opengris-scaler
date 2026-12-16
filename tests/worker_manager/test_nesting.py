@@ -16,6 +16,8 @@ from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
+    UnitAdmit,
+    UnitHello,
     UnitShutdown,
     WorkerManagerCommand,
     WorkerManagerDisconnectNotification,
@@ -84,6 +86,11 @@ class _FakeParent:
             self.child_gone.set()
             return
 
+        if isinstance(message, UnitHello):
+            answer = UnitShutdown() if self.shutdown_requested else UnitAdmit()
+            await self._binder.send(source, answer, detached=True)
+            return
+
         assert isinstance(message, WorkerManagerHeartbeat)
         await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
         if self.shutdown_requested:
@@ -105,7 +112,7 @@ def _child_manager_process(
         target=NativeWorkerManager(
             NativeWorkerManagerConfig(
                 worker_manager_config=WorkerManagerConfig(
-                    scheduler_address=AddressConfig.from_string(combo.get_address()),
+                    scheduler_address=AddressConfig.from_string(combo.scheduler_address),
                     worker_manager_id=WorkerManagerID.from_string("nesting-test"),
                     max_task_concurrency=1,
                 ),
@@ -135,7 +142,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
         try:
             child_process.start()
 
-            with Client(address=combo.get_address()) as client:
+            with Client(scheduler_address=combo.scheduler_address) as client:
                 future = client.submit(_add, 2, 3)
                 await asyncio.sleep(NO_WORKER_WAIT_SECONDS)
                 self.assertFalse(future.done())
@@ -169,7 +176,7 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
         try:
             child_process.start()
 
-            with Client(address=combo.get_address()) as client:
+            with Client(scheduler_address=combo.scheduler_address) as client:
                 future = client.submit(_record_start_then_sleep, start_log_path, TASK_SECONDS)
                 while os.path.getsize(start_log_path) == 0:
                     await asyncio.sleep(0.1)

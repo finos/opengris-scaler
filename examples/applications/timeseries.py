@@ -17,7 +17,7 @@ from scaler import Client, SchedulerClusterCombo
 def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=cpu_count())
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         # Load the data
         df = pd.read_csv(
             "https://raw.githubusercontent.com/facebook/prophet/master/examples/example_wp_log_peyton_manning.csv",

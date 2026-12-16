@@ -1,13 +1,14 @@
 import logging
 from math import ceil
-from typing import Dict, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Dict, FrozenSet, List, Mapping, Tuple
 
+from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.policies.scaling.waterfall.types import Tier, WaterfallRule
-from scaler.scheduler.types import ClusterState
+from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import WorkerManagerID
 
 logger = logging.getLogger(__name__)
@@ -80,12 +81,16 @@ class WaterfallScalingPolicy(ScalingPolicy):
         """The rules of the online managers in priority order, with their concurrency limits resolved."""
         tiers = []
         for rule in self._rules:
-            max_task_concurrency = self._effective_capacity(rule, cluster_state)
-            if max_task_concurrency is None:
-                continue
             info = cluster_state.managers.get(rule.worker_manager_id)
-            worker_count = info.worker_count if info is not None else 0
-            min_task_concurrency = min(rule.min_task_concurrency, max_task_concurrency)
+            if info is None:
+                continue  # an offline manager contributes no capacity
+            max_task_concurrency = self._effective_capacity(rule, info)
+            min_task_concurrency = (
+                min(rule.min_task_concurrency, max_task_concurrency)
+                if max_task_concurrency != NO_LIMIT
+                else rule.min_task_concurrency
+            )
+            worker_count = info.worker_count
             tiers.append(
                 Tier(rule.worker_manager_id, rule.priority, max_task_concurrency, min_task_concurrency, worker_count)
             )
@@ -105,25 +110,20 @@ class WaterfallScalingPolicy(ScalingPolicy):
             if not required_keys <= manager_capabilities:
                 continue
 
-            cap = self._effective_capacity(rule, cluster_state)
-            if cap is None:
-                continue
+            cap = self._effective_capacity(rule, info)
             if rule.worker_manager_id == current_rule.worker_manager_id:
-                return min(remaining, cap)
-            remaining = max(0, remaining - cap)
+                return remaining if cap == NO_LIMIT else min(remaining, cap)
+            remaining = 0 if cap == NO_LIMIT else max(0, remaining - cap)
         return 0
 
-    def _effective_capacity(self, rule: WaterfallRule, cluster_state: ClusterState) -> Optional[int]:
-        """Return effective worker capacity for *rule*.
-
-        When the rule specifies a cap, returns min(cap, info max). When omitted, returns the
-        info-reported max directly. Returns None if the manager is offline.
-        """
-        info = cluster_state.managers.get(rule.worker_manager_id)
-        if info is None:
-            return None
-        reported = info.max_task_concurrency
-        return min(rule.max_task_concurrency, reported) if rule.max_task_concurrency is not None else reported
+    @staticmethod
+    def _effective_capacity(rule: WaterfallRule, info: WorkerManagerInfo) -> int:
+        """The tier's worker capacity: the minimum finite limit, or NO_LIMIT when neither limit is finite."""
+        if rule.max_task_concurrency is None:
+            return info.max_task_concurrency
+        if info.max_task_concurrency == NO_LIMIT:
+            return rule.max_task_concurrency
+        return min(rule.max_task_concurrency, info.max_task_concurrency)
 
 
 def target_worker_count(task_count: int) -> int:
@@ -134,11 +134,16 @@ def target_worker_count(task_count: int) -> int:
 def allocate(target: int, tiers: List[Tier]) -> Dict[WorkerManagerID, int]:
     """Split `target` workers over `tiers`, given in priority order.
 
-    Every floor counts as supply first; the rest fills each tier above its floor, up to its cap, in order."""
+    Every floor counts as supply first; the rest fills each tier above its floor, up to its cap, in order.
+    A tier without a cap absorbs all remaining demand."""
     remaining = max(0, target - sum(tier.min_task_concurrency for tier in tiers))
     allocation = {}
     for tier in tiers:
-        share = min(remaining, tier.max_task_concurrency - tier.min_task_concurrency)
+        share = (
+            remaining
+            if tier.max_task_concurrency == NO_LIMIT
+            else min(remaining, tier.max_task_concurrency - tier.min_task_concurrency)
+        )
         allocation[tier.worker_manager_id] = tier.min_task_concurrency + share
         remaining -= share
     return allocation

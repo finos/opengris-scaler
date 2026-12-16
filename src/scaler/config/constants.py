@@ -4,8 +4,15 @@ NO_LIMIT = -1
 # how long a parent waits for a scheduler or object storage process it started to listen
 READINESS_TIMEOUT_SECONDS = 30
 
+# how long a client that leaves waits for its tasks to be canceled; after that, the scheduler cancels them on its own
+CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS = 10
+
 # seconds a combo process may take to exit past its drain deadline before it is terminated
 CLUSTER_SHUTDOWN_TIMEOUT_SECONDS = 10
+
+# a Resource's cpu is a UInt16 in tenths of a percent of one core
+RESOURCE_CPU_UNITS_PER_PERCENT = 10
+RESOURCE_CPU_MAX = 2**16 - 1
 
 # the monitor binds next to the scheduler unless configured otherwise
 DEFAULT_MONITOR_PORT_OFFSET = 2
