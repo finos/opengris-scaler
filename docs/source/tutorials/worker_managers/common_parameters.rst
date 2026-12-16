@@ -38,11 +38,7 @@ A cloud worker manager runs a native worker manager in each resource it provisio
   * ``-1``: no deadline. The drain runs until the running tasks finish, however long they take. A cloud resource keeps running, and billing, until then.
   * ``0``: the drain ends at once. The worker manager starts to destroy a shed unit within a second, and its running tasks run again elsewhere.
   * A positive number: the drain runs for at most that many seconds. A cloud worker manager passes the same timeout to its child, then waits 31 seconds more for the child to destroy its workers by force before it destroys the resource.
-* ``--unit-timeout-seconds`` (``-uts``): Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it (default: ``600``). A unit that sends no heartbeat, such as a deadlocked worker or a lost cloud resource, is caught this way. A local worker process that exits, also one that is killed, is replaced at once. A new unit has longer to send its first heartbeat: 60 seconds for a local process, ``--unit-startup-timeout-seconds`` for a cloud resource.
-
-  The same timeout covers the link to the parent: the scheduler, or the parent worker manager. A worker manager that loses that link keeps its units and dials the parent again every second. It drains its units and exits only once it has heard nothing from the parent for that long.
-  A scheduler that restarts loses its tasks, which it keeps in memory, and the kept units serve the next scheduler at the same address.
-  While the first worker manager is connected, the scheduler refuses another one started with the same ``--worker-manager-id``.
+* ``--unit-timeout-seconds`` (``-uts``): Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it (default: ``60``). A unit that sends no heartbeat, such as a deadlocked worker or a lost cloud resource, is caught this way. A local worker process that exits, also one that is killed, is replaced at once. A new unit has longer to send its first heartbeat: 60 seconds for a local process, ``--unit-startup-timeout-seconds`` for a cloud resource.
 * ``--liveness-file``: Path of a file that the worker manager touches every ``--heartbeat-interval-seconds``.
   Only a worker manager whose event loop runs touches it, so a file that stops changing means the worker manager hangs.
   A Kubernetes liveness probe then restarts the container of a worker manager that hangs:
