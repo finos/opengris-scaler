@@ -6,7 +6,9 @@ import sys
 import tempfile
 import time
 import unittest
-from typing import List, Optional
+from multiprocessing.synchronize import Event as EventType
+from typing import Any, List, Optional
+from unittest import mock
 
 from typing_extensions import override
 
@@ -16,6 +18,7 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
+from scaler.io.ymq_async_connector import YMQAsyncConnector
 from scaler.protocol.capnp import (
     BaseMessage,
     UnitAdmit,
@@ -35,6 +38,11 @@ from tests.utility.utility import logging_test_name
 UNIT_ID = "unit-under-test"
 TASK_SECONDS = 5
 TIMEOUT_SECONDS = 60
+
+UNUSED_PORT = 1  # reserved, so that no service takes it
+
+# Well below the 51 s after which YMQ gives up a dial.
+STOP_WHILE_DIALING_SECONDS = 20
 
 # Long enough for the child to start a worker and run the task, had it been asked for one.
 NO_WORKER_WAIT_SECONDS = 5
@@ -113,6 +121,30 @@ class _FakeParent:
         await self._binder.send(
             source, WorkerManagerCommand(setDesiredTaskConcurrencyRequests=[request]), detached=True
         )
+
+
+def _run_child_without_parent(dialing: EventType) -> None:
+    """Runs a child manager whose parent address nobody listens on, and sets `dialing` once it dials."""
+    connect = YMQAsyncConnector.connect
+
+    async def connect_and_tell(connector: YMQAsyncConnector, *args: Any, **kwargs: Any) -> None:
+        dialing.set()
+        await connect(connector, *args, **kwargs)
+
+    nobody = AddressConfig(SocketType.tcp, "127.0.0.1", UNUSED_PORT)
+    with mock.patch.object(YMQAsyncConnector, "connect", connect_and_tell):
+        NativeWorkerManager(
+            NativeWorkerManagerConfig(
+                worker_manager_config=WorkerManagerConfig(
+                    scheduler_address=nobody,
+                    worker_manager_id=WorkerManagerID.from_string("nesting-test"),
+                    max_task_concurrency=1,
+                ),
+                worker_config=WorkerConfig(),
+                parent_address=nobody,
+                unit_id=UNIT_ID,
+            )
+        ).run()
 
 
 def _child_manager_process(
@@ -262,6 +294,24 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             combo.shutdown()
             os.unlink(start_log_path)
             ready_directory.cleanup()
+
+    @unittest.skipIf(sys.platform == "win32", "SIGTERM reaches a process only on POSIX")
+    async def test_a_child_manager_that_still_dials_its_parent_ends_on_sigterm(self) -> None:
+        """The handler is there before the dial: the first process of a container ignores SIGTERM without one."""
+        dialing = multiprocessing.get_context("spawn").Event()
+        child_process = multiprocessing.get_context("spawn").Process(target=_run_child_without_parent, args=(dialing,))
+        child_process.start()
+        try:
+            loop = asyncio.get_running_loop()
+            self.assertTrue(await loop.run_in_executor(None, dialing.wait, TIMEOUT_SECONDS))
+
+            assert child_process.pid is not None
+            os.kill(child_process.pid, signal.SIGTERM)
+            await loop.run_in_executor(None, child_process.join, STOP_WHILE_DIALING_SECONDS)
+            self.assertEqual(child_process.exitcode, 0)
+        finally:
+            child_process.kill()
+            child_process.join()
 
     async def test_a_child_manager_told_to_shut_down_first_never_marks_itself_ready(self) -> None:
         """A manager restarted in a retired resource removes a stale ready file and never writes a new one."""

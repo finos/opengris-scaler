@@ -126,8 +126,7 @@ class WorkerManagerRunner:
         logger.info(f"Worker manager {self._ident!r} received signal, shutting down")
         self._task.cancel()
 
-    def _register_signal(self) -> None:
-        install_async_shutdown_handler(self._loop, self._destroy)
+    def _register_sigterm_drain(self) -> None:
         if self._unit_id is not None and sys.platform != "win32":
             # A platform that retires a unit, such as Kubernetes deleting a pod, sends SIGTERM and waits for the exit.
             self._loop.add_signal_handler(signal.SIGTERM, self._on_sigterm)
@@ -181,13 +180,18 @@ class WorkerManagerRunner:
             self._ready_file.unlink()
         await self._initialize_network()
         assert self._connector_parent is not None and self._binder_children is not None
-        await self._connector_parent.connect(
-            self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
-        )
-        await self._binder_children.bind(self._children_address, security_config=self._security_config)
+        # Before the dial, which can take a minute: the first process of a container ignores a signal without a handler.
+        install_async_shutdown_handler(self._loop, self._destroy)
+        try:
+            await self._connector_parent.connect(
+                self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
+            )
+            await self._binder_children.bind(self._children_address, security_config=self._security_config)
+        except asyncio.CancelledError:
+            return  # a signal ended the start, and no unit exists yet
         assert self._binder_children.address is not None
         self._create_unit_controller(self._binder_children.address)
-        self._register_signal()
+        self._register_sigterm_drain()
 
         # swallow_routine_errors=True: a manager serves many units, and a defect in one routine must not take the
         # whole fleet down with it.
