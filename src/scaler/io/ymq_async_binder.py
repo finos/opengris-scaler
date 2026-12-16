@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from collections import defaultdict
 from typing import Awaitable, Callable, Dict, Optional, Set
 
@@ -10,8 +9,6 @@ from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import BinderSocket, Bytes, ConnectorSocketClosedByRemoteEndError, IOContext
 from scaler.io.ymq.utils import run_detached, to_tls_config
 from scaler.protocol.capnp import BaseMessage, BinderStatus
-
-logger = logging.getLogger(__name__)
 
 
 class YMQAsyncBinder(AsyncBinder):
@@ -68,7 +65,6 @@ class YMQAsyncBinder(AsyncBinder):
 
         message: Optional[BaseMessage] = deserialize(payload)
         if message is None:
-            logger.error(f"received unknown message from {source!r}: {payload!r}")
             return
 
         self.__count_received(message.__class__.__name__)

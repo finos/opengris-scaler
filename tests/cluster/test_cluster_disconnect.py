@@ -118,7 +118,7 @@ class TestClusterDisconnect(unittest.TestCase):
             assert self.combo._scheduler is not None
             self.combo._scheduler.kill()  # scheduler vanishes: crash / network partition
 
-            with self.assertRaises((DisconnectedError, TimeoutError)):
+            with self.assertRaises(DisconnectedError):
                 future.result(timeout=30)
         finally:
             try:

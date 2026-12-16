@@ -1,4 +1,3 @@
-import logging
 import threading
 from datetime import timedelta
 from typing import Callable, Optional
@@ -9,8 +8,6 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import SyncSubscriber
 from scaler.io.utility import deserialize
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class ZMQSyncSubscriber(SyncSubscriber):
@@ -75,7 +72,6 @@ class ZMQSyncSubscriber(SyncSubscriber):
     def __routine_receive(self, payload: bytes) -> None:
         result: Optional[BaseMessage] = deserialize(payload)
         if result is None:
-            logger.error(f"received unknown message: {payload!r}")
             return None
 
         self._callback(result)

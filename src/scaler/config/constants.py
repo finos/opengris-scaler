@@ -4,6 +4,9 @@ NO_LIMIT = -1
 # how long a parent waits for a scheduler or object storage process it started to listen
 READINESS_TIMEOUT_SECONDS = 30
 
+# how long a client that leaves waits for its tasks to be canceled; after that, the scheduler cancels them on its own
+CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS = 10
+
 # seconds a combo process may take to exit past its drain deadline before it is terminated
 CLUSTER_SHUTDOWN_TIMEOUT_SECONDS = 10
 

@@ -1,6 +1,5 @@
 import os
 import tempfile
-import time
 import unittest
 
 from typing_extensions import override
@@ -10,12 +9,6 @@ from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 SCHEDULER_EXIT_TIMEOUT_SECONDS = 30
-
-
-def noop_sleep(seconds: float) -> float:
-    # a Python function: before 3.13, Python cannot read the signature of the builtin time.sleep, which submit needs
-    time.sleep(seconds)
-    return seconds
 
 
 class TestSchedulerShutdown(unittest.TestCase):

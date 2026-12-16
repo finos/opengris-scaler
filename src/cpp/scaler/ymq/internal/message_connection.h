@@ -42,6 +42,8 @@ public:
         // Disconnected because the remote explicitly requested it (graceful disconnect).
         // The remote does not expect a reconnect attempt.
         Disconnected,
+        // Disconnected because the remote sent another magic string, so a reconnect would meet the same refusal.
+        ProtocolMismatch,
     };
 
     using RemoteIdentityCallback = scaler::utility::MoveOnlyFunction<void(Identity)>;

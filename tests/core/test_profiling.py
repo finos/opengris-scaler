@@ -1,5 +1,7 @@
+import pickle
 import time
 import unittest
+import warnings
 
 from typing_extensions import override
 
@@ -28,14 +30,23 @@ class TestProfiling(unittest.TestCase):
         logging_test_name(self)
         self.cluster = SchedulerClusterCombo(n_workers=2, per_worker_task_queue_size=2, event_loop="builtin")
         self.address = self.cluster.scheduler_address
-        self.client = Client(scheduler_address=self.address, profiling=True)
-        self.client_off = Client(scheduler_address=self.address, profiling=False)
+        self.client = Client(scheduler_address=self.address)
 
     @override
     def tearDown(self) -> None:
         self.client.disconnect()
-        self.client_off.disconnect()
         self.cluster.shutdown()
+
+    def test_the_profiling_parameter_is_deprecated(self) -> None:
+        """Libraries still pass it, and a client inside a task must not repeat the warning."""
+        with self.assertWarnsRegex(DeprecationWarning, "every task is profiled") as caught:
+            client = Client(scheduler_address=self.address, profiling=True)
+        self.addCleanup(client.disconnect)
+        self.assertEqual(caught.filename, __file__)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            pickle.loads(pickle.dumps(client)).disconnect()
 
     def test_future_completed(self) -> None:
         fut = self.client.submit(dummy, 1)
@@ -45,21 +56,21 @@ class TestProfiling(unittest.TestCase):
         assert task_time > 0
 
     def test_future_incomplete(self) -> None:
-        fut = self.client.submit(dummy, 1, profiling=True)
+        fut = self.client.submit(dummy, 1)
 
         # Raises error because future is not done
         with self.assertRaises(ValueError):
             _ = fut.profiling_info().duration_s
 
     def test_cpu_time_busy(self) -> None:
-        fut = self.client.submit(busy_dummy, 1, profiling=True)
+        fut = self.client.submit(busy_dummy, 1)
         fut.result()
 
         cpu_time = fut.profiling_info().cpu_time_s
         assert cpu_time > 0
 
     def test_cpu_time_sleep(self) -> None:
-        fut = self.client.submit(dummy, 1, profiling=True)
+        fut = self.client.submit(dummy, 1)
         fut.result()
 
         cpu_time = fut.profiling_info().cpu_time_s
