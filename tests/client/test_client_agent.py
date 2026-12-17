@@ -24,6 +24,7 @@ from scaler.utility.identifiers import ClientID
 SCHEDULER = "tcp://127.0.0.1:1"
 OBJECT_STORAGE = "tcp://127.0.0.1:2"
 TIMEOUT_SECONDS = 1
+WALL_CLOCK_JUMP_SECONDS = 3600
 
 CONNECTION_CLOSED = ConnectorSocketClosedByRemoteEndError(ErrorCode.ConnectorSocketClosedByRemoteEnd, "closed")
 
@@ -108,10 +109,19 @@ class TestClientHeartbeatManager(unittest.IsolatedAsyncioTestCase):
         manager.register(connector_external=cast(AsyncConnector, _FakeConnector(SCHEDULER)))
         await manager.routine()
 
-        with patch("time.time", return_value=time.time() + 2 * TIMEOUT_SECONDS):
+        with patch("time.monotonic", return_value=time.monotonic() + 2 * TIMEOUT_SECONDS):
             manager.notice_scheduler_activity()
             with self.assertRaisesRegex(DisconnectedError, "did not answer"):
                 await manager.routine()
+
+    async def test_a_wall_clock_jump_does_not_disconnect(self) -> None:
+        """Such as an NTP correction. Only the time that passed counts toward the death timeout."""
+        manager = ClientHeartbeatManager(TIMEOUT_SECONDS, storage_address_future=Future())
+        manager.register(connector_external=cast(AsyncConnector, _FakeConnector(SCHEDULER)))
+
+        with patch("time.time", return_value=time.time() + WALL_CLOCK_JUMP_SECONDS):
+            manager.notice_scheduler_activity()
+            await manager.routine()
 
 
 class TestClientAgentEnd(unittest.IsolatedAsyncioTestCase):

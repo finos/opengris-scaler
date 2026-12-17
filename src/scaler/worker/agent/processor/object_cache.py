@@ -27,7 +27,7 @@ class ObjectCache(threading.Thread):
         self._serializers: Dict[ObjectID, Serializer] = dict()
 
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
-        self._previous_garbage_collect_time = time.time()
+        self._previous_garbage_collect_time = time.monotonic()
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
 
         self._cached_objects: Dict[ObjectID, Any] = {}
@@ -76,7 +76,7 @@ class ObjectCache(threading.Thread):
                 deserialized = error
 
             self._cached_objects[object_id] = deserialized
-            self._cached_objects_alive_since[object_id] = time.time()
+            self._cached_objects_alive_since[object_id] = time.monotonic()
 
     def add_payload(self, object_id: ObjectID, payload: bytes) -> None:
         self._cached_payloads[object_id] = payload
@@ -122,7 +122,7 @@ class ObjectCache(threading.Thread):
 
         obj = self._cached_objects[object_id]
 
-        self._cached_objects_alive_since[object_id] = time.time()
+        self._cached_objects_alive_since[object_id] = time.monotonic()
 
         if isinstance(obj, DeserializeObjectError):
             raise obj.with_traceback(None)  # the cached error must not collect the frames of every task
@@ -146,10 +146,10 @@ class ObjectCache(threading.Thread):
             ) from error
 
     def __clean_memory(self) -> None:
-        if time.time() - self._previous_garbage_collect_time < self._garbage_collect_interval_seconds:
+        if time.monotonic() - self._previous_garbage_collect_time < self._garbage_collect_interval_seconds:
             return
 
-        self._previous_garbage_collect_time = time.time()
+        self._previous_garbage_collect_time = time.monotonic()
 
         gc.collect()
 

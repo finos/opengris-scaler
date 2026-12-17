@@ -2,13 +2,20 @@ import asyncio
 import time
 import unittest
 from typing import Any, Coroutine
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
 from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
-from scaler.protocol.capnp import BaseMessage, Task, WorkerDisconnectNotification, WorkerHeartbeat, WorkerState
+from scaler.protocol.capnp import (
+    BaseMessage,
+    Task,
+    WorkerDisconnectNotification,
+    WorkerHeartbeat,
+    WorkerManagerStatus,
+    WorkerState,
+)
 from scaler.scheduler.controllers.mixins import ConfigController, TaskController
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
@@ -21,6 +28,8 @@ from tests.utility.utility import logging_test_name
 _WORKER_ID = WorkerID(b"worker_aaa")
 _MANAGER_ID = WorkerManagerID(b"manager_bbb")
 _TASK_ID = TaskID(b"0" * 16)
+_WORKER_TIMEOUT_SECONDS = 60
+_WALL_CLOCK_JUMP_SECONDS = 3600
 
 
 def _received_heartbeat(draining: bool) -> WorkerHeartbeat:
@@ -103,7 +112,7 @@ class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsync
         self.task_controller = MagicMock(spec=TaskController)
         self.controller.register(self.binder, self.binder_monitor, self.task_controller)
 
-        self.controller._worker_alive_since[_WORKER_ID] = (time.time(), MagicMock())
+        self.controller._worker_alive_since[_WORKER_ID] = (time.monotonic(), MagicMock())
         self.controller._worker_to_manager[_WORKER_ID] = _MANAGER_ID
         self.controller._manager_to_workers[_MANAGER_ID] = {_WORKER_ID}
 
@@ -125,7 +134,7 @@ class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsync
     async def test_on_disconnect_notification_only_disconnects_the_sender(self) -> None:
         # The notification carries no worker name, so a peer cannot disconnect anyone but itself.
         other_id = WorkerID(b"worker_ccc")
-        self.controller._worker_alive_since[other_id] = (time.time(), MagicMock())
+        self.controller._worker_alive_since[other_id] = (time.monotonic(), MagicMock())
 
         await self.controller.on_disconnect_notification(_WORKER_ID, WorkerDisconnectNotification())
 
@@ -138,6 +147,51 @@ class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsync
         await self.controller.on_disconnect_notification(_WORKER_ID, WorkerDisconnectNotification())
 
         self.task_controller.on_worker_disconnect.assert_awaited_once_with(_TASK_ID, _WORKER_ID)
+
+
+class TestVanillaWorkerControllerClock(unittest.IsolatedAsyncioTestCase):
+    """The worker timeout and the last seen seconds count the time that passed, whatever the wall clock does."""
+
+    @override
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+
+        config_controller = MagicMock(spec=ConfigController)
+
+        def get_config(path: str) -> Any:
+            return _WORKER_TIMEOUT_SECONDS if path == "worker_timeout_seconds" else MagicMock()
+
+        config_controller.get_config.side_effect = get_config
+        allocation_policy, _ = create_policies("simple", "allocate=capability; scaling=vanilla")
+
+        self.controller = VanillaWorkerController(config_controller, allocation_policy)
+        self.controller.register(AsyncMock(), AsyncMock(), MagicMock(spec=TaskController))
+
+    async def test_a_wall_clock_jump_forward_keeps_the_worker(self) -> None:
+        await self.controller.on_heartbeat(_WORKER_ID, _received_heartbeat(draining=False))
+
+        with patch("time.time", return_value=time.time() + _WALL_CLOCK_JUMP_SECONDS):
+            await self.controller.routine()
+
+        self.assertIn(_WORKER_ID, self.controller.get_worker_ids())
+
+    async def test_a_wall_clock_jump_back_still_reports_the_worker(self) -> None:
+        await self.controller.on_heartbeat(_WORKER_ID, _received_heartbeat(draining=False))
+
+        with patch("time.time", return_value=time.time() - _WALL_CLOCK_JUMP_SECONDS):
+            # read it back as the monitor will, since the wire refuses a negative number of seconds
+            (status,) = WorkerManagerStatus.from_bytes(self.controller.get_status().to_bytes()).workers
+
+        self.assertEqual(status.lastSeenSeconds, 0)
+
+    async def test_a_silent_worker_is_disconnected(self) -> None:
+        await self.controller.on_heartbeat(_WORKER_ID, _received_heartbeat(draining=False))
+
+        with patch("time.monotonic", return_value=time.monotonic() + _WORKER_TIMEOUT_SECONDS + 1):
+            await self.controller.routine()
+
+        self.assertNotIn(_WORKER_ID, self.controller.get_worker_ids())
 
 
 def _run(coro: Coroutine[Any, Any, None]) -> None:
@@ -223,7 +277,10 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
         for i in range(self.N_WORKERS):
             worker_id = WorkerID(f"worker-{i}".encode())
             allocation_policy.add_worker(worker_id, {"capA": -1}, 10)
-            worker_controller._worker_alive_since[worker_id] = (time.time() - 3600, _received_heartbeat(draining=False))
+            worker_controller._worker_alive_since[worker_id] = (
+                time.monotonic() - 3600,
+                _received_heartbeat(draining=False),
+            )
             worker_controller._worker_to_manager[worker_id] = manager_id
             worker_controller._manager_to_workers.setdefault(manager_id, set()).add(worker_id)
 

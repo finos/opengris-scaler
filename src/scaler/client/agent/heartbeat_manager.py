@@ -27,7 +27,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
 
         self._process = psutil.Process() if psutil is not None else None
 
-        self._last_scheduler_contact = time.time()
+        self._last_scheduler_contact = time.monotonic()
         self._start_timestamp_nanoseconds = 0
         self._latency_microseconds = 0
         self._connected = False
@@ -56,7 +56,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
 
     def notice_scheduler_activity(self) -> None:
         # After a longer silence this process did not run, and the scheduler dropped it: `routine()` ends the client.
-        now = time.time()
+        now = time.monotonic()
         if now - self._last_scheduler_contact <= self._death_timeout_seconds:
             self._last_scheduler_contact = now
 
@@ -85,13 +85,13 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
         # user's notebook code. Any long synchronous block in user code (large
         # cloudpickle (de)serialization, pargraph graph walking, big numpy
         # result hand-off) freezes the loop, so this routine cannot run. By
-        # the time the loop is unblocked, ``time.time() - last_scheduler_contact``
+        # the time the loop is unblocked, ``time.monotonic() - last_scheduler_contact``
         # already exceeds the death timeout and this self-check would falsely
         # raise, killing the agent mid-computation. The scheduler still runs
         # its own dead-client cleanup over the WebSocket, and the user can
         # interrupt the kernel manually, so skip the local check in browser.
         if sys.platform != "emscripten":
-            if time.time() - self._last_scheduler_contact > self._death_timeout_seconds:
+            if time.monotonic() - self._last_scheduler_contact > self._death_timeout_seconds:
                 raise DisconnectedError(
                     f"scheduler {self._connector_external.address!r} did not answer for "
                     f"{self._death_timeout_seconds} seconds"
