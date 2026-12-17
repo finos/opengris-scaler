@@ -13,6 +13,7 @@ from scaler.config.common.python_worker_environment import PythonWorkerEnvironme
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
+from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
@@ -847,6 +848,32 @@ class TestECSWorkerManagerConfig(unittest.TestCase):
         argv = [arg for arg in _ECS_BASE_ARGV if arg not in ("--python-version", "3.12")]
         with self.assertRaisesRegex(ValueError, "--python-version"):
             ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+
+_AWS_BATCH_BASE_ARGV = [
+    "tcp://127.0.0.1:6378",
+    "--worker-manager-id",
+    "wm-test",
+    "--job-queue",
+    "queue",
+    "--job-definition",
+    "definition",
+    "--s3-bucket",
+    "bucket",
+]
+
+
+class TestAWSBatchWorkerManagerConfig(unittest.TestCase):
+    def test_a_job_timeout_aws_batch_would_reject_raises(self) -> None:
+        """AWS Batch takes 60 seconds or more: a shorter timeout would fail every job, not the start."""
+
+        def parse(job_timeout_seconds: str) -> AWSBatchWorkerManagerConfig:
+            argv = [*_AWS_BATCH_BASE_ARGV, "--job-timeout-seconds", job_timeout_seconds]
+            return AWSBatchWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+
+        self.assertEqual(parse("60").job_timeout_seconds, 60)
+        with self.assertRaisesRegex(ValueError, "at least 60"):
+            parse("59")
 
 
 class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):

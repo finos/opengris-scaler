@@ -344,7 +344,7 @@ AWS Batch Parameters
 * ``--s3-prefix``: S3 key prefix (default: ``scaler-tasks``).
 * ``--max-concurrent-jobs`` (``-mcj``): Max concurrent Batch jobs (default: ``100``).
   The worker manager runs at most ``ceil(--max-task-concurrency / --max-concurrent-jobs)`` worker processes, each submitting up to ``--max-concurrent-jobs`` jobs.
-* ``--job-timeout-seconds``: Max job runtime in seconds (default: ``3600``).
+* ``--job-timeout-seconds``: Max job runtime in seconds (default: ``3600``). At least ``60``, the minimum AWS Batch accepts.
 * ``--name`` (``-n``): Custom name for the worker manager instance.
 
 Common Parameters

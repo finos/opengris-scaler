@@ -850,7 +850,7 @@ AWS Batch worker manager.
    * - ``--job-timeout-seconds``
      - No
      - ``3600``
-     - Timeout for each submitted job, in seconds.
+     - Timeout for each submitted job, in seconds. At least ``60``, the minimum AWS Batch accepts.
 
 Subcommand: ``orb_aws_ec2``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

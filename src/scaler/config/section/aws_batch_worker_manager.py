@@ -5,6 +5,7 @@ from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
+from scaler.config.constants import AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS
 
 DEFAULT_AWS_MAX_CONCURRENT_JOBS = 100
 DEFAULT_AWS_JOB_TIMEOUT_SECONDS = 3600
@@ -34,7 +35,8 @@ class AWSBatchWorkerManagerConfig(ConfigClass):
         default=DEFAULT_AWS_MAX_CONCURRENT_JOBS, metadata=dict(short="-mcj", help="maximum concurrent jobs")
     )
     job_timeout_seconds: int = dataclasses.field(
-        default=DEFAULT_AWS_JOB_TIMEOUT_SECONDS, metadata=dict(help="job timeout in seconds")
+        default=DEFAULT_AWS_JOB_TIMEOUT_SECONDS,
+        metadata=dict(help=f"job timeout in seconds, at least {AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS}"),
     )
 
     def __post_init__(self) -> None:
@@ -46,5 +48,5 @@ class AWSBatchWorkerManagerConfig(ConfigClass):
             raise ValueError("s3_bucket cannot be an empty string.")
         if self.max_concurrent_jobs <= 0:
             raise ValueError("max_concurrent_jobs must be a positive integer.")
-        if self.job_timeout_seconds <= 0:
-            raise ValueError("job_timeout_seconds must be a positive integer.")
+        if self.job_timeout_seconds < AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS:
+            raise ValueError(f"job_timeout_seconds must be at least {AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS}.")
