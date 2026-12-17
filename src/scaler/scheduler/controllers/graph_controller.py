@@ -444,7 +444,8 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
 
     def __is_graph_finished(self, graph_task_id: TaskID) -> bool:
         if graph_task_id not in self._graph_task_id_to_graph:
-            return True
+            # already answered: the calls that cancel or abort a graph can overlap, and only one of them answers it
+            return False
 
         graph_info = self._graph_task_id_to_graph[graph_task_id]
         return not graph_info.sorter.is_active() and not graph_info.running_task_ids
