@@ -26,6 +26,40 @@ class WorkerNames(ConfigType):
         return len(self.names)
 
 
+def parse_capabilities(value: str) -> Dict[str, int]:
+    """Parse a capability string such as "linux,cpu=4" into a dict.
+
+    A bare name is a flag capability and gets the value -1, so "linux" and "linux=-1" are the same capability.
+    An empty string has no capabilities.
+    """
+    capabilities: Dict[str, int] = {}
+    if not value:
+        return capabilities
+    for item in value.split(","):
+        name, separator, capability_value = item.partition("=")
+        name = name.strip()
+        if name == "":
+            raise ValueError(f"Invalid capability '{item}': capability name cannot be an empty string.")
+        if separator == "":
+            capabilities[name] = -1
+        else:
+            try:
+                capabilities[name] = int(capability_value)
+            except ValueError:
+                raise ValueError(
+                    f"Invalid capability value for '{name}'. Expected an integer, but got '{capability_value}'."
+                )
+    return capabilities
+
+
+def format_capabilities(capabilities: Dict[str, int]) -> str:
+    """Format capabilities as a string that `parse_capabilities` reads back, such as "linux,cpu=4".
+
+    A flag capability (value -1) is written as a bare name. No capabilities give an empty string.
+    """
+    return ",".join(name if value == -1 else f"{name}={value}" for name, value in capabilities.items())
+
+
 @dataclasses.dataclass
 class WorkerCapabilities(ConfigType):
     """Parses a string of worker capabilities."""
@@ -34,33 +68,7 @@ class WorkerCapabilities(ConfigType):
 
     @classmethod
     def from_string(cls, value: str) -> Self:
-        capabilities: Dict[str, int] = {}
-        if not value:
-            return cls(capabilities)
-        for item in value.split(","):
-            name, separator, capability_value = item.partition("=")
-            name = name.strip()
-            if name == "":
-                raise ValueError(f"Invalid capability '{item}': capability name cannot be an empty string.")
-            if separator == "":
-                capabilities[name] = -1
-            else:
-                try:
-                    capabilities[name] = int(capability_value)
-                except ValueError:
-                    raise ValueError(
-                        f"Invalid capability value for '{name}'. Expected an integer, but got '{capability_value}'."
-                    )
-        return cls(capabilities)
+        return cls(parse_capabilities(value))
 
     def __str__(self) -> str:
-        if not self.capabilities:
-            return "<empty>"
-
-        items = []
-        for name, cap in self.capabilities.items():
-            if cap == -1:
-                items.append(name)
-            else:
-                items.append(f"{name}={cap}")
-        return ",".join(items)
+        return format_capabilities(self.capabilities)
