@@ -320,6 +320,9 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
             return
 
         task_info = graph_info.tasks[task_cancel_confirm.taskId]
+        if task_info.state == _NodeTaskState.Canceled:
+            return  # the cleanup of a lost client also cancels nodes that the graph cancel has already confirmed
+
         if task_cancel_confirm.cancelConfirmType == TaskCancelConfirmType.canceled:
             task_info.state = _NodeTaskState.Canceled
         elif task_cancel_confirm.cancelConfirmType == TaskCancelConfirmType.cancelFailed:

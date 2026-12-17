@@ -4,6 +4,7 @@ from typing import Any, Coroutine, Dict, List
 from unittest.mock import AsyncMock, MagicMock
 
 from scaler.protocol.capnp import (
+    ClientDisconnect,
     GraphTask,
     Task,
     TaskCancel,
@@ -12,9 +13,18 @@ from scaler.protocol.capnp import (
     TaskResult,
     TaskResultType,
 )
+from scaler.scheduler.controllers.client_controller import VanillaClientController
 from scaler.scheduler.controllers.graph_controller import VanillaGraphTaskController
-from scaler.utility.identifiers import ClientID, ObjectID, TaskID
-from tests.scheduler.controllers.task_state_graph_harness import CLIENT_ID, FUNCTION_OBJECT_ID, TaskControllerHarness
+from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
+from tests.scheduler.controllers.task_state_graph_harness import (
+    CLIENT_ID,
+    FUNCTION_OBJECT_ID,
+    NO_WORKER,
+    WORKER_ID,
+    TaskControllerHarness,
+)
+
+GRAPH_TASK_ID = TaskID(b"graph")
 
 
 def _run(coro: Coroutine[Any, Any, None]) -> None:
@@ -207,11 +217,55 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
         }
         for name, parents_by_node in graphs.items():
             with self.subTest(name):
-                await self.__cancel_queued_graph(parents_by_node)
+                harness = TaskControllerHarness()
+                harness.set_capacity_available(False)
+                controller = await self.__start_graph(harness, parents_by_node)
 
-    async def __cancel_queued_graph(self, parents_by_node: Dict[bytes, List[bytes]]) -> None:
+                await controller.on_graph_task_cancel(
+                    TaskCancel(taskId=GRAPH_TASK_ID, flags=TaskCancel.TaskCancelFlags())
+                )
+
+                confirmed_task_ids = [confirm.taskId for confirm in harness.cancel_confirms_sent_to(CLIENT_ID)]
+                self.assertCountEqual(confirmed_task_ids, [GRAPH_TASK_ID, *parents_by_node])
+                self.assertEqual(harness.task_results_sent_to(CLIENT_ID), [], "the scheduler reported a fault")
+                self.assertEqual(controller._graph_task_id_to_graph, {})
+                self.assertEqual(controller._task_id_to_graph_task_id, {})
+
+    async def test_a_client_that_is_gone_is_cleaned_up(self) -> None:
+        """The cleanup cancels every task of the client, also the nodes that the cancel of the graph just finished."""
+        held_task_id = TaskID(b"held-by-a-worker")
+
+        def acquire_worker(task: Task) -> WorkerID:
+            return WORKER_ID if task.taskId == held_task_id else NO_WORKER
+
         harness = TaskControllerHarness()
-        harness.set_capacity_available(False)
+        harness.worker_controller.acquire_worker.side_effect = acquire_worker
+        client_controller = VanillaClientController(config_controller=MagicMock())
+        client_controller.register(
+            binder=harness.binder,
+            binder_monitor=harness.binder_monitor,
+            object_controller=harness.object_controller,
+            task_controller=harness.controller,
+            worker_manager_controller=MagicMock(),
+        )
+        harness.client_controller = client_controller
+        harness.controller._client_controller = client_controller
+        controller = await self.__start_graph(harness, {held_task_id: [], b"queued-1": [], b"queued-2": []})
+
+        await client_controller.on_client_disconnect(
+            CLIENT_ID, ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect)
+        )
+        harness.object_controller.clean_client.assert_called_once_with(CLIENT_ID)
+
+        await harness.controller.on_task_cancel_confirm(
+            WORKER_ID, TaskCancelConfirm(taskId=held_task_id, cancelConfirmType=TaskCancelConfirmType.canceled)
+        )
+        self.assertEqual(controller._graph_task_id_to_graph, {})
+
+    @staticmethod
+    async def __start_graph(
+        harness: TaskControllerHarness, parents_by_node: Dict[bytes, List[bytes]]
+    ) -> VanillaGraphTaskController:
         controller = VanillaGraphTaskController(config_controller=MagicMock())
         controller.register(
             binder=harness.binder,
@@ -223,7 +277,6 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
         )
         harness.controller._graph_controller = controller
 
-        graph_task_id = TaskID(b"graph")
         graph = [
             Task(
                 taskId=TaskID(node),
@@ -238,16 +291,10 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
             for node, parents in parents_by_node.items()
         ]
         await controller.on_graph_task(
-            CLIENT_ID, GraphTask(taskId=graph_task_id, source=CLIENT_ID, targets=[graph[-1].taskId], graph=graph)
+            CLIENT_ID, GraphTask(taskId=GRAPH_TASK_ID, source=CLIENT_ID, targets=[graph[-1].taskId], graph=graph)
         )
         await controller.routine()
-        await controller.on_graph_task_cancel(TaskCancel(taskId=graph_task_id, flags=TaskCancel.TaskCancelFlags()))
-
-        confirmed_task_ids = [confirm.taskId for confirm in harness.cancel_confirms_sent_to(CLIENT_ID)]
-        self.assertCountEqual(confirmed_task_ids, [graph_task_id, *parents_by_node])
-        self.assertEqual(harness.task_results_sent_to(CLIENT_ID), [], "the scheduler reported a fault")
-        self.assertEqual(controller._graph_task_id_to_graph, {})
-        self.assertEqual(controller._task_id_to_graph_task_id, {})
+        return controller
 
 
 if __name__ == "__main__":
