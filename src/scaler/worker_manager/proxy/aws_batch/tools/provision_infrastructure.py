@@ -507,9 +507,9 @@ class AWSBatchInfrastructureProvisioner:
         """Wait for compute environment to become VALID."""
         import time
 
-        start = time.time()
+        start = time.monotonic()
         logger.info(f"Waiting for compute environment {env_name} to become VALID (timeout: {timeout}s)...")
-        while time.time() - start < timeout:
+        while time.monotonic() - start < timeout:
             response = self._batch.describe_compute_environments(computeEnvironments=[env_name])
             if not response["computeEnvironments"]:
                 logger.warning(f"Compute environment {env_name} not found, waiting...")

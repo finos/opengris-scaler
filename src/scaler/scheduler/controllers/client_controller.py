@@ -100,7 +100,7 @@ class VanillaClientController(ClientController, Looper, Reporter):
             ),
             detached=True,
         )
-        now = time.time()
+        now = time.monotonic()
         connected = self._connected_clients.get(client_id)
         if connected is None:
             logger.info(f"{client_id!r} connected")
@@ -115,7 +115,7 @@ class VanillaClientController(ClientController, Looper, Reporter):
         connected = self._connected_clients.get(client_id)
         if connected is None:
             return
-        connected.last_seen_at = time.time()
+        connected.last_seen_at = time.monotonic()
 
     async def on_client_disconnect(self, client_id: ClientID, request: ClientDisconnect) -> None:
         if request.disconnectType == ClientDisconnect.DisconnectType.disconnect:
@@ -140,7 +140,7 @@ class VanillaClientController(ClientController, Looper, Reporter):
         await self.__routine_cleanup_clients()
 
     def get_status(self) -> ClientManagerStatus:
-        now = time.time()
+        now = time.monotonic()
         return ClientManagerStatus(
             clients=[
                 ClientManagerStatus.ClientStatus(
@@ -161,7 +161,7 @@ class VanillaClientController(ClientController, Looper, Reporter):
         )
 
     async def __routine_cleanup_clients(self) -> None:
-        now = time.time()
+        now = time.monotonic()
         dead_clients = {
             client_id
             for client_id, connected in self._connected_clients.items()

@@ -1,14 +1,29 @@
 import asyncio
+import time
 import unittest
 from typing import Any, Coroutine, List, Tuple
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from typing_extensions import override
+
+from scaler.config.types.address import AddressConfig
 from scaler.io.utility import deserialize, serialize
-from scaler.protocol.capnp import ClientDisconnect, TaskCancel, UnitShutdown, WorkerManagerHeartbeat
+from scaler.protocol.capnp import (
+    ClientDisconnect,
+    ClientHeartbeat,
+    ClientManagerStatus,
+    Resource,
+    TaskCancel,
+    UnitShutdown,
+    WorkerManagerHeartbeat,
+)
 from scaler.scheduler.controllers.client_controller import VanillaClientController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import ClientID, TaskID
+
+CLIENT_TIMEOUT_SECONDS = 60
+WALL_CLOCK_JUMP_SECONDS = 3600
 
 
 def _run(coro: Coroutine[Any, Any, None]) -> None:
@@ -109,3 +124,56 @@ class TestClientControllerShutdown(unittest.IsolatedAsyncioTestCase):
         await worker_manager_controller.on_disconnect_notification(b"manager-a")
         with self.assertRaises(ClientShutdownException):
             await worker_manager_controller.on_disconnect_notification(b"manager-b")
+
+
+class TestClientControllerClock(unittest.IsolatedAsyncioTestCase):
+    """The client timeout and the status seconds count the time that passed, whatever the wall clock does."""
+
+    @override
+    async def asyncSetUp(self) -> None:
+        config_controller = MagicMock()
+        config = {
+            "advertised_object_storage_address": AddressConfig.from_string("tcp://127.0.0.1:2"),
+            "client_timeout_seconds": CLIENT_TIMEOUT_SECONDS,
+        }
+
+        def get_config(path: str) -> Any:
+            return config[path]
+
+        config_controller.get_config.side_effect = get_config
+
+        self.controller = VanillaClientController(config_controller=config_controller)
+        self.controller.register(
+            binder=AsyncMock(),
+            binder_monitor=AsyncMock(),
+            object_controller=MagicMock(),
+            task_controller=MagicMock(),
+            worker_manager_controller=MagicMock(),
+        )
+
+        self.client_id = ClientID.generate_client_id()
+        heartbeat = deserialize(
+            serialize(ClientHeartbeat(resource=Resource(cpu=0, rss=0), latencyMicroseconds=0, hostname="client"))
+        )
+        assert isinstance(heartbeat, ClientHeartbeat)
+        await self.controller.on_heartbeat(self.client_id, heartbeat)
+
+    async def test_a_wall_clock_jump_forward_keeps_the_client(self) -> None:
+        with patch("time.time", return_value=time.time() + WALL_CLOCK_JUMP_SECONDS):
+            await self.controller.routine()
+
+        self.assertTrue(self.controller.has_client_id(self.client_id))
+
+    async def test_a_wall_clock_jump_back_still_reports_the_client(self) -> None:
+        with patch("time.time", return_value=time.time() - WALL_CLOCK_JUMP_SECONDS):
+            # read it back as the monitor will, since the wire refuses a negative number of seconds
+            (status,) = ClientManagerStatus.from_bytes(self.controller.get_status().to_bytes()).clients
+
+        self.assertEqual(status.lastSeenSeconds, 0)
+        self.assertEqual(status.connectedSeconds, 0)
+
+    async def test_a_silent_client_is_disconnected(self) -> None:
+        with patch("time.monotonic", return_value=time.monotonic() + CLIENT_TIMEOUT_SECONDS + 1):
+            await self.controller.routine()
+
+        self.assertFalse(self.controller.has_client_id(self.client_id))
