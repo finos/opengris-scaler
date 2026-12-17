@@ -4,6 +4,7 @@ import os
 import pathlib
 import signal
 import sys
+import tempfile
 from typing import Callable, Dict, Optional, assert_never
 
 from scaler.config.common.security import SecurityConfig
@@ -174,10 +175,10 @@ class WorkerManagerRunner:
         )
 
     async def _get_loops(self) -> None:
+        self._remove_ready_file()  # a file left by a killed manager must not mark this one ready
         if self._ready_file is not None:
-            # Fails now if the path cannot be written, and no file left by a killed manager marks this one ready.
-            self._ready_file.touch()
-            self._ready_file.unlink()
+            # Fails now if the ready file could not be written later. Not tried on the file itself: a probe may see it.
+            tempfile.TemporaryFile(dir=self._ready_file.parent).close()
         await self._initialize_network()
         assert self._connector_parent is not None and self._binder_children is not None
         # Before the dial, which can take a minute: the first process of a container ignores a signal without a handler.

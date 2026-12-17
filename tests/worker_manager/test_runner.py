@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 from typing import List, Optional
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
@@ -405,6 +405,16 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
         self.runner._ready_file = pathlib.Path(self.directory.name, "missing", "ready")
         with self.assertRaises(FileNotFoundError):
             await self.runner._get_loops()
+
+    async def test_the_start_never_creates_the_ready_file(self) -> None:
+        """Not even for a moment: a probe that only checks for the file would take this manager for one in service."""
+        with (
+            patch("pathlib.Path.unlink"),  # a file that the start creates and removes again stays behind
+            patch.object(self.runner, "_initialize_network", side_effect=InterruptedError),
+            self.assertRaises(InterruptedError),
+        ):
+            await self.runner._get_loops()
+        self.assertFalse(os.path.exists(self.ready_file))
 
 
 class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
