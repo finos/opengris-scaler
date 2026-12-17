@@ -18,12 +18,12 @@ except ModuleNotFoundError as exc:
 
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.worker import format_capabilities
 from scaler.utility.event_loop import register_event_loop, run_task_forever
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
