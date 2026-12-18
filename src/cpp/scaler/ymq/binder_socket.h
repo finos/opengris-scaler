@@ -14,7 +14,9 @@
 
 #include "scaler/error/error.h"
 #include "scaler/utility/move_only_function.h"
+#include "scaler/wrapper/uv/timer.h"
 #include "scaler/ymq/address.h"
+#include "scaler/ymq/configuration.h"
 #include "scaler/ymq/internal/accept_server.h"
 #include "scaler/ymq/internal/event_loop_thread.h"
 #include "scaler/ymq/internal/message_connection.h"
@@ -39,7 +41,11 @@ public:
 
     using RecvMessageCallback = scaler::utility::MoveOnlyFunction<void(std::expected<Message, Error>)>;
 
-    BinderSocket(IOContext& context, Identity identity) noexcept;
+    // abortedIdentityGracePeriod: how long sends to a peer whose connection aborted wait for it to reconnect.
+    BinderSocket(
+        IOContext& context,
+        Identity identity,
+        std::chrono::milliseconds abortedIdentityGracePeriod = scaler::ymq::abortedIdentityGracePeriod) noexcept;
 
     ~BinderSocket() noexcept;
 
@@ -118,13 +124,21 @@ private:
         std::map<Identity, std::chrono::steady_clock::time_point> _disconnectedIdentities {};
         std::deque<std::pair<std::chrono::steady_clock::time_point, Identity>> _disconnectedIdentityInsertions {};
 
+        // Identities whose connection aborted, each with a timer that moves it to _disconnectedIdentities if the
+        // peer has not reconnected within _abortedIdentityGracePeriod. Until then, sends to it keep queueing.
+        const std::chrono::milliseconds _abortedIdentityGracePeriod;
+        std::map<Identity, scaler::wrapper::uv::Timer> _abortedIdentities {};
+
         std::map<Identity, std::vector<PendingSendMessage>> _pendingSendMessages {};
 
         std::queue<RecvMessageCallback> _pendingRecvCallbacks {};
         std::queue<Message> _pendingRecvMessages {};
 
-        State(internal::EventLoopThread& thread, Identity identity) noexcept
-            : _thread(thread), _identity(std::move(identity))
+        State(
+            internal::EventLoopThread& thread,
+            Identity identity,
+            std::chrono::milliseconds abortedIdentityGracePeriod) noexcept
+            : _thread(thread), _identity(std::move(identity)), _abortedIdentityGracePeriod(abortedIdentityGracePeriod)
         {
         }
     };
@@ -143,6 +157,11 @@ private:
 
     static void onMessage(
         std::shared_ptr<State> state, ConnectionID connectionId, std::unique_ptr<Bytes> messagePayload) noexcept;
+
+    static void onAbortedIdentityGracePeriodEnd(std::weak_ptr<State> weakState, Identity remoteIdentity) noexcept;
+
+    // Remember the identity as gone, so later sends to it fail fast, and fail the sends queued for it.
+    static void markIdentityDisconnected(State& state, const Identity& remoteIdentity) noexcept;
 
     // Drop any _disconnectedIdentities entries older than disconnectedIdentityTTL. Called from
     // onRemoteDisconnect so the work amortises against new disconnect activity rather than a

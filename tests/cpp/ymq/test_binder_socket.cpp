@@ -3,7 +3,9 @@
 #include <chrono>
 #include <expected>
 #include <future>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "scaler/wrapper/uv/callback.h"
@@ -12,6 +14,7 @@
 #include "scaler/ymq/binder_socket.h"
 #include "scaler/ymq/buffered_bytes.h"
 #include "scaler/ymq/bytes.h"
+#include "scaler/ymq/configuration.h"
 #include "scaler/ymq/internal/connect_client.h"
 #include "scaler/ymq/internal/message_connection.h"
 #include "scaler/ymq/io_context.h"
@@ -20,6 +23,9 @@
 namespace {
 
 const std::string messagePayload = "Hello YMQ!";
+
+// Short enough for a test to outlast it, long enough to send within it after an abort.
+const std::chrono::milliseconds testAbortedIdentityGracePeriod {500};
 
 }  // namespace
 
@@ -32,10 +38,11 @@ public:
     BinderClientPair(
         const std::string& transport,
         scaler::ymq::internal::MessageConnection::RecvMessageCallback clientOnMessage,
-        scaler::ymq::internal::MessageConnection::RemoteDisconnectCallback clientOnDisconnect)
+        scaler::ymq::internal::MessageConnection::RemoteDisconnectCallback clientOnDisconnect,
+        std::chrono::milliseconds abortedIdentityGracePeriod = scaler::ymq::abortedIdentityGracePeriod)
         : _context()
         , _loop(UV_EXIT_ON_ERROR(scaler::wrapper::uv::Loop::init()))
-        , _binder(_context, binderIdentity)
+        , _binder(_context, binderIdentity, abortedIdentityGracePeriod)
         , _client(
               _loop,
               clientIdentity,
@@ -56,15 +63,20 @@ public:
             },
             getTLSConfig(transport));
 
-        scaler::ymq::Address boundAddress = bindFuture.get();
+        _boundAddress = bindFuture.get();
 
-        // Connect the client to the binder using ConnectClient (transport-agnostic)
+        connectClient();
+    }
+
+    // Connect the client to the binder using ConnectClient (transport-agnostic), again after a disconnect.
+    void connectClient()
+    {
         auto onConnect = [this](std::expected<scaler::ymq::internal::Client, scaler::ymq::Error> result) {
             ASSERT_TRUE(result.has_value());
             _client.connect(std::move(result.value()));
         };
 
-        _connectClient = scaler::ymq::internal::ConnectClient::init(_loop, boundAddress, onConnect).value();
+        _connectClient = scaler::ymq::internal::ConnectClient::init(_loop, _boundAddress.value(), onConnect).value();
     }
 
     scaler::ymq::BinderSocket& binder()
@@ -85,6 +97,7 @@ private:
     scaler::wrapper::uv::Loop _loop;
     scaler::ymq::BinderSocket _binder;
     scaler::ymq::internal::MessageConnection _client;
+    std::optional<scaler::ymq::Address> _boundAddress;
     std::optional<scaler::ymq::internal::ConnectClient> _connectClient;
 };
 
@@ -460,6 +473,150 @@ TEST_P(YMQBinderSocketTest, SendToClosedIdentityFailsFast)
     auto result = sendFuture.get();
     ASSERT_FALSE(result.has_value());
     ASSERT_EQ(result.error()._errorCode, scaler::ymq::Error::ErrorCode::ConnectorSocketClosedByRemoteEnd);
+}
+
+namespace {
+
+using SendResult = std::shared_ptr<std::promise<std::expected<void, scaler::ymq::Error>>>;
+
+// Send a message from the binder to the client's identity. The result holder is kept alive via shared_ptr so a late
+// callback after the test function returns can't deref a destroyed promise.
+std::future<std::expected<void, scaler::ymq::Error>> sendToClient(scaler::ymq::BinderSocket& binder)
+{
+    SendResult sendResult = std::make_shared<std::promise<std::expected<void, scaler::ymq::Error>>>();
+    auto sendFuture       = sendResult->get_future();
+
+    binder.sendMessage(
+        BinderClientPair::clientIdentity,
+        std::make_unique<scaler::ymq::BufferedBytes>(messagePayload),
+        [sendResult](
+            std::expected<void, scaler::ymq::Error> result, [[maybe_unused]] std::unique_ptr<scaler::ymq::Bytes>) {
+            try {
+                sendResult->set_value(std::move(result));
+            } catch (...) {
+            }
+        });
+
+    return sendFuture;
+}
+
+// Exchange a message so that the binder knows the client's identity.
+void exchangeIdentities(BinderClientPair& connections)
+{
+    std::promise<void> binderRecvCalled;
+    connections.binder().recvMessage([&](std::expected<scaler::ymq::Message, scaler::ymq::Error> result) {
+        ASSERT_TRUE(result.has_value());
+        binderRecvCalled.set_value();
+    });
+
+    bool clientSendCalled = false;
+    connections.client().sendMessage(
+        std::make_unique<scaler::ymq::BufferedBytes>(messagePayload),
+        [&]([[maybe_unused]] std::expected<void, scaler::ymq::Error> result,
+            [[maybe_unused]] std::unique_ptr<scaler::ymq::Bytes>) { clientSendCalled = true; });
+
+    while (!clientSendCalled) {
+        connections.loop().run(UV_RUN_NOWAIT);
+    }
+    ASSERT_EQ(binderRecvCalled.get_future().wait_for(std::chrono::seconds {1}), std::future_status::ready);
+}
+
+// Reset the client's connection (RST), and give the binder's thread time to see it. Nothing on the binder side
+// reports an aborted connection, hence the wait.
+void abortClient(BinderClientPair& connections)
+{
+    const std::chrono::milliseconds binderSeesResetDelay {200};
+
+    connections.client().abort();
+    connections.loop().run(UV_RUN_NOWAIT);
+    std::this_thread::sleep_for(binderSeesResetDelay);
+}
+
+}  // namespace
+
+TEST_P(YMQBinderSocketTest, SendToAbortedIdentityFailsAfterGracePeriod)
+{
+    // A peer whose connection aborted (RST) and that never reconnects: once the grace period ends, the binder fails
+    // the sends queued for it and any later one with ConnectorSocketClosedByRemoteEnd, instead of queueing forever.
+
+    if (GetParam() == "ipc") {
+        GTEST_SKIP() << "IPC connections can't be reset";
+    }
+
+    auto onClientRecvMessage = [](std::unique_ptr<scaler::ymq::Bytes>) { FAIL() << "Unexpected message on client"; };
+    auto onClientDisconnect  = [](auto) { FAIL() << "Unexpected disconnect on client"; };
+
+    BinderClientPair connections(
+        GetParam(), std::move(onClientRecvMessage), std::move(onClientDisconnect), testAbortedIdentityGracePeriod);
+
+    exchangeIdentities(connections);
+    abortClient(connections);
+
+    auto queuedSend = sendToClient(connections.binder());
+
+    // Within the grace period, the send waits for the peer to reconnect.
+    ASSERT_EQ(queuedSend.wait_for(testAbortedIdentityGracePeriod / 5), std::future_status::timeout);
+
+    ASSERT_EQ(queuedSend.wait_for(std::chrono::seconds {5}), std::future_status::ready)
+        << "send callback did not fire: a send to a peer that aborted and never came back hangs";
+    auto queuedResult = queuedSend.get();
+    ASSERT_FALSE(queuedResult.has_value());
+    ASSERT_EQ(queuedResult.error()._errorCode, scaler::ymq::Error::ErrorCode::ConnectorSocketClosedByRemoteEnd);
+
+    // After the grace period, a new send fails at once.
+    auto laterSend = sendToClient(connections.binder());
+    ASSERT_EQ(laterSend.wait_for(std::chrono::seconds {1}), std::future_status::ready);
+    auto laterResult = laterSend.get();
+    ASSERT_FALSE(laterResult.has_value());
+    ASSERT_EQ(laterResult.error()._errorCode, scaler::ymq::Error::ErrorCode::ConnectorSocketClosedByRemoteEnd);
+}
+
+TEST_P(YMQBinderSocketTest, ReconnectWithinGracePeriodDeliversQueuedSends)
+{
+    // A peer whose connection aborted and that reconnects within the grace period gets the messages queued for it,
+    // and later messages are delivered too, also once the grace period has passed.
+
+    if (GetParam() == "ipc") {
+        GTEST_SKIP() << "IPC connections can't be reset";
+    }
+
+    int clientMessagesReceived = 0;
+    auto onClientRecvMessage   = [&](std::unique_ptr<scaler::ymq::Bytes> receivedPayload) {
+        ASSERT_EQ(receivedPayload->asString(), messagePayload);
+        ++clientMessagesReceived;
+    };
+    auto onClientDisconnect = [](auto) { FAIL() << "Unexpected disconnect on client"; };
+
+    BinderClientPair connections(
+        GetParam(), std::move(onClientRecvMessage), std::move(onClientDisconnect), testAbortedIdentityGracePeriod);
+    scaler::wrapper::uv::Loop& loop = connections.loop();
+
+    exchangeIdentities(connections);
+    abortClient(connections);
+
+    auto queuedSend = sendToClient(connections.binder());
+
+    connections.connectClient();
+    while (clientMessagesReceived < 1) {
+        loop.run(UV_RUN_ONCE);
+    }
+    ASSERT_EQ(queuedSend.wait_for(std::chrono::seconds {5}), std::future_status::ready);
+    ASSERT_TRUE(queuedSend.get().has_value());
+
+    // Let the grace period of the abort pass: the reconnected peer must not be treated as gone.
+    const std::chrono::milliseconds pollInterval {10};
+    const auto gracePeriodEnd = std::chrono::steady_clock::now() + testAbortedIdentityGracePeriod * 2;
+    while (std::chrono::steady_clock::now() < gracePeriodEnd) {
+        loop.run(UV_RUN_NOWAIT);
+        std::this_thread::sleep_for(pollInterval);
+    }
+
+    auto laterSend = sendToClient(connections.binder());
+    while (clientMessagesReceived < 2) {
+        loop.run(UV_RUN_ONCE);
+    }
+    ASSERT_EQ(laterSend.wait_for(std::chrono::seconds {5}), std::future_status::ready);
+    ASSERT_TRUE(laterSend.get().has_value());
 }
 
 TEST_P(YMQBinderSocketTest, StopRequested)
