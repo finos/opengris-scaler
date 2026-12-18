@@ -8,7 +8,7 @@ from typing_extensions import override
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.unit_controller import HelloAnswer, UnitController, UnitState
 from tests.utility.utility import logging_test_name
 
@@ -29,7 +29,7 @@ class _FakeProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._drain_deadline_margin_seconds = drain_deadline_margin_seconds
         self.existing: Set[str] = set()
-        self.exited: Set[str] = set()  # units that ended without notice
+        self.ended: Dict[str, UnitLiveness] = {}  # how each unit that ended did, as its provisioner saw it
         self.created: List[str] = []
         self.destroyed: List[str] = []
         self.fail_creates = False
@@ -63,8 +63,9 @@ class _FakeProvisioner(UnitProvisioner):
         self.destroyed.append(handle)
         self.existing.discard(handle)
 
-    def has_unit_exited(self, handle: UnitHandle) -> bool:
-        return handle in self.exited
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, str)
+        return self.ended.get(handle, UnitLiveness.alive)
 
     def max_units(self) -> int:
         return self._max_units
@@ -415,14 +416,46 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(unit_id, self.controller._units)
         self.assertEqual(self.controller._consecutive_unit_losses, 1)
 
-    async def test_a_unit_that_its_provisioner_saw_exit_is_destroyed_at_once_and_counts_as_lost(self) -> None:
+    async def test_a_unit_that_its_provisioner_saw_die_is_destroyed_at_once_and_counts_as_lost(self) -> None:
         """A killed local process sends nothing: the unit timeout would replace it only after a long wait."""
         (unit_id,) = await self.__active_units(1)
 
-        self.provisioner.exited.add(unit_id)
+        self.provisioner.ended[unit_id] = UnitLiveness.died
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.destroyed, [unit_id])
         self.assertEqual(self.controller._consecutive_unit_losses, 1)
+
+    async def test_a_draining_unit_that_died_is_logged_as_dead_and_not_as_drained(self) -> None:
+        """A unit killed mid-drain, such as by the OOM killer, ended its tasks: no log may read as a finished drain."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        self.provisioner.ended[unit_id] = UnitLiveness.died
+        with self.assertLogs(unit_controller.logger, "INFO") as logs:
+            await self.__tick(self.controller)
+        self.assertTrue(any(f"unit {unit_id!r} died from state draining" in line for line in logs.output))
+        self.assertFalse(any("finished its drain" in line for line in logs.output))
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 0, "a unit already shed is not a loss")
+
+    async def test_a_drained_unit_seen_to_exit_before_its_notification_finished_its_drain(self) -> None:
+        """A unit notifies, then exits: a busy manager can see the exit first, and it must not read as a death."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        self.provisioner.ended[unit_id] = UnitLiveness.exited
+        with self.assertLogs(unit_controller.logger, "INFO") as logs:
+            await self.__tick(self.controller)
+        self.assertTrue(any(f"unit {unit_id!r} finished its drain" in line for line in logs.output))
+        self.assertFalse(any(line.startswith("WARNING") for line in logs.output))
+
+        self.controller.on_unit_disconnect(unit_id)  # the notification, late
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 0)
 
     async def test_an_unknown_unit_is_not_serving(self) -> None:
         self.assertFalse(self.controller.is_unit_serving("unknown"))

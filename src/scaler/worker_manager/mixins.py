@@ -1,7 +1,16 @@
+import enum
 from abc import ABC, abstractmethod
 from typing import Hashable
 
 UnitHandle = Hashable  # opaque to the controller: each provisioner picks its own type
+
+
+class UnitLiveness(enum.Enum):
+    """What a provisioner sees of a unit it created and has not destroyed, without asking the unit."""
+
+    alive = enum.auto()  # no end seen
+    exited = enum.auto()  # ran its own shutdown, the same as its disconnect notification
+    died = enum.auto()  # killed or crashed: it sends nothing again
 
 
 class UnitProvisioner(ABC):
@@ -22,8 +31,8 @@ class UnitProvisioner(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    def has_unit_exited(self, handle: UnitHandle) -> bool:
-        """True once the unit ended without notice, such as a killed local process. False when that cannot be seen."""
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        """Checks the unit without asking it. Called every routine tick: must not block."""
         raise NotImplementedError()
 
     @abstractmethod

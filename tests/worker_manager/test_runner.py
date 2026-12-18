@@ -36,7 +36,7 @@ from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.worker_manager.mixins import UnitProvisioner
+from scaler.worker_manager.mixins import UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
 from scaler.worker_manager.unit_controller import Unit, UnitState
@@ -59,7 +59,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
         provisioner.max_units.return_value = -1
         provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         provisioner.startup_timeout_seconds.return_value = 60
-        provisioner.has_unit_exited.return_value = False
+        provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=WorkerManagerConfig(
@@ -131,7 +131,7 @@ class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
         self.provisioner.max_units.return_value = NO_LIMIT
         self.provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         self.provisioner.startup_timeout_seconds.return_value = 60
-        self.provisioner.has_unit_exited.return_value = False
+        self.provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=WorkerManagerConfig(
@@ -241,7 +241,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.provisioner = MagicMock(spec=UnitProvisioner)
         self.provisioner.max_units.return_value = 4
         self.provisioner.task_concurrency_per_unit.return_value = 1
-        self.provisioner.has_unit_exited.return_value = False
+        self.provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.send_mock = AsyncMock()
         self.runner = WorkerManagerRunner(
             name="test_runner",
