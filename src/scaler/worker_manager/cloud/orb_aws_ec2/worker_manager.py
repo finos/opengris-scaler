@@ -434,6 +434,7 @@ set +e
             unit_id,
             workers_per_instance,
             worker_manager_config.drain_timeout_seconds,
+            worker_manager_config.unit_timeout_seconds,
         )
         script += f"""{backend_prefix}nohup scaler_worker_manager native {self._advertised_scheduler_address!r} \\
     {link_arguments} \\

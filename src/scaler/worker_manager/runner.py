@@ -9,10 +9,7 @@ from typing import Callable, Optional, assert_never
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
-from scaler.config.constants import (
-    WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
-    WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
-)
+from scaler.config.constants import WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io import ymq
@@ -77,7 +74,7 @@ class WorkerManagerRunner:
         self._security_config = security_config
         self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
         self._parent_timeout_manager = VanillaTimeoutManager(
-            death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
+            death_timeout_seconds=worker_manager_config.unit_timeout_seconds, on_timeout=self._on_parent_timeout
         )
         self._left_parent = False  # set on SIGTERM: the parent was told this unit is gone, and hears no more of it
         self._leave_task: Optional[asyncio.Task[None]] = None
