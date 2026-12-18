@@ -149,7 +149,7 @@ With ``--ready-file``, the manager marks itself in service with a file that hold
 1. On start, the manager removes the file, in case a killed manager left it behind.
 2. On the first ``WorkerManagerCommand`` from its parent, the manager writes the file, also for a desired task concurrency of zero.
 3. On ``UnitShutdown``, or on SIGTERM with ``--unit-id``, the file stays while the workers drain.
-4. Once the last worker is gone, the manager removes the file, then sends ``WorkerManagerDisconnectNotification`` to its parent, unless a SIGTERM sent it already.
+4. Once the last worker is gone, the manager removes the file, then sends ``WorkerManagerDisconnectNotification`` to its parent.
 5. On any other exit, the manager removes the file.
 
 A manager that is told to shut down before its first command never writes the file.
@@ -174,9 +174,9 @@ Native Parameters
 * ``scheduler_address`` (positional, required): Address of the scheduler (e.g., ``tcp://127.0.0.1:8516``).
 * ``--max-task-concurrency`` (``-mtc``): Maximum number of worker subprocesses. Set to ``-1`` for no limit (default: number of CPUs − 1).
 * ``--preload``: Python module path to preload in each worker before it accepts tasks (e.g., ``my_package.preload``).
-* ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it tells the parent that it is gone and sends it no more heartbeats, lets its workers finish their running tasks, and exits. SIGINT, or a SIGTERM before it has reached the parent, stops it at once.
+* ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it sends the parent ``UnitDraining``, lets its workers finish their running tasks, and exits. SIGINT, or a SIGTERM before it has reached the parent, stops it at once.
   A container platform sends SIGTERM to the container's first process only: a shell script there must start this worker manager with ``exec``.
-  An ECS, EC2 or OCI parent destroys the unit's resource as soon as it is told, which ends the running tasks.
+  The parent starts a replacement at once, and drains the unit as one it shed, within ``--drain-timeout-seconds`` (see :doc:`common_parameters`).
 * ``--ready-file``: Path of a file that holds the pid of the manager while it is in service. It lets a platform that hosts the manager, such as a Kubernetes pod, tell a retired manager from one in service. See `Ready File`_.
 
 Common Parameters
