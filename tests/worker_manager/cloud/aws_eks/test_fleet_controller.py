@@ -289,6 +289,22 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         await self._sync()
         self.assertEqual(self.api.writes(), [], "the silent unit holds no pod")
 
+    async def test_the_replacement_of_a_deleted_pod_serves_while_the_pod_drains(self) -> None:
+        """A pod that Kubernetes deletes, such as in a node drain, drains on its own, and Kubernetes starts another."""
+        self.api.add_deployment("cpu", replicas=1)
+        self._start()
+        deleted, replacement = replica_pod("cpu", "aaaaa"), replica_pod("cpu", "bbbbb")
+        self._heartbeat(deleted, assigned_tasks=2)
+
+        self.controller.on_unit_draining(deleted)
+        self._heartbeat(replacement)
+        self.assertTrue(self.controller.is_unit_active(replacement))
+        self.assertFalse(self.controller.is_unit_serving(deleted))
+
+        self.controller.on_unit_heartbeat(deleted, WORKERS_PER_UNIT, 2)  # the heartbeats of its drain go on
+        await self._sync()
+        self.assertEqual(self.api.writes(), [], "the deleted pod holds no replica")
+
     async def test_a_silent_unit_is_deleted_after_the_unit_timeout(self) -> None:
         self.api.add_deployment("cpu", replicas=2)
         self._start()

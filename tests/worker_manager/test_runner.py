@@ -15,6 +15,7 @@ from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
+    BaseMessage,
     ObjectInstruction,
     ObjectMetadata,
     Task,
@@ -22,6 +23,7 @@ from scaler.protocol.capnp import (
     TaskCapability,
     UnitAdmit,
     UnitCounts,
+    UnitDraining,
     UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
@@ -36,7 +38,7 @@ from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.worker_manager.mixins import FleetController, UnitProvisioner
+from scaler.worker_manager.mixins import FleetController, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
 from scaler.worker_manager.unit_controller import Unit, UnitController, UnitState
@@ -44,6 +46,9 @@ from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 4
 UNIT_TIMEOUT_SECONDS = 30
+
+# Longer than one loop step: an exit that ends every task can cut such a send short.
+SLOW_SEND_SECONDS = 0.05
 
 
 class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
@@ -60,7 +65,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
         provisioner.max_units.return_value = -1
         provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         provisioner.startup_timeout_seconds.return_value = 60
-        provisioner.has_unit_exited.return_value = False
+        provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         worker_manager_config = WorkerManagerConfig(
             scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
             worker_manager_id=WorkerManagerID(b"mgr"),
@@ -119,7 +124,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.__child_heartbeat(unit_id, assigned_tasks=0), TASK_CONCURRENCY_PER_UNIT)
 
 
-class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
+class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -133,7 +138,7 @@ class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
         self.provisioner.max_units.return_value = NO_LIMIT
         self.provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         self.provisioner.startup_timeout_seconds.return_value = 60
-        self.provisioner.has_unit_exited.return_value = False
+        self.provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         worker_manager_config = WorkerManagerConfig(
             scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"), worker_manager_id=WorkerManagerID(b"mgr")
         )
@@ -234,6 +239,48 @@ class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
         await self.runner._send_heartbeat()
         self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [WorkerManagerHeartbeat])
 
+    async def test_a_child_manager_on_sigterm_drains_and_says_so_at_once_and_with_every_heartbeat(self) -> None:
+        """The parent replaces the unit at once, and a lost UnitDraining costs one heartbeat."""
+        self.runner._loop = asyncio.get_running_loop()
+        self.runner._on_sigterm()
+        assert self.runner._sigterm_drain_task is not None
+        await self.runner._sigterm_drain_task
+        self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [UnitDraining])
+        self.assertTrue(self.controller.is_shutting_down())
+
+        self.parent.send.reset_mock()
+        await self.runner._send_heartbeat()
+        sent = [type(call.args[0]) for call in self.parent.send.call_args_list]
+        self.assertEqual(sent, [UnitDraining, WorkerManagerHeartbeat])
+
+    async def test_a_child_manager_on_sigterm_as_its_fleet_ends_notifies_its_parent_before_it_exits(self) -> None:
+        """The exit ends every other task, so the notification must be sent by the exit itself."""
+        sent: List[type] = []
+
+        async def slow_send(message: BaseMessage, detached: bool) -> None:
+            await asyncio.sleep(SLOW_SEND_SECONDS)
+            sent.append(type(message))
+
+        self.parent.send = AsyncMock(side_effect=slow_send)
+        self.runner._loop = asyncio.get_running_loop()
+        self.runner._task = MagicMock()  # the main task: the exit cancels it, then every other task
+        quit_loop = asyncio.ensure_future(self.runner._quit_when_shut_down())
+        await asyncio.sleep(0)
+
+        # In one loop step: a UnitShutdown ends a fleet of no units, and SIGTERM arrives.
+        self.controller.begin_shutdown()
+        self.runner._on_sigterm()
+        await quit_loop
+        self.runner._task.cancel.assert_called_once()
+        self.assertIn(WorkerManagerDisconnectNotification, sent)
+
+    async def test_a_unit_that_drains_on_its_own_no_longer_serves(self) -> None:
+        unit_id = await self.__created_unit()
+        await self.__answers_to(unit_id, UnitHello())
+
+        self.assertEqual(await self.__answers_to(unit_id, UnitDraining()), [])
+        self.assertFalse(self.controller.is_unit_serving(unit_id))
+
 
 class TestParentDeadline(unittest.IsolatedAsyncioTestCase):
     @override
@@ -275,7 +322,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.provisioner = MagicMock(spec=UnitProvisioner)
         self.provisioner.max_units.return_value = 4
         self.provisioner.task_concurrency_per_unit.return_value = 1
-        self.provisioner.has_unit_exited.return_value = False
+        self.provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.send_mock = AsyncMock()
         worker_manager_config = WorkerManagerConfig(
             scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"), worker_manager_id=WorkerManagerID(b"mgr")

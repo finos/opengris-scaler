@@ -168,6 +168,16 @@ class EKSFleetController(FleetController):
         unit.assigned_tasks = assigned_tasks
 
     @override
+    def on_unit_draining(self, unit_id: str) -> None:
+        """Kubernetes deletes the pod, and counts it no more: forget its unit, so that the replacement pod serves."""
+        unit = self._units.pop(unit_id, None)
+        if unit is None:
+            return
+
+        logger.info(f"unit {unit_id!r} drains on its own while {unit.state.name}: Kubernetes deletes its pod")
+        self._set_if_shut_down()
+
+    @override
     def on_unit_disconnect(self, unit_id: str) -> None:
         unit = self._units.pop(unit_id, None)
         if unit is None:

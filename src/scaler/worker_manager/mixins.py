@@ -47,6 +47,11 @@ class FleetController(Looper, Reporter):
         raise NotImplementedError()
 
     @abstractmethod
+    def on_unit_draining(self, unit_id: str) -> None:
+        """The unit drains on its own, such as one its platform retires: it serves no more, and exits once drained."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def on_unit_disconnect(self, unit_id: str) -> None:
         """The unit is about to exit."""
         raise NotImplementedError()
@@ -95,6 +100,14 @@ class FleetController(Looper, Reporter):
         raise NotImplementedError()
 
 
+class UnitLiveness(enum.Enum):
+    """What a provisioner sees of a unit it created and has not destroyed, without asking the unit."""
+
+    alive = enum.auto()  # no end seen
+    exited = enum.auto()  # ran its own shutdown, the same as its disconnect notification
+    died = enum.auto()  # killed or crashed: it sends nothing again
+
+
 class UnitProvisioner(ABC):
     """The mechanics of one kind of unit: the resource a worker manager creates and destroys as one act.
 
@@ -113,8 +126,8 @@ class UnitProvisioner(ABC):
         raise NotImplementedError()
 
     @abstractmethod
-    def has_unit_exited(self, handle: UnitHandle) -> bool:
-        """True once the unit ended without notice, such as a killed local process. False when that cannot be seen."""
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        """Checks the unit without asking it. Called every routine tick: must not block."""
         raise NotImplementedError()
 
     @abstractmethod
