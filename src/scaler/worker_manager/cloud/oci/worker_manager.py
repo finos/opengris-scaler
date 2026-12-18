@@ -91,6 +91,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
             unit_id,
             num_workers,
             config.worker_manager_config.drain_timeout_seconds,
+            config.worker_manager_config.unit_timeout_seconds,
         )
 
         command = f"""scaler_worker_manager native {scheduler_address!r} \
