@@ -10,9 +10,9 @@ class TopConfig(ConfigClass):
     monitor_address: AddressConfig = dataclasses.field(
         metadata=dict(positional=True, help="scheduler monitor address to connect to")
     )
-    timeout: float = dataclasses.field(default=5, metadata={"short": "-t", "help": "timeout seconds"})
+    timeout_seconds: float = dataclasses.field(default=5, metadata={"short": "-t", "help": "timeout seconds"})
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
     def __post_init__(self) -> None:
-        if self.timeout <= 0:
-            raise ValueError("timeout must be a positive number of seconds.")
+        if self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be a positive number.")

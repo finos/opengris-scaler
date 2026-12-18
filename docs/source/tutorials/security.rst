@@ -48,7 +48,7 @@ certificate.
     tls_key = "key.pem"
 
     [[worker_manager]]
-    type = "baremetal_native"
+    type = "native"
     scheduler_address = "tls://127.0.0.1:8526"
     worker_manager_id = "wm-native"
 

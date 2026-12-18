@@ -10,7 +10,7 @@ from typing_extensions import override
 
 from scaler.config.config_class import ConfigClass
 from scaler.config.mixins import ConfigType
-from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.type_utils import parse_bool

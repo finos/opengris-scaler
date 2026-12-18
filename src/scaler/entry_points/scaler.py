@@ -14,12 +14,12 @@ from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.config_class import ConfigClass
 from scaler.config.section import GUI_SECTION, OBJECT_STORAGE_SERVER_SECTION, SCHEDULER_SECTION, WORKER_MANAGER_SECTION
-from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
-from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
+from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.object_storage_server import ObjectStorageServerConfig
-from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
-from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
+from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.section.symphony_worker_manager import SymphonyWorkerManagerConfig
@@ -83,14 +83,14 @@ def _run_worker_manager(config: WorkerManagerUnion) -> None:
         from scaler.worker_manager.cloud.orb_aws_ec2.worker_manager import ORBAWSEC2WorkerManager
 
         ORBAWSEC2WorkerManager(config).run()
-    elif isinstance(config, OCIRawWorkerManagerConfig):
-        from scaler.worker_manager.cloud.oci.worker_manager import OCIInstancesWorkerManager
+    elif isinstance(config, OCIInstanceWorkerManagerConfig):
+        from scaler.worker_manager.cloud.oci.worker_manager import OCIInstanceWorkerManager
 
-        OCIInstancesWorkerManager(config).run()
-    elif isinstance(config, OCIHPCWorkerManagerConfig):
-        from scaler.worker_manager.proxy.oci.worker_manager import OCIJobsWorkerManager
+        OCIInstanceWorkerManager(config).run()
+    elif isinstance(config, OCIJobWorkerManagerConfig):
+        from scaler.worker_manager.proxy.oci.worker_manager import OCIJobWorkerManager
 
-        OCIJobsWorkerManager(config).run()
+        OCIJobWorkerManager(config).run()
 
 
 def _run_gui(config: WebGUIConfig) -> None:

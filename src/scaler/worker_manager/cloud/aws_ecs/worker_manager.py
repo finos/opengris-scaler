@@ -5,7 +5,7 @@ import shlex
 
 import boto3
 
-from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class ECSWorkerProvisioner(UnitProvisioner):
     def __init__(self, config: ECSWorkerManagerConfig, children_address: AddressConfig) -> None:
         self._children_address = children_address
-        self._worker_scheduler_address = config.worker_manager_config.effective_worker_scheduler_address
+        self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._object_storage_address = config.worker_manager_config.object_storage_address
         self._capabilities = config.worker_config.per_worker_capabilities.capabilities
         self._io_threads = config.worker_config.io_threads
@@ -48,7 +48,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
-        self._ecs_task_memory = config.ecs_task_memory
+        self._ecs_task_memory_gb = config.ecs_task_memory_gb
         self._ecs_subnets = config.ecs_subnets
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._cloud_children_config = config.cloud_children_config
@@ -93,7 +93,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
             resp = self._ecs_client.register_task_definition(
                 family=self._ecs_task_definition,
                 cpu=str(self._ecs_task_cpu * 1024),
-                memory=str(self._ecs_task_memory * 1024),
+                memory=str(self._ecs_task_memory_gb * 1024),
                 runtimePlatform={"cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX"},
                 networkMode="awsvpc",
                 containerDefinitions=[{"name": "scaler-container", "image": self._ecs_task_image, "essential": True}],
@@ -111,9 +111,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
             self._drain_timeout_seconds,
         )
         command = (
-            f"scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} "
+            f"scaler_worker_manager native {self._advertised_scheduler_address!r} "
             f"{link_arguments} "
-            f"--worker-type ECS "
+            f"--worker-id-prefix ECS "
             f"--per-worker-task-queue-size {self._per_worker_task_queue_size} "
             f"--heartbeat-interval-seconds {self._heartbeat_interval_seconds} "
             f"--garbage-collect-interval-seconds {self._garbage_collect_interval_seconds} "
