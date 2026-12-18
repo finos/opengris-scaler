@@ -40,7 +40,7 @@ class TestWebGUIServer(unittest.TestCase):
     def test_the_page_and_its_assets_are_served(self) -> None:
         page = urllib.request.urlopen(f"{self.base}/", timeout=10)
         self.assertEqual(page.status, 200)
-        self.assertIn(b"Scaler Monitor", page.read())
+        self.assertIn(b"Scaler Web GUI", page.read())
 
         script = urllib.request.urlopen(f"{self.base}/static/app.js", timeout=10)
         self.assertEqual(script.status, 200)

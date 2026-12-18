@@ -65,11 +65,11 @@ Start Services
 
         See :ref:`orb_aws_ec2_ec2_quick_setup` for full setup instructions.
 
-    .. group-tab:: Remote AWS HPC Batch
+    .. group-tab:: Remote AWS Batch
 
         Run the scheduler and worker manager locally; tasks execute as AWS Batch jobs.
 
-        See :ref:`aws_hpc_batch_quick_start` for full setup instructions.
+        See :ref:`aws_batch_quick_start` for full setup instructions.
 
 .. _quickstart_start_compute_tasks:
 

@@ -35,3 +35,6 @@ WORKER_MANAGER_UNIT_STABLE_SECONDS = 60
 
 # the crash-loop backoff doubles on each consecutive loss, up to this many times
 WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
+
+# AWS Batch rejects every job submitted with a shorter timeout
+AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS = 60

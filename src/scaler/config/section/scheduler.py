@@ -86,8 +86,8 @@ class SchedulerConfig(ConfigClass):
         default=defaults.DEFAULT_WORKER_TIMEOUT_SECONDS,
         metadata=dict(short="-wt", help="discard worker when timeout seconds reached"),
     )
-    load_balance_seconds: int = dataclasses.field(
-        default=defaults.DEFAULT_LOAD_BALANCE_SECONDS,
+    load_balance_interval_seconds: int = dataclasses.field(
+        default=defaults.DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
         metadata=dict(
             short="-ls",
             help="number of seconds between load balance operations in scheduler; a negative value disables it",
@@ -118,10 +118,12 @@ class SchedulerConfig(ConfigClass):
     def __post_init__(self) -> None:
         if self.client_timeout_seconds <= 0 or self.worker_timeout_seconds <= 0:
             raise ValueError("All timeout second values must be positive.")
-        # A negative load_balance_seconds disables load balancing (create_async_loop_routine treats a
+        # A negative load_balance_interval_seconds disables load balancing (create_async_loop_routine treats a
         # negative interval as "off"); zero would busy-loop the balancer, so only zero is rejected.
-        if self.load_balance_seconds == 0:
-            raise ValueError("load_balance_seconds must be non-zero (use a negative value to disable balancing).")
+        if self.load_balance_interval_seconds == 0:
+            raise ValueError(
+                "load_balance_interval_seconds must be non-zero (use a negative value to disable balancing)."
+            )
         if self.load_balance_trigger_times <= 0:
             raise ValueError("load_balance_trigger_times must be a positive integer.")
         if self.status_report_interval_seconds <= 0:
