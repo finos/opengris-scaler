@@ -15,6 +15,7 @@ from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
+    BaseMessage,
     ObjectInstruction,
     ObjectMetadata,
     Task,
@@ -22,6 +23,7 @@ from scaler.protocol.capnp import (
     TaskCapability,
     UnitAdmit,
     UnitCounts,
+    UnitDraining,
     UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
@@ -43,6 +45,9 @@ from scaler.worker_manager.unit_controller import Unit, UnitState
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 4
+
+# Longer than one loop step: an exit that ends every task can cut such a send short.
+SLOW_SEND_SECONDS = 0.05
 
 
 class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
@@ -117,7 +122,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.__child_heartbeat(unit_id, assigned_tasks=0), TASK_CONCURRENCY_PER_UNIT)
 
 
-class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
+class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -231,6 +236,48 @@ class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
         self.parent.send.reset_mock()
         await self.runner._send_heartbeat()
         self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [WorkerManagerHeartbeat])
+
+    async def test_a_child_manager_on_sigterm_drains_and_says_so_at_once_and_with_every_heartbeat(self) -> None:
+        """The parent replaces the unit at once, and a lost UnitDraining costs one heartbeat."""
+        self.runner._loop = asyncio.get_running_loop()
+        self.runner._on_sigterm()
+        assert self.runner._sigterm_drain_task is not None
+        await self.runner._sigterm_drain_task
+        self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [UnitDraining])
+        self.assertTrue(self.runner._unit_controller.is_shutting_down())
+
+        self.parent.send.reset_mock()
+        await self.runner._send_heartbeat()
+        sent = [type(call.args[0]) for call in self.parent.send.call_args_list]
+        self.assertEqual(sent, [UnitDraining, WorkerManagerHeartbeat])
+
+    async def test_a_child_manager_on_sigterm_as_its_fleet_ends_notifies_its_parent_before_it_exits(self) -> None:
+        """The exit ends every other task, so the notification must be sent by the exit itself."""
+        sent: List[type] = []
+
+        async def slow_send(message: BaseMessage, detached: bool) -> None:
+            await asyncio.sleep(SLOW_SEND_SECONDS)
+            sent.append(type(message))
+
+        self.parent.send = AsyncMock(side_effect=slow_send)
+        self.runner._loop = asyncio.get_running_loop()
+        self.runner._task = MagicMock()  # the main task: the exit cancels it, then every other task
+        quit_loop = asyncio.ensure_future(self.runner._quit_when_shut_down())
+        await asyncio.sleep(0)
+
+        # In one loop step: a UnitShutdown ends a fleet of no units, and SIGTERM arrives.
+        self.runner._unit_controller.begin_shutdown()
+        self.runner._on_sigterm()
+        await quit_loop
+        self.runner._task.cancel.assert_called_once()
+        self.assertIn(WorkerManagerDisconnectNotification, sent)
+
+    async def test_a_unit_that_drains_on_its_own_no_longer_serves(self) -> None:
+        unit_id = await self.__created_unit()
+        await self.__answers_to(unit_id, UnitHello())
+
+        self.assertEqual(await self.__answers_to(unit_id, UnitDraining()), [])
+        self.assertFalse(self.runner._unit_controller.is_unit_serving(unit_id))
 
 
 class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):

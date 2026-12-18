@@ -24,6 +24,7 @@ from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
     UnitAdmit,
+    UnitDraining,
     UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
@@ -52,7 +53,7 @@ class WorkerManagerRunner:
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
     A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
     A unit says hello on every heartbeat until it is admitted or refused, for the same reason.
-    A unit (a manager with a unit id) that gets SIGTERM leaves its parent at once, then drains its fleet.
+    On SIGTERM, a unit (a manager with a unit id) drains its fleet and sends UnitDraining now and with every heartbeat.
     The provisioner is created once the children address is bound, so its units dial the port the binder got.
     """
 
@@ -89,8 +90,7 @@ class WorkerManagerRunner:
         self._parent_timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
         )
-        self._left_parent = False  # set on SIGTERM: the parent was told this unit is gone, and hears no more of it
-        self._leave_task: Optional[asyncio.Task[None]] = None
+        self._sigterm_drain_task: Optional[asyncio.Task[None]] = None  # set on SIGTERM; the loop holds tasks weakly
 
         self._backend: Optional[NetworkBackend] = None
         self._connector_parent: Optional[AsyncConnector] = None
@@ -134,16 +134,16 @@ class WorkerManagerRunner:
             self._loop.add_signal_handler(signal.SIGTERM, self._on_sigterm)
 
     def _on_sigterm(self) -> None:
-        if self._left_parent:
+        if self._sigterm_drain_task is not None:
             return
 
-        logger.info(f"{self._ident!r}: received SIGTERM, leaving the parent and draining the fleet")
-        self._left_parent = True
-        self._leave_task = self._loop.create_task(self._leave_parent())
+        logger.info(f"{self._ident!r}: received SIGTERM, draining the fleet")
+        self._sigterm_drain_task = self._loop.create_task(self._drain_on_sigterm())
 
-    async def _leave_parent(self) -> None:
-        """Tell the parent at once that this unit is gone, so that it stops counting on it, then drain the fleet."""
-        await self._notify_parent_of_exit()
+    async def _drain_on_sigterm(self) -> None:
+        """Tell the parent first, so that it replaces this unit now rather than once the drain ends."""
+        assert self._connector_parent is not None
+        await self._connector_parent.send(UnitDraining(), detached=True)
         await self._begin_shutdown()
 
     async def _run(self) -> None:
@@ -151,12 +151,11 @@ class WorkerManagerRunner:
         await self._task
 
     async def _send_heartbeat(self) -> None:
-        if self._left_parent:
-            return  # the parent was told this unit is gone
-
         assert self._connector_parent is not None
         if self._unit_id is not None and not self._admitted and not self._unit_controller.is_shutting_down():
             await self._connector_parent.send(UnitHello(), detached=True)
+        if self._sigterm_drain_task is not None:
+            await self._connector_parent.send(UnitDraining(), detached=True)
 
         status = self._unit_controller.get_status()
         max_units = self._provisioner.max_units()
@@ -246,9 +245,6 @@ class WorkerManagerRunner:
             await self._begin_shutdown()
 
     def _on_parent_timeout(self) -> None:
-        if self._left_parent:
-            return  # the parent was told this unit is gone, and says nothing more
-
         logger.warning(f"{self._ident!r}: no heartbeat echo from the parent, draining the fleet")
         self._unit_controller.begin_shutdown()
 
@@ -270,8 +266,7 @@ class WorkerManagerRunner:
         logger.info(f"{self._ident!r}: the fleet is gone, quitting")
         # Before the notification: the parent may tear the resource down as soon as it arrives.
         self._remove_ready_file()
-        if not self._left_parent:
-            await self._notify_parent_of_exit()
+        await self._notify_parent_of_exit()
         self._task.cancel()
 
     async def _notify_parent_of_exit(self) -> None:
@@ -359,6 +354,10 @@ class WorkerManagerRunner:
             instruction = self._instruction_for(unit_id)
             if instruction is not None:
                 await self._binder_children.send(source, instruction, detached=True)
+            return
+
+        if isinstance(message, UnitDraining):
+            self._unit_controller.on_unit_draining(unit_id)
             return
 
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):

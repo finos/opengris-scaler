@@ -62,8 +62,8 @@ class UnitController(Looper, Reporter):
     Every provisioner call runs in the background, so a slow cloud API never stops the routine. The controller sends
     no message: the runner answers each unit heartbeat from the state the controller keeps.
 
-    A unit is supervised by its messages: its hello asks to serve, its heartbeat says it works, and its disconnect
-    notification says it is gone.
+    A unit is supervised by its messages: its hello asks to serve, its heartbeat says it works, UnitDraining says it
+    drains on its own, and its disconnect notification says it is gone.
     A unit that sends no heartbeat, such as a deadlocked worker, is lost.
     A unit that its provisioner sees die, such as a killed local process, is lost at once.
 
@@ -149,6 +149,15 @@ class UnitController(Looper, Reporter):
             logger.warning(f"unit {unit_id!r} exited on its own from state {unit.state.name}")
             self._on_unit_lost(unit)
         self._set_state(unit, UnitState.stopping)
+
+    def on_unit_draining(self, unit_id: str) -> None:
+        """The unit drains on its own, such as one its platform retires: shed it, which replaces it without a loss."""
+        unit = self._units.get(unit_id)
+        if unit is None or not self.is_unit_serving(unit_id):
+            return  # a repeat, or a unit already shed
+
+        logger.info(f"unit {unit_id!r} drains on its own from state {unit.state.name}")
+        self._shed(unit)
 
     def is_unit_serving(self, unit_id: str) -> bool:
         """False for a unit that must drain: one told to, or one this controller does not know."""

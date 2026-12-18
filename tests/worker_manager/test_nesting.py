@@ -22,6 +22,7 @@ from scaler.io.ymq_async_connector import YMQAsyncConnector
 from scaler.protocol.capnp import (
     BaseMessage,
     UnitAdmit,
+    UnitDraining,
     UnitHello,
     UnitShutdown,
     WorkerManagerCommand,
@@ -72,6 +73,7 @@ class _FakeParent:
         self.address = address
         self.task_concurrency = 0
         self.shutdown_requested = False
+        self.child_draining = asyncio.Event()
         self.child_gone = asyncio.Event()
         self.received: List[str] = []
         self._ready_file = ready_file
@@ -100,6 +102,10 @@ class _FakeParent:
             if self._ready_file is not None:
                 self.ready_file_at_notification = os.path.exists(self._ready_file)
             self.child_gone.set()
+            return
+
+        if isinstance(message, UnitDraining):
+            self.child_draining.set()
             return
 
         if isinstance(message, UnitHello):
@@ -248,8 +254,8 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             ready_directory.cleanup()
 
     @unittest.skipIf(sys.platform == "win32", "SIGTERM drains only on POSIX")
-    async def test_a_child_manager_leaves_its_parent_and_drains_on_sigterm(self) -> None:
-        """SIGTERM tells the parent at once that the unit is gone and ends its heartbeats, then the task finishes."""
+    async def test_a_child_manager_drains_on_sigterm_and_tells_its_parent_at_once(self) -> None:
+        """The parent hears UnitDraining before the task ends, heartbeats during the drain, then the notification."""
         ready_directory = tempfile.TemporaryDirectory()
         ready_file = os.path.join(ready_directory.name, "ready")
         parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT), ready_file)
@@ -271,9 +277,8 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
 
                 assert child_process.pid is not None
                 os.kill(child_process.pid, signal.SIGTERM)
-                await asyncio.wait_for(parent.child_gone.wait(), TASK_SECONDS)
-                self.assertFalse(future.done(), "the parent hears of the exit before the task ends")
-                heartbeats_at_notification = parent.received.count("WorkerManagerHeartbeat")
+                await asyncio.wait_for(parent.child_draining.wait(), TASK_SECONDS)
+                self.assertFalse(future.done(), "the parent hears of the drain before the task ends")
 
                 ready_file_during_drain = await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS)
 
@@ -281,9 +286,13 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             with open(start_log_path) as start_log:
                 self.assertEqual(len(start_log.readlines()), 1, "the drained task must run once, not restart")
 
+            await asyncio.wait_for(parent.child_gone.wait(), TIMEOUT_SECONDS)
+            self.assertFalse(parent.ready_file_at_notification, "the ready file goes before the notification")
             await loop.run_in_executor(None, child_process.join, TIMEOUT_SECONDS)
             self.assertEqual(child_process.exitcode, 0)
-            self.assertEqual(parent.received.count("WorkerManagerHeartbeat"), heartbeats_at_notification)
+            draining_at = parent.received.index("UnitDraining")
+            notified_at = parent.received.index("WorkerManagerDisconnectNotification")
+            self.assertIn("WorkerManagerHeartbeat", parent.received[draining_at:notified_at], "heartbeats go on")
             self.assertFalse(os.path.exists(ready_file))
         finally:
             if child_process.is_alive():
