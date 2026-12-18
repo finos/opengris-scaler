@@ -128,6 +128,7 @@ class WorkerManagerRunner:
         self._task.cancel()
 
     def _register_sigterm_drain(self) -> None:
+        """Replace the SIGTERM handler set before the dial: add_signal_handler keeps one handler per signal."""
         if self._unit_id is not None and sys.platform != "win32":
             # A platform that retires a unit, such as Kubernetes deleting a pod, sends SIGTERM and waits for the exit.
             self._loop.add_signal_handler(signal.SIGTERM, self._on_sigterm)
