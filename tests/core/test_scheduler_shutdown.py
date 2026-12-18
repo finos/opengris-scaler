@@ -1,21 +1,14 @@
 import os
 import tempfile
-import time
 import unittest
 
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 SCHEDULER_EXIT_TIMEOUT_SECONDS = 30
-
-
-def noop_sleep(seconds: float) -> float:
-    # a Python function: before 3.13, Python cannot read the signature of the builtin time.sleep, which submit needs
-    time.sleep(seconds)
-    return seconds
 
 
 class TestSchedulerShutdown(unittest.TestCase):
@@ -29,11 +22,11 @@ class TestSchedulerShutdown(unittest.TestCase):
         log_directory = self.enterContext(tempfile.TemporaryDirectory())
         log_path = os.path.join(log_directory, "cluster.log")
         cluster = SchedulerClusterCombo(n_workers=1, protected=False, logging_paths=(log_path,))
-        address = cluster.get_address()
+        address = cluster.scheduler_address
         self.addCleanup(cluster.shutdown)
 
-        with Client(address=address) as client:
-            client.submit(noop_sleep, 0).result()  # the cluster is up
+        with Client(scheduler_address=address) as client:
+            wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
             client.shutdown()
 
         assert cluster._scheduler is not None

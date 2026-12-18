@@ -216,9 +216,10 @@ void ConnectorSocket::onRemoteDisconnect(
 {
     const bool peerGone =
         reason == internal::MessageConnection::DisconnectReason::Disconnected ||
+        (reason == internal::MessageConnection::DisconnectReason::ProtocolMismatch && !state->_isBinding) ||
         (reason == internal::MessageConnection::DisconnectReason::IdentityMismatch && !state->_isBinding);
     if (peerGone) {
-        // The remote end disconnected gracefully, or another process answers at its address: the peer is gone.
+        // The remote end disconnected gracefully, speaks another protocol, or another process answers at its address.
         state->_disconnected = true;
         fillPendingRecvCallbacksWithErr(state, Error::ErrorCode::ConnectorSocketClosedByRemoteEnd);
     } else if (reason == internal::MessageConnection::DisconnectReason::Aborted && !state->_isBinding) {

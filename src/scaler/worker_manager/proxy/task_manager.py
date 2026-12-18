@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import logging
 from typing import Any, Callable, Dict, List, Tuple, cast
 
@@ -16,6 +17,7 @@ from scaler.protocol.capnp import (
     TaskResult,
     TaskResultType,
 )
+from scaler.protocol.helpers import split_arguments
 from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.mixins import Looper
@@ -77,6 +79,9 @@ class TaskManager(Looper, TaskManagerMixin):
 
     async def on_task_result(self, result: TaskResult) -> None:
         raise NotImplementedError("WorkerProcess never dispatches TaskResult to the proxy task manager")
+
+    def on_task_ending(self, task_id: TaskID) -> None:
+        raise NotImplementedError("the proxy has no processors: TaskActor sets REPORTING itself")
 
     def get_queued_size(self) -> int:
         return self._actor.queued_task_count
@@ -162,5 +167,8 @@ class TaskManager(Looper, TaskManagerMixin):
         function_bytes, *arg_bytes = await asyncio.gather(*get_tasks)
 
         function = serializer.deserialize(function_bytes)
-        arg_objects = [serializer.deserialize(object_bytes) for object_bytes in arg_bytes]
-        return function, arg_objects
+        args, kwargs = split_arguments(task, [serializer.deserialize(object_bytes) for object_bytes in arg_bytes])
+        if kwargs:
+            # What runs the task calls function(*args), and the backends name the job after the function.
+            function = functools.update_wrapper(functools.partial(function, **kwargs), function, ["__name__"], [])
+        return function, args

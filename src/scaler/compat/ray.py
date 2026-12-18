@@ -6,7 +6,6 @@ including remote function execution, object referencing, and waiting for task co
 
 import atexit
 import concurrent.futures
-import inspect
 from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
@@ -24,7 +23,7 @@ from scaler.config.defaults import (
     DEFAULT_HARD_PROCESSOR_SUSPEND,
     DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     DEFAULT_IO_THREADS,
-    DEFAULT_LOAD_BALANCE_SECONDS,
+    DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
@@ -98,7 +97,7 @@ def scaler_init(
     client_timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
     worker_timeout_seconds: int = DEFAULT_WORKER_TIMEOUT_SECONDS,
     death_timeout_seconds: int = DEFAULT_WORKER_DEATH_TIMEOUT,
-    load_balance_seconds: int = DEFAULT_LOAD_BALANCE_SECONDS,
+    load_balance_interval_seconds: int = DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
     load_balance_trigger_times: int = DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     garbage_collect_interval_seconds: int = DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
     trim_memory_threshold_bytes: int = DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
@@ -111,7 +110,7 @@ def scaler_init(
     logging_level: str = DEFAULT_LOGGING_LEVEL,
     logging_config_file: Optional[str] = None,
     # client-specific options
-    profiling: bool = False,
+    profiling: Optional[bool] = None,
     timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
     serializer: Serializer = DefaultSerializer(),
     stream_output: bool = False,
@@ -146,7 +145,7 @@ def scaler_init(
             client_timeout_seconds=client_timeout_seconds,
             worker_timeout_seconds=worker_timeout_seconds,
             death_timeout_seconds=death_timeout_seconds,
-            load_balance_seconds=load_balance_seconds,
+            load_balance_interval_seconds=load_balance_interval_seconds,
             load_balance_trigger_times=load_balance_trigger_times,
             garbage_collect_interval_seconds=garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=trim_memory_threshold_bytes,
@@ -160,10 +159,10 @@ def scaler_init(
             logging_config_file=logging_config_file,
         )
 
-        address = combo.get_address()
+        address = combo.scheduler_address
 
     client = Client(
-        address=address,
+        scheduler_address=address,
         profiling=profiling,
         timeout_seconds=timeout_seconds,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
@@ -227,12 +226,12 @@ class RayObjectReference(Generic[T]):
     that is compatible with the Ray API.
     """
 
-    _future: ScalerFuture
+    _future: ScalerFuture[Any]
 
     # the index into the return value for num_results > 1
     _index: Optional[int]
 
-    def __init__(self, future: ScalerFuture, index: Optional[int] = None) -> None:
+    def __init__(self, future: ScalerFuture[Any], index: Optional[int] = None) -> None:
         """
         Initializes the RayObjectReference with a ScalerFuture.
 
@@ -290,8 +289,6 @@ def _wrap_remote_fn(fn: Callable[P, T], client: Client) -> Callable[P, T]:
 
         scaler.compat.ray.client = client
         return fn(*args, **kwargs)
-
-    forward_client.__signature__ = inspect.signature(fn)  # type: ignore[attr-defined]
 
     return forward_client
 
@@ -460,7 +457,7 @@ class _RayUtil:
         """
         future_to_ref = {ref._future: ref for ref in refs}
         for future in concurrent.futures.as_completed(future_to_ref.keys()):
-            yield future_to_ref[cast(ScalerFuture, future)]
+            yield future_to_ref[cast(ScalerFuture[Any], future)]
 
     def map_unordered(self, fn: RayRemote[[V], T], values: List[V]) -> Iterator[T]:
         """
@@ -510,7 +507,7 @@ def wait(
 
     try:
         for future in concurrent.futures.as_completed((ref._future for ref in refs), timeout=timeout):
-            done.add(future_to_ref[cast(ScalerFuture, future)])
+            done.add(future_to_ref[cast(ScalerFuture[Any], future)])
 
             if num_returns is not None and len(done) == num_returns:
                 break

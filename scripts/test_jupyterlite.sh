@@ -78,7 +78,7 @@ tmux send-keys -t "$SESSION:scheduler" \
 
 sleep 1
 
-# 3. Monitor UI
+# 3. Web GUI
 tmux new-window -t "$SESSION" -n ui
 tmux send-keys -t "$SESSION:ui" \
     "source $VENV && scaler_gui $MONITOR_ADDR" Enter
@@ -88,7 +88,7 @@ sleep 2
 # 4. One worker -- also connects via ws://
 tmux new-window -t "$SESSION" -n worker
 tmux send-keys -t "$SESSION:worker" \
-    "source $VENV && scaler_worker_manager baremetal_native $SCHEDULER_WS_CLIENT_ADDR --worker-manager-id jl_worker --max-task-concurrency 4" Enter
+    "source $VENV && scaler_worker_manager native $SCHEDULER_WS_CLIENT_ADDR --worker-manager-id jl_worker --max-task-concurrency 4" Enter
 
 sleep 2
 
@@ -104,7 +104,7 @@ echo "======================================================================"
 echo "  JupyterLite debug environment ready"
 echo "======================================================================"
 echo ""
-echo "  Scaler monitor UI  : http://localhost:50001"
+echo "  Scaler web GUI     : http://localhost:50001"
 echo "  JupyterLite site   : http://localhost:${DOCS_PORT}/lite/lab/index.html"
 echo "  Debug notebook     : http://localhost:${DOCS_PORT}/lite/lab/index.html?path=send_heavy_object.ipynb"
 echo ""
