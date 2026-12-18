@@ -53,6 +53,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._cloud_children_config = config.cloud_children_config
         self._drain_timeout_seconds = config.worker_manager_config.drain_timeout_seconds
+        self._unit_timeout_seconds = config.worker_manager_config.unit_timeout_seconds
 
         aws_session = boto3.Session(
             aws_access_key_id=config.aws_access_key_id,
@@ -109,6 +110,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
             unit_id,
             self._ecs_task_cpu,
             self._drain_timeout_seconds,
+            self._unit_timeout_seconds,
         )
         command = (
             f"scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} "

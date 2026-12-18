@@ -33,6 +33,11 @@ A unit shed before its admission, such as one still booting when the desired tas
 A worker manager retires an admitted unit by draining it: the unit takes no new task, finishes its running tasks, then exits.
 A cloud worker manager runs a native worker manager in each resource it provisions. That child takes its desired task concurrency from its parent instead of the scheduler (see ``--parent-address`` in :doc:`baremetal_native`).
 
+A worker manager that loses its parent, the scheduler or a parent worker manager, keeps its units and dials the parent again.
+It drains its units and exits once it has heard nothing from the parent for ``--unit-timeout-seconds``, which a cloud worker manager passes to its child.
+A scheduler that restarts at the same address is served again: it has lost its tasks, which it keeps in memory, and each worker exits with it and is replaced.
+While a worker manager is connected, the scheduler refuses another one with the same ``--worker-manager-id``.
+
 * ``--drain-timeout-seconds`` (``-drt``): Seconds a unit may take to finish its running tasks after it is told to drain, before the worker manager destroys it by force (default: ``-1``).
 
   * ``-1``: no deadline. The drain runs until the running tasks finish, however long they take. A cloud resource keeps running, and billing, until then.

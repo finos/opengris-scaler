@@ -426,6 +426,7 @@ set +e
             unit_id,
             workers_per_instance,
             worker_manager_config.drain_timeout_seconds,
+            worker_manager_config.unit_timeout_seconds,
         )
         script += f"""{backend_prefix}nohup scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} \\
     {link_arguments} \\
