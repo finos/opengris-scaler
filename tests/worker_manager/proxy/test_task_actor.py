@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock
 
 from typing_extensions import override
@@ -302,6 +302,107 @@ class TestTaskActorMixedPriorityPermits(_TaskActorTestCase):
 
         self.backend.execute.assert_called_once_with(new_task)
         self.assertEqual(self.actor.processing_task_count, 3)
+        self.assertEqual(self.actor.queued_task_count, 0)
+
+
+class TestTaskActorPriorityBypassLimit(_TaskActorTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.futures: Dict[TaskID, asyncio.Future[Any]] = dict()
+
+        async def execute(task: Task) -> asyncio.Future[Any]:
+            future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+            self.futures[task.taskId] = future
+            return future
+
+        self.backend.execute = AsyncMock(side_effect=execute)
+
+    async def _post(self, *tasks: Task) -> None:
+        for task in tasks:
+            self.actor.post_task_new(task)
+        await self._settle()
+
+    async def _finish(self, task: Task) -> None:
+        self.futures[task.taskId].set_result(None)
+        await self._settle()
+
+    def _started(self, *tasks: Task) -> List[bool]:
+        return [task.taskId in self.futures for task in tasks]
+
+    async def test_only_one_task_per_priority_level_bypasses(self) -> None:
+        await self._post(_make_task(priority=0))
+
+        await self._post(*(_make_task(priority=1) for _ in range(5)))
+
+        self.assertEqual(self.actor.processing_task_count, 2)
+        self.assertEqual(self.actor.queued_task_count, 4)
+
+    async def test_each_priority_level_above_the_permit_holders_bypasses_once(self) -> None:
+        """Nested tasks each run one level above their parent, so a chain of them never waits on a permit."""
+        await self._post(_make_task(priority=0))
+        child, grandchild, second_grandchild = _make_task(priority=1), _make_task(priority=2), _make_task(priority=2)
+
+        await self._post(child, grandchild, second_grandchild)
+
+        self.assertEqual(self._started(child, grandchild, second_grandchild), [True, True, False])
+        self.assertEqual(self.actor.processing_task_count, 3)
+        self.assertEqual(self.actor.queued_task_count, 1)
+
+    async def test_a_finished_bypass_task_lets_the_next_task_of_its_level_bypass(self) -> None:
+        await self._post(_make_task(priority=0))
+        first, second, third = _make_task(priority=1), _make_task(priority=1), _make_task(priority=1)
+        await self._post(first, second, third)
+
+        await self._finish(first)
+
+        self.assertEqual(self._started(second, third), [True, False])
+        self.assertEqual(self.actor.processing_task_count, 2)
+        self.assertEqual(self.actor.queued_task_count, 1)
+        self.assertFalse(self.actor.has_free_permit)
+
+    async def test_a_freed_permit_goes_to_the_queue_before_a_bypass(self) -> None:
+        holder = _make_task(priority=0)
+        await self._post(holder)
+        bypassing, queued = _make_task(priority=1), _make_task(priority=1)
+        await self._post(bypassing, queued)
+
+        await self._finish(holder)
+
+        self.assertEqual(self._started(queued), [True])
+        self.assertIn(queued.taskId, self.actor._permit_holder_queue)
+        self.assertEqual(self.actor.processing_task_count, 2)
+
+    async def test_a_queued_task_bypasses_once_its_level_is_free_even_behind_a_busier_level(self) -> None:
+        await self._post(_make_task(priority=0))
+        high, low, queued_low = _make_task(priority=2), _make_task(priority=1), _make_task(priority=1)
+        await self._post(high, low, queued_low)
+        self.assertEqual(self._started(high, low, queued_low), [True, True, False])
+
+        await self._finish(low)
+
+        self.assertEqual(self._started(queued_low), [True])
+        self.assertEqual(self.actor.queued_task_count, 0)
+
+    async def test_a_draining_actor_starts_no_queued_task_when_a_bypass_task_finishes(self) -> None:
+        await self._post(_make_task(priority=0))
+        first, second = _make_task(priority=1), _make_task(priority=1)
+        await self._post(first, second)
+        self.actor.drain()
+
+        await self._finish(first)
+
+        self.assertEqual(self._started(second), [False])
+        self.assertEqual(self.actor.queued_task_count, 1)
+
+    async def test_a_force_cancelled_bypass_task_frees_its_level(self) -> None:
+        await self._post(_make_task(priority=0))
+        first, second = _make_task(priority=1), _make_task(priority=1)
+        await self._post(first, second)
+
+        await self._cancel(first.taskId, force=True)
+
+        self.assertEqual(self._started(second), [True])
         self.assertEqual(self.actor.queued_task_count, 0)
 
 
