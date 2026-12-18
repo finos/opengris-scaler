@@ -20,8 +20,16 @@ T = TypeVar("T")
 async def call_async(
     func: Callable[Concatenate[Callable[[Union[T, BaseException]], None], P], None], *args: P.args, **kwargs: P.kwargs
 ) -> T:
+    return await start_async(func, *args, **kwargs)
+
+
+def start_async(
+    func: Callable[Concatenate[Callable[[Union[T, BaseException]], None], P], None], *args: P.args, **kwargs: P.kwargs
+) -> asyncio.Future[T]:
+    """Start the native operation, returning a future that its callback resolves on the running event loop."""
+
     loop = asyncio.get_running_loop()
-    future = loop.create_future()
+    future: asyncio.Future[T] = loop.create_future()
 
     def callback(result: Union[T, BaseException]) -> None:
         if loop.is_closed():
@@ -33,7 +41,7 @@ async def call_async(
             loop.call_soon_threadsafe(_safe_set_result, future, result)
 
     func(callback, *args, **kwargs)
-    return await future
+    return future
 
 
 def call_sync(
@@ -112,6 +120,9 @@ def _safe_set_exception(future: asyncio.Future[Any], exc: BaseException) -> None
     if future.done():
         return
     future.set_exception(exc)
+    # A kept receive can fail with no caller left, as when its socket closes. Mark the exception as read now, as the
+    # loop may stop before a done callback runs. A caller that does await the future still gets it.
+    future.exception()
 
 
 def to_tls_config(security_config: Optional[SecurityConfig]) -> Optional[TLSConfig]:

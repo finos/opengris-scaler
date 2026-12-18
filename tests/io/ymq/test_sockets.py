@@ -1,8 +1,13 @@
 import asyncio
+import collections
+import gc
 import pathlib
 import socket
 import struct
 import unittest
+from typing import Any, Awaitable, Callable, Deque, Dict, List, Union
+
+from typing_extensions import override
 
 from scaler.config.types.address import AddressConfig
 from scaler.io.ymq import (
@@ -14,8 +19,10 @@ from scaler.io.ymq import (
     ErrorCode,
     InvalidAddressFormatError,
     IOContext,
+    Message,
     TLSConfig,
 )
+from scaler.io.ymq.sockets import _AsyncReceiver
 
 # Reuse the self-signed certificate/key pair shipped for the C++ OpenSSL tests.
 _OPENSSL_TEST_DIR = pathlib.Path(__file__).resolve().parents[2] / "cpp" / "wrapper" / "openssl"
@@ -28,6 +35,8 @@ _STALLED_SEND_BYTES = 64 * 1024 * 1024
 _STALLED_SENDS = 3
 _SEND_SETTLE_SECONDS = 0.2
 _SEND_FAIL_TIMEOUT_SECONDS = 5.0
+_RECV_SETTLE_SECONDS = 0.2
+_RECV_TIMEOUT_SECONDS = 5.0
 
 # Peer bytes that make a YMQ socket abort the connection itself, so the abort cancels the in-flight write on every OS.
 # A reset is not enough: the OS can fail the write first, which reports success (see MessageConnection::onWriteDone).
@@ -270,3 +279,128 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         await binder.send_message("connector", Bytes(b"secret-reply"))
         msg = await asyncio.wait_for(connector.recv_message(), timeout=5.0)
         self.assertEqual(msg.payload.data, b"secret-reply")
+
+    async def test_binder_recv_after_a_cancelled_recv_gets_every_message(self) -> None:
+        """A cancelled binder recv_message() leaves the next message to the next recv_message()."""
+        ctx = IOContext()
+        binder = BinderSocket(ctx, "binder")
+        self.addCleanup(binder.shutdown)
+        address = await binder.bind_to("tcp://127.0.0.1:0")
+        connector = ConnectorSocket.connect(ctx, "connector", repr(address))
+        self.addCleanup(connector.shutdown)
+
+        await self._cancel_pending_recv(binder.recv_message)
+
+        await connector.send_message(Bytes(b"first"))
+        await connector.send_message(Bytes(b"second"))
+
+        first = await asyncio.wait_for(binder.recv_message(), _RECV_TIMEOUT_SECONDS)
+        second = await asyncio.wait_for(binder.recv_message(), _RECV_TIMEOUT_SECONDS)
+        self.assertEqual(first.payload.data, b"first")
+        self.assertEqual(second.payload.data, b"second")
+
+    async def test_connector_recv_after_a_cancelled_recv_gets_every_message(self) -> None:
+        """A cancelled connector recv_message() leaves the next message to the next recv_message()."""
+        ctx = IOContext()
+        binder = BinderSocket(ctx, "binder")
+        self.addCleanup(binder.shutdown)
+        address = await binder.bind_to("tcp://127.0.0.1:0")
+        connector = ConnectorSocket.connect(ctx, "connector", repr(address))
+        self.addCleanup(connector.shutdown)
+
+        # the binder only routes to a connector that has identified itself
+        await connector.send_message(Bytes(b"ready"))
+        await asyncio.wait_for(binder.recv_message(), _RECV_TIMEOUT_SECONDS)
+
+        await self._cancel_pending_recv(connector.recv_message)
+
+        await binder.send_message("connector", Bytes(b"first"))
+        await binder.send_message("connector", Bytes(b"second"))
+
+        first = await asyncio.wait_for(connector.recv_message(), _RECV_TIMEOUT_SECONDS)
+        second = await asyncio.wait_for(connector.recv_message(), _RECV_TIMEOUT_SECONDS)
+        self.assertEqual(first.payload.data, b"first")
+        self.assertEqual(second.payload.data, b"second")
+
+    async def test_concurrent_recvs_get_one_message_each(self) -> None:
+        """Concurrent recv_message() calls on one socket each get their own message, in order."""
+        ctx = IOContext()
+        binder = BinderSocket(ctx, "binder")
+        self.addCleanup(binder.shutdown)
+        address = await binder.bind_to("tcp://127.0.0.1:0")
+        connector = ConnectorSocket.connect(ctx, "connector", repr(address))
+        self.addCleanup(connector.shutdown)
+
+        recvs = [asyncio.ensure_future(binder.recv_message()) for _ in range(2)]
+        await connector.send_message(Bytes(b"first"))
+        await connector.send_message(Bytes(b"second"))
+
+        first, second = await asyncio.wait_for(asyncio.gather(*recvs), _RECV_TIMEOUT_SECONDS)
+        self.assertEqual(first.payload.data, b"first")
+        self.assertEqual(second.payload.data, b"second")
+
+    async def _cancel_pending_recv(self, recv_message: Callable[[], Awaitable[Message]]) -> None:
+        recv = asyncio.ensure_future(recv_message())
+        await asyncio.sleep(_RECV_SETTLE_SECONDS)
+        self.assertFalse(recv.done(), f"nothing was sent, so the receive should be pending: {recv!r}")
+
+        recv.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await recv
+
+
+class TestAsyncReceiver(unittest.IsolatedAsyncioTestCase):
+    """Timings no real socket can force: a message or an error that completes the receive as its caller is cancelled."""
+
+    @override
+    def setUp(self) -> None:
+        self._callbacks: Deque[Callable[[Union[Message, Exception]], None]] = collections.deque()
+        self._receiver = _AsyncReceiver(self._callbacks.append)
+
+    async def test_message_arriving_as_the_caller_is_cancelled_goes_to_the_next_caller(self) -> None:
+        """A message that completes the receive of a caller already being cancelled is kept for the next caller."""
+        recv = asyncio.ensure_future(self._receiver.recv_message())
+        await asyncio.sleep(0)
+        self.assertEqual(len(self._callbacks), 1)
+
+        message = Message(address=None, payload=b"payload")
+        self._callbacks.popleft()(message)
+        recv.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await recv
+
+        self.assertIs(await asyncio.wait_for(self._receiver.recv_message(), _RECV_TIMEOUT_SECONDS), message)
+        self.assertEqual(len(self._callbacks), 0, "the kept message must not start another native receive")
+
+    async def test_failed_receive_is_not_reused(self) -> None:
+        """A receive that failed raises once, and the next recv_message() starts a new native receive."""
+        recv = asyncio.ensure_future(self._receiver.recv_message())
+        await asyncio.sleep(0)
+        self._callbacks.popleft()(ConnectionLostError(ErrorCode.ConnectionLost, "lost"))
+        with self.assertRaises(ConnectionLostError):
+            await asyncio.wait_for(recv, _RECV_TIMEOUT_SECONDS)
+
+        recv = asyncio.ensure_future(self._receiver.recv_message())
+        await asyncio.sleep(0)
+        self.assertEqual(len(self._callbacks), 1)
+        message = Message(address=None, payload=b"payload")
+        self._callbacks.popleft()(message)
+        self.assertIs(await asyncio.wait_for(recv, _RECV_TIMEOUT_SECONDS), message)
+
+    async def test_kept_receive_failing_with_no_caller_is_not_reported_as_unread(self) -> None:
+        """A closing socket fails the kept receive: asyncio must not log that nobody retrieved its exception."""
+        reported: List[Dict[str, Any]] = []
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: reported.append(context))
+
+        recv = asyncio.ensure_future(self._receiver.recv_message())
+        await asyncio.sleep(0)
+        recv.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await recv
+
+        self._callbacks.popleft()(ConnectionLostError(ErrorCode.ConnectionLost, "lost"))
+        await asyncio.sleep(0)
+        del self._receiver, recv
+        gc.collect()
+
+        self.assertEqual(reported, [])
