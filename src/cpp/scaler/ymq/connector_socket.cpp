@@ -192,7 +192,7 @@ void ConnectorSocket::onClientConnected(
     }
 
     // Connection succeeded, now link it to the MessageConnection
-    state->_connection->connect(std::move(result.value()));
+    state->_connection->connect(std::move(result.value()), tcpKeepAliveDelaySeconds);
 
     // Notify the user the connection succeeded
     onConnectCallback({});
@@ -208,7 +208,7 @@ void ConnectorSocket::onClientAccepted(std::shared_ptr<State> state, internal::C
     }
 
     // Establish the connection with the new client. Possibly replacing any existing client
-    state->_connection->connect(std::move(client));
+    state->_connection->connect(std::move(client), tcpAcceptedKeepAliveDelaySeconds);
 }
 
 void ConnectorSocket::onRemoteDisconnect(
@@ -216,9 +216,10 @@ void ConnectorSocket::onRemoteDisconnect(
 {
     const bool peerGone =
         reason == internal::MessageConnection::DisconnectReason::Disconnected ||
-        (reason == internal::MessageConnection::DisconnectReason::ProtocolMismatch && !state->_isBinding);
+        (reason == internal::MessageConnection::DisconnectReason::ProtocolMismatch && !state->_isBinding) ||
+        (reason == internal::MessageConnection::DisconnectReason::IdentityMismatch && !state->_isBinding);
     if (peerGone) {
-        // The remote end disconnected gracefully, or speaks another protocol: no peer is left to reconnect to.
+        // The remote end disconnected gracefully, speaks another protocol, or another process answers at its address.
         state->_disconnected = true;
         fillPendingRecvCallbacksWithErr(state, Error::ErrorCode::ConnectorSocketClosedByRemoteEnd);
     } else if (reason == internal::MessageConnection::DisconnectReason::Aborted && !state->_isBinding) {

@@ -1,10 +1,12 @@
+import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
+from scaler.config.constants import HEARTBEAT_ECHO_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
-from scaler.protocol.capnp import ProcessorStatus, WorkerHeartbeat
+from scaler.protocol.capnp import ObjectStorageAddress, ProcessorStatus, WorkerHeartbeat, WorkerHeartbeatEcho
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.mixins import TimeoutManager
@@ -72,10 +74,37 @@ class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
     async def test_the_manager_gets_a_heartbeat_while_the_scheduler_has_not_echoed(self) -> None:
         """The manager judges liveness by these heartbeats, so a silent scheduler must not silence them."""
         self.task_manager.can_accept_task.return_value = True
-        self.hm._start_timestamp_nanoseconds = 12345
+        self.hm._start_timestamp_nanoseconds = time.time_ns()  # a heartbeat that waits for its echo
         with patch("psutil.virtual_memory") as mock_vm, patch("psutil.Process"):
             mock_vm.return_value.available = 0
             await self.hm.routine()
 
         self.connector_manager.send.assert_called_once()
         self.connector_external.send.assert_not_called()
+
+    async def test_the_scheduler_gets_the_heartbeat_again_when_its_echo_is_lost(self) -> None:
+        """A cut link can lose the echo: the next heartbeat leaves once the echo is overdue."""
+        self.task_manager.can_accept_task.return_value = True
+        self.hm._start_timestamp_nanoseconds = time.time_ns() - int((HEARTBEAT_ECHO_TIMEOUT_SECONDS + 1) * 1e9)
+        with patch("psutil.virtual_memory") as mock_vm, patch("psutil.Process"):
+            mock_vm.return_value.available = 0
+            await self.hm.routine()
+
+        self.connector_external.send.assert_called_once()
+
+    async def test_the_latency_counts_from_the_first_heartbeat_since_the_echo(self) -> None:
+        """A heartbeat sent again keeps the first one's send time, so a slow scheduler shows its whole delay."""
+        self.task_manager.can_accept_task.return_value = True
+        echo = WorkerHeartbeatEcho(objectStorageAddress=ObjectStorageAddress(scheme="tcp", host="127.0.0.1", port=1))
+        sent_at = time.time_ns()
+        overdue_nanoseconds = int((HEARTBEAT_ECHO_TIMEOUT_SECONDS + 1) * 1e9)
+        with patch("psutil.virtual_memory") as mock_vm, patch("psutil.Process"):
+            mock_vm.return_value.available = 0
+            with patch("time.time_ns", return_value=sent_at):
+                await self.hm.routine()
+            with patch("time.time_ns", return_value=sent_at + overdue_nanoseconds):
+                await self.hm.routine()
+                await self.hm.on_heartbeat_echo(echo)
+
+        self.assertEqual(self.connector_external.send.await_count, 2)
+        self.assertEqual(self.hm._latency_microseconds, overdue_nanoseconds // 2 // 1_000)

@@ -68,7 +68,9 @@ public:
         _server = scaler::ymq::internal::AcceptServer::init(
                       _loop,
                       listenAddress,
-                      std::bind_front(&scaler::ymq::internal::MessageConnection::connect, &_serverConnection))
+                      [this](scaler::ymq::internal::Client client) {
+                          _serverConnection.connect(std::move(client), scaler::ymq::tcpAcceptedKeepAliveDelaySeconds);
+                      })
                       .value();
 
         std::string address = _server->address().toString().value();
@@ -421,10 +423,14 @@ TEST_P(YMQConnectorSocketTest, ShutdownWithStalledPeer)
     const auto listenAddress =
         scaler::ymq::Address::fromString(getTransportAddress(GetParam(), 0), getTLSConfig(GetParam())).value();
 
-    auto server =
-        scaler::ymq::internal::AcceptServer::init(
-            loop, listenAddress, std::bind_front(&scaler::ymq::internal::MessageConnection::connect, &stalledPeer))
-            .value();
+    auto server = scaler::ymq::internal::AcceptServer::init(
+                      loop,
+                      listenAddress,
+                      [&stalledPeer](scaler::ymq::internal::Client client) {
+                          // The dialer's delay: when the linger's reset is lost, keep-alive alone ends the peer's wait.
+                          stalledPeer.connect(std::move(client), scaler::ymq::tcpKeepAliveDelaySeconds);
+                      })
+                      .value();
 
     auto context   = std::make_unique<scaler::ymq::IOContext>();
     auto connector = std::make_unique<scaler::ymq::ConnectorSocket>(scaler::ymq::ConnectorSocket::connect(

@@ -7,6 +7,7 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.network_util import OS_PICKED_PORT
+from scaler.worker_manager.mixins import UnitLiveness
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,15 @@ def local_children_address(worker_manager_config: WorkerManagerConfig) -> Addres
     if worker_manager_config.children_address is not None:
         return worker_manager_config.children_address
     return AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT)
+
+
+def check_local_process_liveness(process: multiprocessing.process.BaseProcess) -> UnitLiveness:
+    """A process that exited 0 ran its own shutdown. Any other end, such as a signal or a crash, is a death."""
+    if process.is_alive():
+        return UnitLiveness.alive
+    if process.exitcode == 0:
+        return UnitLiveness.exited
+    return UnitLiveness.died
 
 
 async def stop_local_process(process: multiprocessing.process.BaseProcess) -> None:

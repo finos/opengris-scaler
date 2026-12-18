@@ -194,7 +194,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
             with (
                 self.subTest(named=named),
                 self.assertRaisesRegex(
-                    ValueError, rf"^worker_manager #1: type must be one of native, .*oci_job, got {named}$"
+                    ValueError, rf"^worker_manager #1: type must be one of native, .*oci_job, aws_eks, got {named}$"
                 ),
             ):
                 self._parse({"worker_manager": entry})

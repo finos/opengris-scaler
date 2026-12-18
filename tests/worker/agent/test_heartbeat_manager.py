@@ -1,8 +1,10 @@
+import time
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
+from scaler.config.constants import HEARTBEAT_ECHO_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import WorkerHeartbeat, WorkerHeartbeatEcho
@@ -50,6 +52,27 @@ class TestVanillaHeartbeatManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connector_manager.send.await_count, 2)
         self.assertIsInstance(self.connector_manager.send.call_args[0][0], WorkerHeartbeat)
         self.assertEqual(self.connector_external.send.await_count, 1, "the scheduler still waits for its echo")
+
+    async def test_the_scheduler_gets_the_heartbeat_again_when_its_echo_is_lost(self) -> None:
+        """A cut link can lose the echo: the next heartbeat leaves once the echo is overdue."""
+        await self.heartbeat_manager.routine()
+        self.heartbeat_manager._start_timestamp_nanoseconds -= int((HEARTBEAT_ECHO_TIMEOUT_SECONDS + 1) * 1e9)
+        await self.heartbeat_manager.routine()
+
+        self.assertEqual(self.connector_external.send.await_count, 2)
+
+    async def test_the_latency_counts_from_the_first_heartbeat_since_the_echo(self) -> None:
+        """A heartbeat sent again keeps the first one's send time, so a slow scheduler shows its whole delay."""
+        sent_at = time.time_ns()
+        overdue_nanoseconds = int((HEARTBEAT_ECHO_TIMEOUT_SECONDS + 1) * 1e9)
+        with patch("time.time_ns", return_value=sent_at):
+            await self.heartbeat_manager.routine()
+        with patch("time.time_ns", return_value=sent_at + overdue_nanoseconds):
+            await self.heartbeat_manager.routine()
+            await self.heartbeat_manager.on_heartbeat_echo(MagicMock(spec=WorkerHeartbeatEcho))
+
+        self.assertEqual(self.connector_external.send.await_count, 2)
+        self.assertEqual(self.heartbeat_manager._latency_microseconds, overdue_nanoseconds // 2 // 1_000)
 
     async def test_the_scheduler_gets_the_next_heartbeat_after_its_echo(self) -> None:
         await self.heartbeat_manager.routine()
