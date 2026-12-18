@@ -490,7 +490,7 @@ Arguments (shared by all subcommands)
      - No
      - ``OTEL_EXPORTER_OTLP_ENDPOINT``
      - OTLP/HTTP endpoint the worker manager exports telemetry to, and its workers too unless
-       ``--worker-otlp-endpoint`` is set (see :doc:`telemetry`).
+       ``--advertised-otlp-endpoint`` is set (see :doc:`telemetry`).
    * - ``-pwc``, ``--per-worker-capabilities``
      - No
      - Empty
@@ -525,7 +525,7 @@ Arguments (shared by all subcommands)
      - ``true``
      - Relay the telemetry of the worker manager, its workers, and their processors up to the scheduler when they have
        no endpoint of their own; ``false`` exports nothing instead (see :doc:`telemetry`).
-   * - ``-woe``, ``--worker-otlp-endpoint``
+   * - ``-aoe``, ``--advertised-otlp-endpoint``
      - No
      - ``--otlp-endpoint``
      - OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local or in cloud

@@ -32,7 +32,7 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
         self._event_loop = config.worker_config.event_loop
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._telemetry_relay = config.worker_config.telemetry_relay
-        self._worker_otlp_endpoint = config.worker_config.worker_otlp_endpoint
+        self._advertised_otlp_endpoint = config.worker_config.advertised_otlp_endpoint
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         worker = create_symphony_worker(
@@ -50,7 +50,7 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
             worker_manager_address=self._children_address,
             unit_id=unit_id,
             telemetry_relay=self._telemetry_relay and accepts_relayed_telemetry(),
-            otlp_endpoint=self._worker_otlp_endpoint,
+            otlp_endpoint=self._advertised_otlp_endpoint,
         )
         worker.start()
         logger.info(f"started Symphony worker {worker.identity!r}")

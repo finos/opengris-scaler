@@ -56,10 +56,10 @@ class WorkerConfig(ConfigClass):
             ),
         ),
     )
-    worker_otlp_endpoint: Optional[str] = dataclasses.field(
+    advertised_otlp_endpoint: Optional[str] = dataclasses.field(
         default=None,
         metadata=dict(
-            short="-woe",
+            short="-aoe",
             help=(
                 "OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local "
                 "or in cloud units, in place of the worker manager's own; e.g. the collector's address seen through NAT"

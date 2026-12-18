@@ -23,9 +23,9 @@ Enable export
 - The object storage server exports with opentelemetry-cpp, built into Scaler, so it needs no extra; ``otlp_endpoint`` in its ``[object_storage_server]`` section (``--otlp-endpoint``) gives it an endpoint of its own.
 - A cloud worker manager (ECS, ORB AWS EC2, OCI) passes some of its ``OTEL_*`` variables to the units it starts (see :ref:`telemetry-cloud-units`).
 - ``otlp_endpoint`` in the ``[scheduler]`` or a ``[[worker_manager]]`` section (``--otlp-endpoint``) sets the endpoint for that process in place of ``OTEL_EXPORTER_OTLP_ENDPOINT``, so one configuration file can send each component to the collector address it reaches.
-- Workers that reach the collector at another address, such as cloud units behind NAT, export to ``worker_otlp_endpoint`` (``--worker-otlp-endpoint``) of their worker manager instead; it applies to local workers and to units alike.
+- Workers that reach the collector at another address, such as cloud units behind NAT, export to ``advertised_otlp_endpoint`` (``--advertised-otlp-endpoint``) of their worker manager instead; it applies to local workers and to units alike.
 - Both replace ``OTEL_EXPORTER_OTLP_ENDPOINT`` only, so for the scheduler, a worker manager, and its local workers, a signal-specific endpoint such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``, headers, and certificates still come from the environment.
-- A cloud worker manager whose units install from ``requirements_txt`` refuses to start when its units would export (``--worker-otlp-endpoint``, or relay to a worker manager with an endpoint) but the requirements install ``opengris-scaler`` without the ``otel`` or ``all`` extra.
+- A cloud worker manager whose units install from ``requirements_txt`` refuses to start when its units would export (``--advertised-otlp-endpoint``, or relay to a worker manager with an endpoint) but the requirements install ``opengris-scaler`` without the ``otel`` or ``all`` extra.
 - On Windows, a worker or processor that is stopped loses the telemetry it has not exported yet, up to ``OTEL_BSP_SCHEDULE_DELAY`` of spans: Windows stops them without letting them flush.
 - The SDK reads every other setting from the standard `OTEL_* variables <https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/>`_, for example ``OTEL_EXPORTER_OTLP_HEADERS`` and ``OTEL_METRIC_EXPORT_INTERVAL``.
 
@@ -37,11 +37,11 @@ Cloud unit environment
 A cloud worker manager (ECS, ORB AWS EC2, OCI) starts each unit with these of its ``OTEL_*`` variables:
 
 - Every ``OTEL_*`` variable outside ``OTEL_EXPORTER_OTLP_*``, such as ``OTEL_RESOURCE_ATTRIBUTES``, ``OTEL_TRACES_SAMPLER``, and ``OTEL_BSP_SCHEDULE_DELAY``, so a unit samples, batches, and describes its telemetry as its worker manager does.
-- Without ``worker_otlp_endpoint``: no ``OTEL_EXPORTER_OTLP_*`` variable. The unit relays to its worker manager, so it needs no collector address or credentials.
-- With ``worker_otlp_endpoint``: ``OTEL_EXPORTER_OTLP_ENDPOINT`` set to it, and the worker manager's ``OTEL_EXPORTER_OTLP_HEADERS``, ``OTEL_EXPORTER_OTLP_TIMEOUT``, ``OTEL_EXPORTER_OTLP_COMPRESSION``, and ``OTEL_EXPORTER_OTLP_PROTOCOL``. The unit reaches the same collector at another address, with the same credentials.
-- Never a signal-specific variable, such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_TRACES_HEADERS``: a signal-specific endpoint would override ``worker_otlp_endpoint``.
+- Without ``advertised_otlp_endpoint``: no ``OTEL_EXPORTER_OTLP_*`` variable. The unit relays to its worker manager, so it needs no collector address or credentials.
+- With ``advertised_otlp_endpoint``: ``OTEL_EXPORTER_OTLP_ENDPOINT`` set to it, and the worker manager's ``OTEL_EXPORTER_OTLP_HEADERS``, ``OTEL_EXPORTER_OTLP_TIMEOUT``, ``OTEL_EXPORTER_OTLP_COMPRESSION``, and ``OTEL_EXPORTER_OTLP_PROTOCOL``. The unit reaches the same collector at another address, with the same credentials.
+- Never a signal-specific variable, such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_TRACES_HEADERS``: a signal-specific endpoint would override ``advertised_otlp_endpoint``.
 - Never ``OTEL_EXPORTER_OTLP_CERTIFICATE``, ``OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE``, or ``OTEL_EXPORTER_OTLP_CLIENT_KEY``: they name files on the worker manager's host.
-- The cloud provider stores these variables with the unit (the ECS task overrides, the EC2 user data, the OCI container). With ``worker_otlp_endpoint``, that includes an ``OTEL_EXPORTER_OTLP_HEADERS`` token, so set it only if those places may hold it.
+- The cloud provider stores these variables with the unit (the ECS task overrides, the EC2 user data, the OCI container). With ``advertised_otlp_endpoint``, that includes an ``OTEL_EXPORTER_OTLP_HEADERS`` token, so set it only if those places may hold it.
 
 Configuration examples
 ----------------------
@@ -73,7 +73,7 @@ A worker manager that reaches the collector exports directly, with its workers, 
     worker_manager_id = "wm-rack-2"
     otlp_endpoint = "http://10.0.0.9:4318"
 
-Cloud units that reach the collector at another address than their worker manager does export to ``worker_otlp_endpoint``:
+Cloud units that reach the collector at another address than their worker manager does export to ``advertised_otlp_endpoint``:
 
 .. code-block:: toml
 
@@ -83,7 +83,7 @@ Cloud units that reach the collector at another address than their worker manage
     # ... the worker manager's other settings
     otlp_endpoint = "http://10.0.0.9:4318"
     # the collector as the units reach it through NAT
-    worker_otlp_endpoint = "http://203.0.113.10:4318"
+    advertised_otlp_endpoint = "http://203.0.113.10:4318"
 
 A worker manager whose telemetry must not leave it turns relaying off, and with no endpoint of its own exports nothing:
 
@@ -111,7 +111,7 @@ A process with no endpoint of its own sends its telemetry to the process that su
 
     processor -> worker -> worker manager -> (a cloud unit's manager -> its parent worker manager) -> scheduler
 
-- A process with an endpoint of its own (``otlp_endpoint``, ``worker_otlp_endpoint``, or ``OTEL_EXPORTER_OTLP_ENDPOINT``) exports directly, and exports what the processes it supervises relay to it.
+- A process with an endpoint of its own (``otlp_endpoint``, ``advertised_otlp_endpoint``, or ``OTEL_EXPORTER_OTLP_ENDPOINT``) exports directly, and exports what the processes it supervises relay to it.
 - A worker manager relays when its parent forwards: the scheduler, or a parent worker manager, says so in its heartbeat echo, and the first one decides before the manager creates a unit.
 - A worker manager tells each worker it starts whether to relay.
 - So with only the scheduler's endpoint set, every worker manager, worker, and processor relays up to it; a worker manager with its own endpoint keeps its workers' telemetry off the scheduler.

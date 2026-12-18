@@ -126,7 +126,7 @@ class TestUnitEnvironment(unittest.TestCase):
 
     def test_a_worker_endpoint_replaces_the_managers_endpoint(self) -> None:
         """Units behind NAT export to the worker endpoint, not to the address this manager uses."""
-        worker_config = WorkerConfig(worker_otlp_endpoint="http://203.0.113.7:4318")
+        worker_config = WorkerConfig(advertised_otlp_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}, clear=True):
             self.assertEqual(unit_environment(worker_config)["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://203.0.113.7:4318")
 
@@ -140,8 +140,8 @@ class TestUnitEnvironment(unittest.TestCase):
     def test_an_exporting_unit_gets_the_collectors_credentials_and_transport_but_not_the_managers_addresses(
         self,
     ) -> None:
-        """worker_otlp_endpoint is the manager's collector seen from the unit: same credentials, other address."""
-        worker_config = WorkerConfig(worker_otlp_endpoint="http://203.0.113.7:4318")
+        """advertised_otlp_endpoint is the manager's collector seen from the unit: same credentials, other address."""
+        worker_config = WorkerConfig(advertised_otlp_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, MANAGER_EXPORTER_ENVIRONMENT, clear=True):
             environment = unit_environment(worker_config)
 
@@ -181,7 +181,7 @@ class TestUnitRequirementsSupportTelemetry(unittest.TestCase):
             )
 
     def test_a_worker_endpoint_alone_makes_units_export(self) -> None:
-        worker_config = WorkerConfig(worker_otlp_endpoint="http://203.0.113.7:4318")
+        worker_config = WorkerConfig(advertised_otlp_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 check_unit_requirements_support_telemetry("opengris-scaler==2.9.0\n", worker_config)

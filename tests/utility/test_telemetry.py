@@ -500,7 +500,7 @@ class TestConfiguredEndpoints(unittest.TestCase):
         self.addCleanup(self.worker_receiver.stop)
 
     def test_a_manager_and_its_workers_export_to_their_configured_endpoints(self) -> None:
-        """otlp_endpoint and worker_otlp_endpoint route a manager and its workers apart, with no OTEL_* variable."""
+        """otlp_endpoint and advertised_otlp_endpoint route a manager and its workers apart, with no OTEL_* variable."""
         environment = mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT)
         environment.start()
         self.addCleanup(environment.stop)
@@ -517,7 +517,7 @@ class TestConfiguredEndpoints(unittest.TestCase):
                     otlp_endpoint=self.manager_receiver.endpoint,
                 ),
                 worker_config=WorkerConfig(
-                    heartbeat_interval_seconds=1, worker_otlp_endpoint=self.worker_receiver.endpoint
+                    heartbeat_interval_seconds=1, advertised_otlp_endpoint=self.worker_receiver.endpoint
                 ),
             )
         )

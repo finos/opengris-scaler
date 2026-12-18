@@ -94,7 +94,7 @@ class WorkerManagerConfig(ConfigClass):
             short="-oe",
             help=(
                 "OTLP/HTTP endpoint this worker manager exports telemetry to, in place of OTEL_EXPORTER_OTLP_ENDPOINT; "
-                "its workers use it too, unless worker_otlp_endpoint is set"
+                "its workers use it too, unless advertised_otlp_endpoint is set"
             ),
         ),
     )
