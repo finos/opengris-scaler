@@ -62,6 +62,8 @@ The container of the pod:
 
 * Runs ``scaler_worker_manager native`` as its first process, from ``command`` as a list or with ``exec`` in a shell.
   It then gets the SIGTERM that Kubernetes sends, and drains.
+  A SIGTERM that comes while a shell still runs other commands before the ``exec`` is lost, and the pod stays for its whole grace period.
+  ``shareProcessNamespace: true`` in the pod spec stops such a pod at once instead.
 * Passes ``--unit-id $(POD_NAME)``, with ``POD_NAME`` from the downward API: the worker manager finds the Deployment of a pod by its name.
 * Passes ``--parent-address``, the address of this worker manager's ``children_address`` as the pods reach it.
   Scaler takes IP addresses only, not host names: Kubernetes gives each pod the ClusterIP of every Service in its namespace in ``<SERVICE>_SERVICE_HOST``, for the Services created before the pod.
