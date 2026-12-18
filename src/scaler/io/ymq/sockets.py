@@ -1,7 +1,37 @@
+import asyncio
 from typing import Any, Callable, Optional, Union
 
 from scaler.io.ymq import _ymq
-from scaler.io.ymq.utils import call_async, call_sync
+from scaler.io.ymq.utils import call_async, call_sync, start_async
+
+
+class _AsyncReceiver:
+    """Runs one native receive at a time, and hands the receive of a cancelled caller to the next caller.
+
+    A native receive cannot be cancelled: left behind, it would take the next message and drop it.
+    """
+
+    def __init__(self, recv_message: Callable[[Callable[[Union[_ymq.Message, Exception]], None]], None]) -> None:
+        self._recv_message = recv_message
+        self._lock = asyncio.Lock()
+        self._pending_receive: Optional[asyncio.Future[_ymq.Message]] = None
+
+    async def recv_message(self) -> _ymq.Message:
+        async with self._lock:
+            if self._pending_receive is None:
+                self._pending_receive = start_async(self._recv_message)
+
+            try:
+                message = await asyncio.shield(self._pending_receive)
+            except asyncio.CancelledError:
+                # the receive stays pending, even if already done, for the next caller
+                raise
+            except BaseException:
+                self._pending_receive = None
+                raise
+
+            self._pending_receive = None
+            return message
 
 
 class BinderSocket:
@@ -11,6 +41,7 @@ class BinderSocket:
 
     def __init__(self, context: _ymq.IOContext, identity: str) -> None:
         self._base = _ymq.BinderSocket(context, identity)
+        self._receiver = _AsyncReceiver(self._base.recv_message)
 
     @property
     def identity(self) -> str:
@@ -36,7 +67,7 @@ class BinderSocket:
         self._base.send_multicast_message(message_payload, remote_prefix)
 
     async def recv_message(self) -> _ymq.Message:
-        return await call_async(self._base.recv_message)
+        return await self._receiver.recv_message()
 
     def recv_message_sync(self, /, timeout: Optional[float] = None) -> _ymq.Message:
         return call_sync(self._base.recv_message, timeout)
@@ -55,6 +86,7 @@ class ConnectorSocket:
 
     def __init__(self, base: _ymq.ConnectorSocket) -> None:
         self._base = base
+        self._receiver = _AsyncReceiver(self._base.recv_message)
 
     @staticmethod
     def connect(
@@ -122,7 +154,7 @@ class ConnectorSocket:
         call_sync(self._base.send_message, timeout, message_payload)
 
     async def recv_message(self) -> _ymq.Message:
-        return await call_async(self._base.recv_message)
+        return await self._receiver.recv_message()
 
     def recv_message_sync(self, /, timeout: Optional[float] = None) -> _ymq.Message:
         return call_sync(self._base.recv_message, timeout)
