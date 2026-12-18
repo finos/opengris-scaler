@@ -1,7 +1,7 @@
-Baremetal Native Worker Manager
-===============================
+Native Worker Manager
+=====================
 
-The Baremetal Native worker manager spawns worker subprocesses on the local machine. It is the simplest way to run Scaler across multiple CPU cores and is the recommended starting point for most users.
+The native worker manager spawns worker subprocesses on the local machine. It is the simplest way to run Scaler across multiple CPU cores and is the recommended starting point for most users.
 
 The scheduler's scaling policy decides how many workers it runs. For a fixed pool, pair it with ``scaling=static``, which always asks for ``--max-task-concurrency`` workers.
 
@@ -18,9 +18,9 @@ The fastest way to get going is with ``SchedulerClusterCombo``, which starts a s
        return a + b
 
    if __name__ == "__main__":
-       cluster = SchedulerClusterCombo(address="tcp://127.0.0.1:8516", n_workers=4)
+       cluster = SchedulerClusterCombo(scheduler_address="tcp://127.0.0.1:8516", n_workers=4)
 
-       with Client(address="tcp://127.0.0.1:8516") as client:
+       with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
            future = client.submit(add, 2, 3)
            print(future.result())  # 5
 
@@ -55,7 +55,7 @@ Start the scheduler with ``scaling=static``, then start a worker manager, then s
 
 .. code-block:: bash
 
-   scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 --worker-manager-id wm-native --max-task-concurrency 4
+   scaler_worker_manager native tcp://127.0.0.1:8516 --worker-manager-id wm-native --max-task-concurrency 4
 
 **Terminal 4 — Client (save as** ``my_client.py`` **and run** ``python my_client.py`` **):**
 
@@ -66,7 +66,7 @@ Start the scheduler with ``scaling=static``, then start a worker manager, then s
    def add(a, b):
        return a + b
 
-   with Client(address="tcp://127.0.0.1:8516") as client:
+   with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
        future = client.submit(add, 2, 3)
        print(future.result())  # 5
 
@@ -90,11 +90,11 @@ With ``scaling=vanilla``, the scheduler's scaling policy starts and stops worker
        --policy-content "allocate=even_load; scaling=vanilla"
 
 
-**Terminal 3 — Baremetal Native Worker Manager:**
+**Terminal 3 — Native Worker Manager:**
 
 .. code-block:: bash
 
-   scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 \
+   scaler_worker_manager native tcp://127.0.0.1:8516 \
        --max-task-concurrency 4
 
 **Terminal 4 — Client (save as** ``my_client.py`` **and run** ``python my_client.py`` **):**
@@ -106,9 +106,8 @@ With ``scaling=vanilla``, the scheduler's scaling policy starts and stops worker
    def square(x):
        return x * x
 
-   with Client(address="tcp://127.0.0.1:8516") as client:
-       futures = client.map(square, range(100))
-       print([f.result() for f in futures])
+   with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
+       print(client.map(square, range(100)))
 
 Or use a TOML configuration file:
 
@@ -127,7 +126,7 @@ Or use a TOML configuration file:
    object_storage_address = "tcp://127.0.0.1:8517"
 
    [[worker_manager]]
-   type = "baremetal_native"
+   type = "native"
    scheduler_address = "tcp://127.0.0.1:8516"
    worker_manager_id = "NAT|default"
    max_task_concurrency = 4
@@ -169,14 +168,14 @@ Configuration Reference
 .. note::
    For a full list of shared parameters, see :doc:`common_parameters`.
 
-Baremetal Native Parameters
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Native Parameters
+~~~~~~~~~~~~~~~~~
 
 * ``scheduler_address`` (positional, required): Address of the scheduler (e.g., ``tcp://127.0.0.1:8516``).
 * ``--max-task-concurrency`` (``-mtc``): Maximum number of worker subprocesses. Set to ``-1`` for no limit (default: number of CPUs − 1).
-* ``--num-of-workers`` (``-n``): Alias for ``--max-task-concurrency``.
 * ``--preload``: Python module path to preload in each worker before it accepts tasks (e.g., ``my_package.preload``).
-* ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it tells the parent that it is gone and sends it no more heartbeats, lets its workers finish their running tasks, and exits. SIGINT stops it at once.
+* ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it tells the parent that it is gone and sends it no more heartbeats, lets its workers finish their running tasks, and exits. SIGINT, or a SIGTERM before it has reached the parent, stops it at once.
+  A container platform sends SIGTERM to the container's first process only: a shell script there must start this worker manager with ``exec``.
   An ECS, EC2 or OCI parent destroys the unit's resource as soon as it is told, which ends the running tasks: only an EKS parent leaves the pod to Kubernetes.
 * ``--ready-file``: Path of a file that holds the pid of the manager while it is in service. It lets a platform that hosts the manager, such as a Kubernetes pod, tell a retired manager from one in service. See `Ready File`_.
 

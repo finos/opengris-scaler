@@ -155,8 +155,8 @@ class EKSWorkerManagerConfig(ConfigClass):
                 options.append(field.name)
 
         worker_manager_config = self.worker_manager_config
-        if worker_manager_config.worker_scheduler_address is not None:
-            options.append("worker_scheduler_address")
+        if worker_manager_config.advertised_scheduler_address is not None:
+            options.append("advertised_scheduler_address")
         if worker_manager_config.object_storage_address is not None:
             options.append("object_storage_address")
         if worker_manager_config.drain_timeout_seconds != defaults.DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS:

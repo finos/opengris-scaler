@@ -13,7 +13,7 @@ Service Mapping (AWS -> OCI):
     - ECR repository         -> OCI Container Registry (OCIR) repository
     - CloudWatch Log Group   -> OCI Logging (log group managed automatically)
     - Compute Environment    -> N/A (OCI Container Instances are fully on-demand)
-    - Job Queue              -> N/A (the worker's ``base_concurrency`` limits concurrency)
+    - Job Queue              -> N/A (``max_concurrent_jobs`` limits concurrency)
 
 OCI Authentication:
     The provisioner uses the OCI Python SDK and reads credentials from the
@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PREFIX = "scaler-oci"
 DEFAULT_CONFIG_FILE = ".scaler_oci_config.json"
-DEFAULT_ENV_FILE = ".scaler_oci_hpc.env"
+DEFAULT_ENV_FILE = ".scaler_oci_job.env"
 
 OCI_TASK_PREFIX = "scaler-tasks"
 OCI_BUCKET_LIFECYCLE_DAYS = 7
@@ -63,7 +63,7 @@ class OCIInfrastructureProvisioner:
 
     Unlike the AWS Batch adapter, there is no equivalent of a Compute Environment
     or Job Queue - OCI Container Instances are created on-demand per task, and
-    the worker's ``base_concurrency`` limits concurrency.
+    ``max_concurrent_jobs`` limits concurrency.
     """
 
     def __init__(

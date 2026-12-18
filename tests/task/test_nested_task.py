@@ -17,7 +17,7 @@ class TestNestedTask(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.cluster = SchedulerClusterCombo(n_workers=N_WORKERS, event_loop="builtin")
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.scheduler_address
 
     @override
     def tearDown(self) -> None:
@@ -91,7 +91,7 @@ def nested_task_auto_address(value: int) -> int:
 def nested_task_explicit_address(scheduler_address: str, value: int) -> int:
     """Test function that creates a nested client with an explicit address."""
     # Client should honor the explicitly provided address even though running in worker context
-    client = Client(address=scheduler_address)
+    client = Client(scheduler_address=scheduler_address)
     try:
         result = client.submit(nested_task, value).result()
         return result

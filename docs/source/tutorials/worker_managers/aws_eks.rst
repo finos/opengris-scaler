@@ -2,7 +2,7 @@ AWS EKS Worker Manager
 ======================
 
 The EKS worker manager runs units as the pods of Kubernetes Deployments in an `Amazon EKS <https://aws.amazon.com/eks/>`_ cluster.
-Each pod runs a :doc:`baremetal_native` worker manager, which dials this one and starts the workers.
+Each pod runs a :doc:`native` worker manager, which dials this one and starts the workers.
 The Deployments hold the image, the resources and the start command: the worker manager only chooses how many pods each one runs.
 Its options are in :ref:`the commands reference <cmd-aws-eks>`.
 
@@ -61,7 +61,7 @@ The annotation names are options: ``capabilities_annotation``, ``workers_per_uni
 
 The container of the pod:
 
-* Runs ``scaler_worker_manager baremetal_native`` as its first process, from ``command`` as a list or with ``exec`` in a shell.
+* Runs ``scaler_worker_manager native`` as its first process, from ``command`` as a list or with ``exec`` in a shell.
   It then gets the SIGTERM that Kubernetes sends, and drains.
 * Passes ``--unit-id $(POD_NAME)``, with ``POD_NAME`` from the downward API: the worker manager finds the Deployment of a pod by its name.
 * Passes ``--parent-address``, the address of this worker manager's ``children_address`` as the pods reach it.
@@ -101,7 +101,7 @@ The container of the pod:
              image: <an image with opengris-scaler installed>
              command:
                - scaler_worker_manager
-               - baremetal_native
+               - native
                - tcp://<SCHEDULER_IP>:8516
                - --object-storage-address=tcp://<OBJECT_STORAGE_IP>:8517
                - --worker-manager-id=prod
@@ -124,7 +124,7 @@ The container of the pod:
                requests:
                  cpu: "4"
 
-The worker options, ``--worker-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds`` belong to this start command.
+The worker options, ``--advertised-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds`` belong to this start command.
 The EKS worker manager refuses them, except ``--heartbeat-interval-seconds``, ``--io-threads`` and ``--event-loop``, which it uses itself.
 
 The Worker Manager

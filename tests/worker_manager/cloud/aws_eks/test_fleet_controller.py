@@ -10,7 +10,7 @@ from scaler.config.constants import (
     NO_LIMIT,
     WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
     WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS,
-    WORKER_MANAGER_PARENT_RELINK_SECONDS,
+    WORKER_MANAGER_EKS_SILENT_UNIT_SECONDS,
 )
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.protocol.capnp import WorkerManagerCommand
@@ -18,6 +18,7 @@ from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.cloud.aws_eks.deployments import read_deployments
 from scaler.worker_manager.cloud.aws_eks.fleet_controller import EKSFleetController, UnitState
+from scaler.worker_manager.mixins import HelloAnswer
 from tests.utility.utility import logging_test_name
 from tests.worker_manager.cloud.aws_eks.fake_kubernetes import (
     WORKERS_PER_UNIT,
@@ -44,6 +45,8 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         return self.controller
 
     def _heartbeat(self, unit_id: str, assigned_tasks: int = 0) -> None:
+        """A hello, then a heartbeat, as a unit sends each heartbeat interval until it is admitted."""
+        self.controller.on_unit_hello(unit_id)
         self.controller.on_unit_heartbeat(unit_id, WORKERS_PER_UNIT, assigned_tasks)
 
     def _command(self, task_concurrency: int, capabilities: Optional[Dict[str, int]] = None) -> None:
@@ -79,8 +82,8 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         self._start()
         self._heartbeat(replica_pod("cpu", "aaaaa"), assigned_tasks=3)
         self._heartbeat(replica_pod("cpu", "bbbbb"))
-        self.assertTrue(self.controller.is_unit_serving(replica_pod("cpu", "aaaaa")))
-        self.assertTrue(self.controller.is_unit_serving(replica_pod("cpu", "bbbbb")))
+        self.assertTrue(self.controller.is_unit_active(replica_pod("cpu", "aaaaa")))
+        self.assertTrue(self.controller.is_unit_active(replica_pod("cpu", "bbbbb")))
 
         self._command(2 * WORKERS_PER_UNIT)
         await self._sync()
@@ -226,11 +229,33 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         serving, extra = replica_pod("cpu", "aaaaa"), replica_pod("cpu", "bbbbb")
         self._heartbeat(serving)
         self._heartbeat(extra)
-        self.assertTrue(self.controller.is_unit_waiting(extra), "it may be an extra pod of a rolling update")
+        self.assertEqual(self._state(extra), UnitState.waiting, "it may be an extra pod of a rolling update")
 
         await self._sync()
         self.assertEqual(self._state(extra), UnitState.leaving)
-        self.assertTrue(self.controller.is_unit_serving(serving))
+        self.assertTrue(self.controller.is_unit_active(serving))
+
+    async def test_a_hello_is_answered_by_the_unit_s_state(self) -> None:
+        """A unit with room is admitted, one without waits and gets no order, and one that leaves is refused."""
+        self.api.add_deployment("cpu", replicas=1)
+        self._start()
+        serving, extra = replica_pod("cpu", "aaaaa"), replica_pod("cpu", "bbbbb")
+        self.assertEqual(self.controller.on_unit_hello(serving), HelloAnswer.admit)
+        self.assertEqual(self.controller.on_unit_hello(extra), HelloAnswer.ask_again)
+        self.assertTrue(self.controller.is_unit_serving(extra), "it is not told to leave")
+        self.assertFalse(self.controller.is_unit_active(extra), "it gets no order")
+
+        await self._sync()
+        self.assertEqual(self.controller.on_unit_hello(extra), HelloAnswer.refuse)
+        self.assertFalse(self.controller.is_unit_serving(extra))
+
+    async def test_a_heartbeat_registers_no_unit(self) -> None:
+        """A unit says hello before its first heartbeat: an unknown one, such as a lost unit back, is told to leave."""
+        self.api.add_deployment("cpu", replicas=1)
+        self._start()
+        self.controller.on_unit_heartbeat(replica_pod("cpu", "aaaaa"), WORKERS_PER_UNIT, 0)
+        self.assertEqual(self.controller.get_connected_unit_ids(), [])
+        self.assertFalse(self.controller.is_unit_serving(replica_pod("cpu", "aaaaa")))
 
     async def test_an_extra_pod_of_a_rolling_update_serves(self) -> None:
         self.api.add_deployment("cpu", replicas=1)
@@ -238,14 +263,14 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         self._start()
         self._heartbeat(replica_pod("cpu", "aaaaa"))
         self._heartbeat(replica_pod("cpu", "bbbbb"))
-        self.assertTrue(self.controller.is_unit_serving(replica_pod("cpu", "bbbbb")))
+        self.assertTrue(self.controller.is_unit_active(replica_pod("cpu", "bbbbb")))
 
     async def test_a_unit_of_an_unknown_deployment_leaves_after_a_read(self) -> None:
         self.api.add_deployment("cpu", replicas=1)
         self._start()
         stranger = replica_pod("other", "aaaaa")
         self._heartbeat(stranger)
-        self.assertTrue(self.controller.is_unit_waiting(stranger))
+        self.assertEqual(self._state(stranger), UnitState.waiting)
 
         await self._sync()
         self.assertEqual(self._state(stranger), UnitState.leaving)
@@ -256,10 +281,10 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
         self._start()
         lost, replacement = replica_pod("cpu", "aaaaa"), replica_pod("cpu", "bbbbb")
         self._heartbeat(lost, assigned_tasks=2)
-        self._silence(lost, WORKER_MANAGER_PARENT_RELINK_SECONDS + 1)
+        self._silence(lost, WORKER_MANAGER_EKS_SILENT_UNIT_SECONDS + 1)
 
         self._heartbeat(replacement)
-        self.assertTrue(self.controller.is_unit_serving(replacement))
+        self.assertTrue(self.controller.is_unit_active(replacement))
         self.assertEqual(self._state(lost), UnitState.leaving)
         await self._sync()
         self.assertEqual(self.api.writes(), [], "the silent unit holds no pod")
@@ -328,7 +353,7 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
 
         unit = "cpu-00000-aaaaa"
         self._heartbeat(unit)
-        self.assertTrue(self.controller.is_unit_serving(unit))
+        self.assertTrue(self.controller.is_unit_active(unit))
         self._command(0)
         await self._sync()
         self.assertEqual(self._state(unit), UnitState.leaving)
@@ -396,7 +421,7 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
 
         self.api.fail_reads = True
         await self._sync()
-        self.assertTrue(self.controller.is_unit_waiting(new))
+        self.assertEqual(self._state(new), UnitState.waiting)
         self.assertIn("cpu", self.controller._deployments)
 
         self.api.fail_reads = False

@@ -13,7 +13,7 @@ After installing ``opengris-scaler``, the following CLI commands are available:
    * - :ref:`scaler_scheduler <cmd-scaler-scheduler>`
      - Start only the scheduler process (connects to an existing object storage server).
    * - :ref:`scaler_worker_manager <cmd-scaler-worker-manager>`
-     - Start one worker manager using a subcommand (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``, ``orb_aws_ec2``, ``aws_eks``).
+     - Start one worker manager using a subcommand (``native``, ``symphony``, ``aws_ecs``, ``aws_batch``, ``orb_aws_ec2``, ``aws_eks``).
    * - :ref:`scaler_object_storage_server <cmd-scaler-object-storage-server>`
      - Start only the object storage server.
    * - :ref:`scaler_top <cmd-scaler-top>`
@@ -46,14 +46,14 @@ All commands support either command line or ``--config <toml config>``/``-c <tom
      - ``[top]``
    * - ``scaler_gui``
      - ``[gui]``
-   * - ``scaler_worker_manager baremetal_native``
-     - ``[[worker_manager]]`` + ``type = "baremetal_native"``
+   * - ``scaler_worker_manager native``
+     - ``[[worker_manager]]`` + ``type = "native"``
    * - ``scaler_worker_manager symphony``
      - ``[[worker_manager]]`` + ``type = "symphony"``
-   * - ``scaler_worker_manager aws_raw_ecs``
-     - ``[[worker_manager]]`` + ``type = "aws_raw_ecs"``
-   * - ``scaler_worker_manager aws_hpc``
-     - ``[[worker_manager]]`` + ``type = "aws_hpc"``
+   * - ``scaler_worker_manager aws_ecs``
+     - ``[[worker_manager]]`` + ``type = "aws_ecs"``
+   * - ``scaler_worker_manager aws_batch``
+     - ``[[worker_manager]]`` + ``type = "aws_batch"``
    * - ``scaler_worker_manager orb_aws_ec2``
      - ``[[worker_manager]]`` + ``type = "orb_aws_ec2"``
    * - ``scaler_worker_manager aws_eks``
@@ -106,7 +106,7 @@ Scaler examples
             logging_level = "INFO"
 
             [[worker_manager]]
-            type = "baremetal_native"
+            type = "native"
             scheduler_address = "tcp://127.0.0.1:6378"
             worker_manager_id = "wm-native"
             max_task_concurrency = 8
@@ -114,7 +114,7 @@ Scaler examples
             io_threads = 2
 
             [[worker_manager]]
-            type = "aws_raw_ecs"
+            type = "aws_ecs"
             scheduler_address = "tcp://127.0.0.1:6378"
             object_storage_address = "tcp://127.0.0.1:6379"
             worker_manager_id = "wm-ecs"
@@ -125,7 +125,7 @@ Scaler examples
             aws_region = "us-east-1"
 
             [[worker_manager]]
-            type = "aws_hpc"
+            type = "aws_batch"
             scheduler_address = "tcp://127.0.0.1:6378"
             object_storage_address = "tcp://127.0.0.1:6379"
             worker_manager_id = "wm-batch"
@@ -171,7 +171,7 @@ A section can bind port 0, and the OS picks a free port at bind time.
 - Before starting a section, ``scaler`` replaces port 0 in its connecting addresses with the port the other section bound, and leaves the host as written.
 - Such an address cannot name ``0.0.0.0``, which means "every interface" only when binding: name ``127.0.0.1`` or another host.
 - ``scaler`` exits with an error, before starting any section, when such an address names ``0.0.0.0`` or no section in the file binds it.
-- An advertised address that names port 0 keeps its host and takes the port of the address it stands in for: ``advertised_object_storage_address`` takes the port of ``object_storage_address``, and ``worker_scheduler_address`` that of ``scheduler_address``.
+- An advertised address that names port 0 keeps its host and takes the port of the address it stands in for: ``advertised_object_storage_address`` takes the port of ``object_storage_address``, and ``advertised_scheduler_address`` that of ``scheduler_address``.
 
 .. code-block:: toml
 
@@ -183,7 +183,7 @@ A section can bind port 0, and the OS picks a free port at bind time.
     object_storage_address = "tcp://127.0.0.1:0"
 
     [[worker_manager]]
-    type = "baremetal_native"
+    type = "native"
     scheduler_address = "tcp://127.0.0.1:0"
     worker_manager_id = "wm-native"
     max_task_concurrency = 8
@@ -278,7 +278,7 @@ Scheduler arguments
      - No
      - ``60``
      - Worker heartbeat timeout.
-   * - ``-ls``, ``--load-balance-seconds``
+   * - ``-ls``, ``--load-balance-interval-seconds``
      - No
      - ``1``
      - Load-balance interval in seconds.
@@ -388,7 +388,7 @@ when a load balancer fronts the server.
     advertised_object_storage_address = "tcp://scaler.example.com:6379"
 
     [[worker_manager]]
-    type = "baremetal_native"
+    type = "native"
     object_storage_address = "tcp://scaler-object-storage:6379"
 
 Event loop selection
@@ -416,10 +416,10 @@ with a subcommand and then pass shared and worker-manager-specific options.
 
 Available subcommands:
 
-- ``baremetal_native``
+- ``native``
 - ``symphony``
-- ``aws_raw_ecs``
-- ``aws_hpc``
+- ``aws_ecs``
+- ``aws_batch``
 - ``orb_aws_ec2``
 - ``aws_eks``
 
@@ -442,7 +442,7 @@ Arguments (shared by all subcommands)
      - Yes
      - -
      - Scheduler address that the worker manager process connects to.
-   * - ``-wsa``, ``--worker-scheduler-address``
+   * - ``-asa``, ``--advertised-scheduler-address``
      - No
      - Same as ``scheduler_address``
      - Scheduler address advertised to spawned workers; use this when workers need a different/public endpoint. On port 0, workers dial the port of ``scheduler_address``.
@@ -470,24 +470,19 @@ Arguments (shared by all subcommands)
      - No
      - ``600``
      - Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it.
-       Also how long the worker manager keeps its units without a message from its parent before it drains them and exits.
    * - ``-usts``, ``--unit-startup-timeout-seconds``
      - No
      - ``600``
-     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: seconds a unit may take to send its first heartbeat before the worker manager counts it as lost.
-   * - ``--liveness-file``
-     - No
-     - ``None``
-     - File the worker manager touches every heartbeat interval, for a liveness probe: a file that stops changing means the worker manager hangs. See :doc:`worker_managers/common_parameters`.
+     - Only for ``orb_aws_ec2``, ``aws_ecs``, ``oci_instance``: seconds a unit may take to send its first heartbeat before the worker manager counts it as lost.
    * - ``-ca``, ``--children-address``
-     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``, ``aws_eks``
+     - Only for ``orb_aws_ec2``, ``aws_ecs``, ``oci_instance``, ``aws_eks``
      - ``127.0.0.1`` on port 0
      - Address the worker manager binds for its units to dial. Must be reachable from provisioned resources.
        On port 0, the units dial the port the OS picked.
    * - ``-aca``, ``--advertised-children-address``
      - No
      - ``--children-address``
-     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: address the units dial, when they reach the worker
+     - Only for ``orb_aws_ec2``, ``aws_ecs``, ``oci_instance``: address the units dial, when they reach the worker
        manager through NAT (e.g. an EC2 public IP). On port 0, the units dial the port ``--children-address`` bound.
    * - ``-pwc``, ``--per-worker-capabilities``
      - No
@@ -557,8 +552,8 @@ Workers can run initialization logic before processing tasks via ``--preload``.
 
 .. code-block:: bash
 
-    scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 --worker-manager-id wm-preload --preload "mypackage.init:setup"
-    scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 --worker-manager-id wm-preload --preload "mypackage.init:configure('production', debug=False)"
+    scaler_worker_manager native tcp://127.0.0.1:6378 --worker-manager-id wm-preload --preload "mypackage.init:setup"
+    scaler_worker_manager native tcp://127.0.0.1:6378 --worker-manager-id wm-preload --preload "mypackage.init:configure('production', debug=False)"
 
 Death timeout
 ^^^^^^^^^^^^^
@@ -567,16 +562,16 @@ Death timeout
 
 .. code-block:: bash
 
-    scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 --worker-manager-id wm-native --max-task-concurrency 10 -dts 300
+    scaler_worker_manager native tcp://127.0.0.1:6378 --worker-manager-id wm-native --max-task-concurrency 10 -dts 300
 
-Subcommand: ``baremetal_native``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Subcommand: ``native``
+~~~~~~~~~~~~~~~~~~~~~~
 
 Local-process worker manager: runs as many worker processes as the scheduler asks for.
 
 .. code-block:: bash
 
-    scaler_worker_manager baremetal_native [options] <scheduler_address>
+    scaler_worker_manager native [options] <scheduler_address>
 
 .. tabs::
 
@@ -585,7 +580,7 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
         .. code-block:: toml
 
             [[worker_manager]]
-            type = "baremetal_native"
+            type = "native"
             scheduler_address = "tcp://127.0.0.1:6378"
             worker_manager_id = "wm-native"
             max_task_concurrency = 8
@@ -600,7 +595,7 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
 
         .. code-block:: bash
 
-            scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 \
+            scaler_worker_manager native tcp://127.0.0.1:6378 \
                 --worker-manager-id wm-native \
                 --max-task-concurrency 8
 
@@ -611,14 +606,10 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
      - Required
      - Default
      - Description
-   * - ``--worker-type``
+   * - ``--worker-id-prefix``
      - No
      - ``NAT``
-     - Worker ID prefix override.
-   * - ``-n``, ``--num-of-workers``
-     - No
-     - -
-     - Backward-compatible alias for ``--max-task-concurrency``.
+     - Prefix of the IDs of the workers this manager starts.
    * - ``-pa``, ``--parent-address``
      - No
      - ``None``
@@ -631,7 +622,7 @@ Local-process worker manager: runs as many worker processes as the scheduler ask
    * - ``--ready-file``
      - No
      - ``None``
-     - Path of a file that holds the manager's pid while it is in service. See :doc:`worker_managers/baremetal_native`.
+     - Path of a file that holds the manager's pid while it is in service. See :doc:`worker_managers/native`.
 
 Subcommand: ``symphony``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -680,14 +671,14 @@ IBM Spectrum Symphony worker manager.
      - -
      - Symphony service name to use for submitted workers.
 
-Subcommand: ``aws_raw_ecs``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Subcommand: ``aws_ecs``
+~~~~~~~~~~~~~~~~~~~~~~~
 
 AWS ECS (Fargate) worker manager.
 
 .. code-block:: bash
 
-    scaler_worker_manager aws_raw_ecs [options] <scheduler_address>
+    scaler_worker_manager aws_ecs [options] <scheduler_address>
 
 .. tabs::
 
@@ -696,7 +687,7 @@ AWS ECS (Fargate) worker manager.
         .. code-block:: toml
 
             [[worker_manager]]
-            type = "aws_raw_ecs"
+            type = "aws_ecs"
             scheduler_address = "tcp://127.0.0.1:6378"
             object_storage_address = "tcp://127.0.0.1:6379"
             worker_manager_id = "wm-ecs"
@@ -719,7 +710,7 @@ AWS ECS (Fargate) worker manager.
 
         .. code-block:: bash
 
-            scaler_worker_manager aws_raw_ecs tcp://127.0.0.1:6378 \
+            scaler_worker_manager aws_ecs tcp://127.0.0.1:6378 \
                 --object-storage-address tcp://127.0.0.1:6379 \
                 --worker-manager-id wm-ecs \
                 --ecs-subnets subnet-0abc123,subnet-0def456 \
@@ -776,19 +767,19 @@ AWS ECS (Fargate) worker manager.
      - No
      - ``4``
      - ECS vCPU count.
-   * - ``--ecs-task-memory``
+   * - ``--ecs-task-memory-gb``
      - No
      - ``30``
      - ECS task memory in GB.
 
-Subcommand: ``aws_hpc``
-~~~~~~~~~~~~~~~~~~~~~~~
+Subcommand: ``aws_batch``
+~~~~~~~~~~~~~~~~~~~~~~~~~
 
 AWS Batch worker manager.
 
 .. code-block:: bash
 
-    scaler_worker_manager aws_hpc [options] <scheduler_address>
+    scaler_worker_manager aws_batch [options] <scheduler_address>
 
 .. tabs::
 
@@ -797,7 +788,7 @@ AWS Batch worker manager.
         .. code-block:: toml
 
             [[worker_manager]]
-            type = "aws_hpc"
+            type = "aws_batch"
             scheduler_address = "tcp://127.0.0.1:6378"
             object_storage_address = "tcp://127.0.0.1:6379"
             worker_manager_id = "wm-batch"
@@ -816,7 +807,7 @@ AWS Batch worker manager.
 
         .. code-block:: bash
 
-            scaler_worker_manager aws_hpc tcp://127.0.0.1:6378 \
+            scaler_worker_manager aws_batch tcp://127.0.0.1:6378 \
                 --object-storage-address tcp://127.0.0.1:6379 \
                 --worker-manager-id wm-batch \
                 --job-queue scaler-job-queue \
@@ -843,10 +834,6 @@ AWS Batch worker manager.
      - Yes
      - -
      - S3 bucket used for task data.
-   * - ``-b``, ``--backend``
-     - No
-     - ``batch``
-     - AWS HPC backend type.
    * - ``-n``, ``--name``
      - No
      - ``None``
@@ -863,10 +850,10 @@ AWS Batch worker manager.
      - No
      - ``100``
      - Maximum concurrently running AWS Batch jobs.
-   * - ``--job-timeout-minutes``
+   * - ``--job-timeout-seconds``
      - No
-     - ``60``
-     - Timeout for each submitted job.
+     - ``3600``
+     - Timeout for each submitted job, in seconds. At least ``60``, the minimum AWS Batch accepts.
 
 Subcommand: ``orb_aws_ec2``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1057,7 +1044,7 @@ EKS worker manager: runs each unit as a pod of a Deployment in an EKS cluster. S
      - ``NO_PROXY``
      - Comma-separated hosts that bypass ``--https-proxy``.
 
-The worker options, such as ``--worker-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds``, are refused: the start command of the pods takes them.
+The worker options, such as ``--advertised-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds``, are refused: the start command of the pods takes them.
 Only ``--heartbeat-interval-seconds``, ``--io-threads`` and ``--event-loop`` are taken, as the EKS worker manager uses them itself.
 
 
@@ -1136,7 +1123,7 @@ Top examples
 
             [top]
             monitor_address = "tcp://127.0.0.1:6380"
-            timeout = 5
+            timeout_seconds = 5
 
         Run command:
 
@@ -1148,7 +1135,7 @@ Top examples
 
         .. code-block:: bash
 
-            scaler_top tcp://127.0.0.1:6380 --timeout 5
+            scaler_top tcp://127.0.0.1:6380 --timeout-seconds 5
 
 Top arguments
 ~~~~~~~~~~~~~
@@ -1164,7 +1151,7 @@ Top arguments
      - Yes
      - -
      - Scheduler monitor address to subscribe to.
-   * - ``-t``, ``--timeout``
+   * - ``-t``, ``--timeout-seconds``
      - No
      - ``5``
      - Subscriber timeout in seconds.
@@ -1185,8 +1172,8 @@ scaler_gui
 
     scaler_gui [options] <monitor_address>
 
-UI examples
-~~~~~~~~~~~
+Web GUI examples
+~~~~~~~~~~~~~~~~
 
 .. tabs::
 
@@ -1211,8 +1198,8 @@ UI examples
 
             scaler_gui tcp://127.0.0.1:6380 --gui-address 127.0.0.1:50001
 
-UI arguments
-~~~~~~~~~~~~
+Web GUI arguments
+~~~~~~~~~~~~~~~~~
 
 .. list-table::
    :header-rows: 1

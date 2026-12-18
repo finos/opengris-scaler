@@ -14,6 +14,12 @@ What the example does:
 
 Use ``disconnect`` when you want to close one client without stopping the scheduler.
 
+What happens to the tasks:
+
+* ``clear()`` and ``disconnect()`` cancel every task that has not ended, and delete every result that was not read.
+* ``disconnect()`` waits at most 10 seconds until these tasks have stopped. The scheduler cancels the ones that take longer.
+* A script that ends without ``disconnect()`` disconnects its clients when it exits.
+
 Shutdown behavior
 -----------------
 

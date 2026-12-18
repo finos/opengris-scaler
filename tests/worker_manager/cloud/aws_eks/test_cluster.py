@@ -338,7 +338,7 @@ class TestEKSWorkerManager(unittest.TestCase):
     ) -> Dict[str, Any]:
         command = [
             "scaler_worker_manager",
-            "baremetal_native",
+            "native",
             f"tcp://{HOST_FROM_PODS}:{self.scheduler_port}",
             "--worker-manager-id",
             manager_id,

@@ -19,6 +19,7 @@ class _TaskState(enum.Enum):
     WAITING = enum.auto()  # received, never started
     RUNNING = enum.auto()  # on the current processor
     SUSPENDED = enum.auto()  # paused on its own processor for a higher-priority task
+    ENDING = enum.auto()  # off its processor, its result not yet reported
 
 
 @dataclasses.dataclass
@@ -112,7 +113,7 @@ class _TaskTable:
                 return self._waiting_task_ids
             case _TaskState.SUSPENDED:
                 return self._suspended_task_ids
-            case _TaskState.RUNNING:
+            case _TaskState.RUNNING | _TaskState.ENDING:
                 return None
 
 
@@ -148,8 +149,8 @@ class VanillaTaskManager(Looper, TaskManager):
             await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.cancelNotFound)
             return
 
-        if entry.state != _TaskState.WAITING and not task_cancel.flags.force:
-            # a task on a processor, running or suspended, is cancelled only by force
+        if entry.state == _TaskState.ENDING or (entry.state != _TaskState.WAITING and not task_cancel.flags.force):
+            # an ending task's result is on its way; a task on a processor, running or suspended, needs force
             await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.cancelFailed)
             return
 
@@ -160,8 +161,13 @@ class VanillaTaskManager(Looper, TaskManager):
         await self.__send_cancel_confirm(task_id, TaskCancelConfirmType.canceled)
         self.__notify_if_drained()
 
+    def on_task_ending(self, task_id: TaskID) -> None:
+        entry = self._tasks.get(task_id)
+        assert entry is not None, f"ending a task this worker does not hold: {task_id!r}"
+        self._tasks.set_state(entry, _TaskState.ENDING)
+
     async def on_task_result(self, result: TaskResult) -> None:
-        # A task can finish while it is being suspended, so the entry is running or suspended.
+        # A task off the current processor, finished or dead, is set ENDING first: the entry is running or ending.
         entry = self._tasks.get(result.taskId)
         assert entry is not None, f"result for a task this worker does not hold: {result.taskId!r}"
         self._tasks.remove(entry)
@@ -191,6 +197,9 @@ class VanillaTaskManager(Looper, TaskManager):
         await self._processor_manager.wait_until_can_accept_task()
 
         entry = await self._tasks.wait_for_next()
+        if not self._processor_manager.can_accept_task():
+            return  # the idle processor died, so the next call of the routine waits for the one that replaces it
+
         resume = entry.state == _TaskState.SUSPENDED
         self._tasks.set_state(entry, _TaskState.RUNNING)
 

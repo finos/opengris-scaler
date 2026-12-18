@@ -5,7 +5,7 @@ import logging
 import math
 import time
 import urllib.parse
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, assert_never
 
 from typing_extensions import override
 
@@ -15,8 +15,8 @@ from scaler.config.constants import (
     WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
     WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS,
     WORKER_MANAGER_EKS_RETRY_SECONDS,
+    WORKER_MANAGER_EKS_SILENT_UNIT_SECONDS,
     WORKER_MANAGER_EKS_SYNC_INTERVAL_SECONDS,
-    WORKER_MANAGER_PARENT_RELINK_SECONDS,
 )
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
@@ -29,7 +29,7 @@ from scaler.worker_manager.cloud.aws_eks.deployments import (
 )
 from scaler.worker_manager.cloud.aws_eks.kubernetes_api import KubernetesAPI, KubernetesAPIError
 from scaler.worker_manager.desired_concurrency import serves
-from scaler.worker_manager.mixins import FleetController, FleetStatus
+from scaler.worker_manager.mixins import FleetController, FleetStatus, HelloAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ HTTP_NOT_FOUND = 404
 
 
 class UnitState(enum.Enum):
-    waiting = enum.auto()  # dialed, and waits for a read that has room for it or that knows its Deployment
+    waiting = enum.auto()  # said hello, and waits for a read that has room for it or that knows its Deployment
     serving = enum.auto()
     leaving = enum.auto()  # told to drain and exit, and never serves again
 
@@ -48,7 +48,7 @@ class Unit:
     unit_id: str  # the name of the unit's pod
     deployment_name: str
     state: UnitState
-    first_heartbeat: float  # time.monotonic()
+    dialed_at: float  # time.monotonic() of its first hello
     last_heartbeat: float  # time.monotonic()
     task_concurrency: int = 0  # the workers per unit of its Deployment when it last got an order
     active_task_concurrency: int = 0
@@ -135,22 +135,37 @@ class EKSFleetController(FleetController):
             self._raise_target(self._deployments[name], units)
 
     @override
-    def on_unit_heartbeat(self, unit_id: str, active_task_concurrency: int, assigned_tasks: int) -> None:
-        now = time.monotonic()
+    def on_unit_hello(self, unit_id: str) -> HelloAnswer:
+        """A pod that says hello is a unit of the Deployment its name names: it is admitted once it has room."""
         unit = self._units.get(unit_id)
         if unit is None:
-            unit = Unit(
-                unit_id, deployment_of_unit(unit_id), UnitState.waiting, first_heartbeat=now, last_heartbeat=now
-            )
+            now = time.monotonic()
+            unit = Unit(unit_id, deployment_of_unit(unit_id), UnitState.waiting, dialed_at=now, last_heartbeat=now)
             self._units[unit_id] = unit
             self._lost_unit_ids.discard(unit_id)
             logger.info(f"unit {unit_id!r} of Deployment {unit.deployment_name!r} dialed")
-
-        unit.last_heartbeat = now
-        unit.active_task_concurrency = active_task_concurrency
-        unit.assigned_tasks = assigned_tasks
         if unit.state == UnitState.waiting:
             self._order_units()
+
+        match unit.state:
+            case UnitState.waiting:
+                return HelloAnswer.ask_again
+            case UnitState.serving:
+                return HelloAnswer.admit
+            case UnitState.leaving:
+                return HelloAnswer.refuse
+            case _:
+                assert_never(unit.state)
+
+    @override
+    def on_unit_heartbeat(self, unit_id: str, active_task_concurrency: int, assigned_tasks: int) -> None:
+        unit = self._units.get(unit_id)
+        if unit is None:
+            return  # only a hello registers a unit: one that comes back after it was lost is told to leave
+
+        unit.last_heartbeat = time.monotonic()
+        unit.active_task_concurrency = active_task_concurrency
+        unit.assigned_tasks = assigned_tasks
 
     @override
     def on_unit_disconnect(self, unit_id: str) -> None:
@@ -164,12 +179,12 @@ class EKSFleetController(FleetController):
     @override
     def is_unit_serving(self, unit_id: str) -> bool:
         unit = self._units.get(unit_id)
-        return unit is not None and unit.state == UnitState.serving
+        return unit is not None and unit.state in (UnitState.waiting, UnitState.serving)
 
     @override
-    def is_unit_waiting(self, unit_id: str) -> bool:
+    def is_unit_active(self, unit_id: str) -> bool:
         unit = self._units.get(unit_id)
-        return unit is not None and unit.state == UnitState.waiting
+        return unit is not None and unit.state == UnitState.serving
 
     @override
     def get_unit_task_concurrency(self, unit_id: str) -> int:
@@ -339,7 +354,7 @@ class EKSFleetController(FleetController):
         for unit in self._units_in(UnitState.waiting):
             if self._shutting_down:
                 unit.state = UnitState.leaving
-            elif unit.deployment_name not in self._deployments and self._read_at > unit.first_heartbeat:
+            elif unit.deployment_name not in self._deployments and self._read_at > unit.dialed_at:
                 logger.warning(
                     f"unit {unit.unit_id!r} leaves: no Deployment named {unit.deployment_name!r} has the annotation "
                     f"{self._config.deployment_annotation}. Its pod must pass its own name as --unit-id"
@@ -366,7 +381,7 @@ class EKSFleetController(FleetController):
                 self._is_silent(unit, now),  # it has likely lost its pod, which Kubernetes replaced
                 -unit.assigned_tasks,
                 unit.state != UnitState.serving,
-                unit.first_heartbeat,
+                unit.dialed_at,
             )
         )
         room = self._get_target(deployment) + max(0, deployment.pods - deployment.replicas)
@@ -378,7 +393,7 @@ class EKSFleetController(FleetController):
                 unit.state = UnitState.serving
 
         for unit in candidates[room:]:
-            if unit.state == UnitState.waiting and self._read_at <= unit.first_heartbeat:
+            if unit.state == UnitState.waiting and self._read_at <= unit.dialed_at:
                 continue
 
             logger.info(f"unit {unit.unit_id!r} leaves, with {unit.assigned_tasks} assigned task(s)")
@@ -565,8 +580,7 @@ class EKSFleetController(FleetController):
 
     @staticmethod
     def _is_silent(unit: Unit, now: float) -> bool:
-        """The unit's link carried nothing for as long as a unit waits before it dials again."""
-        return now - unit.last_heartbeat > WORKER_MANAGER_PARENT_RELINK_SECONDS
+        return now - unit.last_heartbeat > WORKER_MANAGER_EKS_SILENT_UNIT_SECONDS
 
     def _units_of(self, deployment_name: str) -> List[Unit]:
         return [unit for unit in self._units.values() if unit.deployment_name == deployment_name]

@@ -74,10 +74,8 @@ Step 4: Submit Tasks
    def compute(x):
        return x ** 2
 
-   with Client(address="tcp://<SCHEDULER_IP>:8516") as client:
-       futures = client.map(compute, range(50))
-       results = [f.result() for f in futures]
-       print(results)
+   with Client(scheduler_address="tcp://<SCHEDULER_IP>:8516") as client:
+       print(client.map(compute, range(50)))
 
 How It Works
 ------------
