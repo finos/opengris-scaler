@@ -39,5 +39,12 @@ constexpr std::chrono::seconds shutdownLingerTimeout {5};
 // lag is millisecond-scale in practice, single-digit seconds even under heavy load.
 constexpr std::chrono::seconds disconnectedIdentityTTL {60};
 
+// How long a BinderSocket keeps queueing sends for a peer whose connection aborted (e.g. ECONNRESET), waiting for
+// it to reconnect. A peer that has not reconnected by then is treated as gone, like one that disconnected
+// gracefully: its queued and later sends fail with ConnectorSocketClosedByRemoteEnd. A ConnectorSocket gives up
+// reconnecting after about a minute of backoff with the default retry settings; the window leaves room for slower
+// connection attempts.
+constexpr std::chrono::seconds abortedIdentityGracePeriod {300};
+
 }  // namespace ymq
 }  // namespace scaler
