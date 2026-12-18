@@ -27,14 +27,14 @@ How It Works
   A Job counts until a read shows it complete, up to 60 seconds later.
 * The worker manager reads the Deployments again when the scheduler sends a command and the last read is older than 60 seconds, and before it changes a Deployment.
   A failed read keeps the last one, and is tried again 10 seconds later.
-* A restarted worker manager keeps the running pods: they dial it again, and run their tasks meanwhile.
-  It then sheds the pods that the demand does not need, after ``scale_down_cooldown_seconds``.
-* A pod drains its workers once it has heard nothing from the worker manager for its own ``--unit-timeout-seconds``.
+* A pod drains its workers as soon as its worker manager exits, or once it has heard nothing from it for its own ``--unit-timeout-seconds``.
   In job mode the pod then exits, and frees its node.
   In replica mode its container restarts and waits: the replica count stays until a worker manager runs again.
+  The next worker manager keeps the pods that dial it, and sheds those that the demand does not need after ``scale_down_cooldown_seconds``.
 * A pod that sends no heartbeat for ``unit_timeout_seconds`` is deleted, and its Deployment, or its Job, starts another.
   It gets 30 seconds to stop, not its ``terminationGracePeriodSeconds``: a pod that hangs cannot drain.
-* When the scheduler shuts down, every pod drains and exits, every Deployment that the worker manager scales goes to 0 replicas, and the worker manager exits.
+* When the scheduler shuts down or exits, every pod drains and exits, every Deployment that the worker manager scales goes to 0 replicas, and the worker manager exits.
+  A scheduler that answers no heartbeat for ``unit_timeout_seconds``, such as one that hangs, ends the fleet the same way.
 * A Deployment that loses the annotation, or that the worker manager refuses, keeps its replicas: the worker manager no longer scales it.
 
 The Deployments
@@ -172,7 +172,7 @@ The Worker Manager
   The last pod may go past the cap, as with the other worker managers.
   When every Deployment has ``scaler/max-units``, the worker manager tells the scheduler the smaller of this cap and the workers of all the capped pods.
 * The worker manager can run in the cluster, as a Deployment of 1 replica behind the Service the pods dial, ``scaler-worker-manager`` in the example above.
-* A SIGTERM stops the worker manager alone: its pods keep their tasks for their own ``--unit-timeout-seconds``, and dial the next worker manager.
+* A SIGTERM stops the worker manager alone: the replica counts stay, its pods drain, and in replica mode they dial the next worker manager.
 
 Permissions
 -----------

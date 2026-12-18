@@ -250,10 +250,10 @@ class EKSFleetController(FleetController):
 
     @override
     async def terminate(self) -> None:
-        """Touch nothing: the pods keep running, and the units wait for the next run of this worker manager."""
+        """Touch nothing: the pods drain when the link closes, and in replica mode wait for the next run."""
         if self._sync_task is not None:
             self._sync_task.cancel()
-        logger.info(f"leaving {len(self._units)} unit(s) to the next run of this worker manager")
+        logger.info(f"leaving {len(self._units)} unit(s) and the replica counts as they are")
 
     def _route(self, requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest]) -> Dict[str, int]:
         """The task concurrency asked of each Deployment.

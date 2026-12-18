@@ -60,7 +60,7 @@ READY_FILE = "/tmp/scaler-ready"
 POD_NAME_FIELD = {"fieldPath": "metadata.name"}
 MAX_TASK_CONCURRENCY = 8
 
-# How long the restart test keeps the worker manager down: its units keep serving meanwhile.
+# How long the restart test keeps the worker manager down: its pods drain meanwhile, and Kubernetes keeps them.
 MANAGER_DOWN_SECONDS = 10
 # The capability scaling policy asks for a worker per 5 tasks: 6 tasks ask for 2.
 TASKS_FOR_TWO_WORKERS = 6
@@ -669,29 +669,29 @@ class TestEKSWorkerManager(unittest.TestCase):
         self.assertEqual([self.replicas(name) for name in ("capa", "capb")], [0, 0])
         self.assertIsNone(manager.poll())
 
-    def test_a_restarted_scheduler_keeps_the_pods_and_a_hung_one_ends_the_fleet(self) -> None:
-        """The pods serve the next scheduler, and drain once a scheduler hangs for the unit timeout.
+    def test_a_scheduler_that_exits_or_hangs_ends_the_fleet(self) -> None:
+        """The worker manager ends the fleet at once when the scheduler exits, and after its unit timeout when it hangs.
 
         The drain of a task that hangs ends after the pod's --drain-timeout-seconds.
         """
         self.create_deployments(pod_options=["--drain-timeout-seconds", str(DRAIN_TIMEOUT_SECONDS)])
-        manager = self.start_manager(600, "--unit-timeout-seconds", str(FAULT_UNIT_TIMEOUT_SECONDS))
+        manager = self.start_manager(600)
         _run_tasks(self.scheduler_address, {"capB": 2}, 1, self.recorder.port)
-        pods = self.running_pod_names()
 
         self.schedulers[0].kill()
         self.schedulers[0].wait()
-        self.start_scheduler()
-        hosts = _run_tasks(self.scheduler_address, {"capB": 2}, 1, self.recorder.port)
-        self.assertLessEqual(set(hosts.values()), set(pods), "the pods serve the next scheduler")
-        self.assertEqual(self.running_pod_names(), pods, "no pod was replaced")
+        self.assertEqual(manager.wait(UNITS_TIMEOUT_SECONDS), 0, "the worker manager drained its pods and exited")
+        self.assertEqual([self.replicas(name) for name in ("capa", "capb")], [0, 0])
+        self.assertIn("the parent closed the link, draining the fleet", self.manager_log(1))
 
+        self.start_scheduler()
+        manager = self.start_manager(600, "--unit-timeout-seconds", str(FAULT_UNIT_TIMEOUT_SECONDS))
         self.start_held_client("capB", "held")
         _wait_for(lambda: "held" in self.recorder.runs(), UNITS_TIMEOUT_SECONDS, "the task to run on a pod")
         self.pause(self.schedulers[1])
         self.assertEqual(manager.wait(UNITS_TIMEOUT_SECONDS), 0, "the worker manager drained its pods and exited")
         self.assertEqual([self.replicas(name) for name in ("capa", "capb")], [0, 0])
-        self.assertIn(f"nothing from the parent for {FAULT_UNIT_TIMEOUT_SECONDS}s", self.manager_log(1))
+        self.assertIn("no heartbeat echo from the parent, draining the fleet", self.manager_log(2))
 
     def test_the_pods_of_a_hung_worker_manager_drain_and_the_next_one_sheds_them(self) -> None:
         """The pods of a worker manager that hangs drain after their unit timeout.
