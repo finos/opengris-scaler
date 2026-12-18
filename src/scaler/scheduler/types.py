@@ -3,6 +3,8 @@ from typing import FrozenSet, Mapping
 
 from scaler.utility.identifiers import WorkerManagerID
 
+Capset = FrozenSet[str]  # the capability names a task requires or a manager offers
+
 
 @dataclasses.dataclass(frozen=True)
 class WorkerManagerInfo:
@@ -21,6 +23,6 @@ class ClusterState:
     n_tasks: int
     n_workers: int
     n_draining_workers: int
-    n_tasks_by_capset: Mapping[FrozenSet[str], int] = dataclasses.field(default_factory=dict)
-    capset_representatives: Mapping[FrozenSet[str], Mapping[str, int]] = dataclasses.field(default_factory=dict)
+    n_tasks_by_capset: Mapping[Capset, int] = dataclasses.field(default_factory=dict)
+    capset_representatives: Mapping[Capset, Mapping[str, int]] = dataclasses.field(default_factory=dict)
     managers: Mapping[WorkerManagerID, WorkerManagerInfo] = dataclasses.field(default_factory=dict)

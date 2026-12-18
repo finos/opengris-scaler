@@ -3,17 +3,19 @@ from typing import Dict, List, Optional
 
 from typing_extensions import override
 
+from scaler.config.constants import SCALING_POLICY_INCREMENTAL_LOWER_RATIO, SCALING_POLICY_INCREMENTAL_UPPER_RATIO
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
+from scaler.scheduler.policies.scaling.estimators.incremental_ratio import IncrementalRatioEstimator
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.vanilla import (
     VanillaScalingPolicy,
     clamp_to_bounds,
     floor_held_worker_count,
-    ratio_target,
+    target_from_demand,
 )
 from scaler.scheduler.policies.utility import create_scaling_policy
-from scaler.scheduler.types import WorkerManagerInfo
+from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 
@@ -115,6 +117,13 @@ class TestVanillaScalingPolicy(unittest.TestCase):
                 )
 
                 self.assertEqual(request.taskConcurrency, 6)
+
+    def test_tasks_with_capabilities_do_not_ask_for_generic_workers(self) -> None:
+        """A generic worker cannot run a task that needs a capability, so such a task asks for no worker."""
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {"gpu": -1})}
+        request = self._single_request(tasks, {}, WorkerManagerID(b"mgr"), [])
+
+        self.assertEqual(request.taskConcurrency, 0)
 
 
 class TestRatioTarget(unittest.TestCase):
@@ -356,3 +365,12 @@ def _create_worker_manager_info(
         worker_count=worker_count,
         capabilities=capabilities or {},
     )
+
+
+def ratio_target(current: int, task_count: int, worker_count: int, floor_held: int) -> int:
+    """The count the task-to-worker ratio asks of a manager that holds `current` workers, before its bounds."""
+    estimator = IncrementalRatioEstimator(
+        lower_task_ratio=SCALING_POLICY_INCREMENTAL_LOWER_RATIO, upper_task_ratio=SCALING_POLICY_INCREMENTAL_UPPER_RATIO
+    )
+    estimator.update(ClusterState(n_tasks=task_count, n_workers=worker_count, n_draining_workers=0))
+    return target_from_demand(current, worker_count, estimator.estimate(), floor_held)
