@@ -189,6 +189,8 @@ class Task(BaseMessage):
     class Argument(CapnpStruct):
         type: Any
         data: bytes
+        keyword: str
+        shared: bool
 
         class ArgumentType(IntEnum):
             task = 0

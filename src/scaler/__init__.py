@@ -2,6 +2,16 @@ import logging
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from scaler.utility.exceptions import (
+    ClientQuitError,
+    DeserializeObjectError,
+    DisconnectedError,
+    MissingObjectError,
+    ProcessorDiedError,
+    SchedulerError,
+    TaskExceptionNotSerializableError,
+)
+
 from .about import __version__
 
 if TYPE_CHECKING:
@@ -18,7 +28,21 @@ if TYPE_CHECKING:
 # replace this with real handlers via `setup_logger`.
 logging.getLogger("scaler").addHandler(logging.NullHandler())
 
-__all__ = ["__version__", "Client", "ScalerFuture", "Serializer", "SchedulerClusterCombo", "Scheduler"]
+__all__ = [
+    "__version__",
+    "Client",
+    "ClientQuitError",
+    "DeserializeObjectError",
+    "DisconnectedError",
+    "MissingObjectError",
+    "ProcessorDiedError",
+    "ScalerFuture",
+    "Scheduler",
+    "SchedulerClusterCombo",
+    "SchedulerError",
+    "Serializer",
+    "TaskExceptionNotSerializableError",
+]
 
 
 def _browser_unsupported_stub(name: str, reason: str) -> Any:
@@ -45,7 +69,7 @@ def _browser_unsupported_stub(name: str, reason: str) -> Any:
     return _BrowserUnsupported
 
 
-def __getattr__(name: str) -> Any:
+def _import_on_first_use(name: str) -> Any:
     if name in {"Client", "ScalerFuture"}:
         module = import_module(".client.client", __name__)
         return getattr(module, name)
@@ -77,3 +101,7 @@ def __getattr__(name: str) -> Any:
         return getattr(module, name)
 
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:  # a type checker would accept every name
+    __getattr__ = _import_on_first_use

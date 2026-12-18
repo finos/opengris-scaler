@@ -90,7 +90,6 @@ class TestResume(unittest.IsolatedAsyncioTestCase):
         suspended_holder = self.__holder(ProcessorID(b"suspended"), task=MagicMock(taskId=task_id))
         manager._current_holder = idle_holder
         manager._suspended_holders_by_task_id = {task_id: suspended_holder}
-        await manager._can_accept_task_lock.acquire()
 
         result = TaskResult(taskId=task_id, resultType=TaskResultType.success, metadata=b"", results=[])
 

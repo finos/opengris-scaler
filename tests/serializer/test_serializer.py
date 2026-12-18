@@ -57,7 +57,7 @@ class TestSerializer(unittest.TestCase):
         logging_test_name(self)
         self._workers = 3
         self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
-        self.address = self.cluster.get_address()
+        self.address = self.cluster.scheduler_address
 
     @override
     def tearDown(self) -> None:

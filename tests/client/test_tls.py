@@ -26,12 +26,12 @@ class TestClientTLS(unittest.TestCase):
 
         self.combo = SchedulerClusterCombo(
             n_workers=1,
-            address="tls://127.0.0.1:0",
+            scheduler_address="tls://127.0.0.1:0",
             object_storage_address="tls://127.0.0.1:0",
             event_loop="builtin",
             security_config=SecurityConfig(tls_cert=_CERT_CHAIN, tls_key=_PRIVATE_KEY),
         )
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
 
     @override
     def tearDown(self) -> None:

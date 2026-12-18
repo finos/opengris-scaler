@@ -58,7 +58,7 @@ The scheduler's endpoint alone exports the whole cluster: relaying is on by defa
     otlp_endpoint = "http://collector:4318"
 
     [[worker_manager]]
-    type = "baremetal_native"
+    type = "native"
     scheduler_address = "tcp://127.0.0.1:6378"
     worker_manager_id = "wm-native"
     # no endpoint of its own, and telemetry_relay defaults to true: it relays up to the scheduler
@@ -68,7 +68,7 @@ A worker manager that reaches the collector exports directly, with its workers, 
 .. code-block:: toml
 
     [[worker_manager]]
-    type = "baremetal_native"
+    type = "native"
     scheduler_address = "tcp://10.0.0.5:6378"
     worker_manager_id = "wm-rack-2"
     otlp_endpoint = "http://10.0.0.9:4318"
@@ -90,7 +90,7 @@ A worker manager whose telemetry must not leave it turns relaying off, and with 
 .. code-block:: toml
 
     [[worker_manager]]
-    type = "baremetal_native"
+    type = "native"
     scheduler_address = "tcp://127.0.0.1:6378"
     worker_manager_id = "wm-quiet"
     telemetry_relay = false
@@ -100,7 +100,7 @@ The same, from the command line:
 .. code-block:: bash
 
     scaler_scheduler tcp://127.0.0.1:6378 --object-storage-address tcp://127.0.0.1:6379 --otlp-endpoint http://collector:4318
-    scaler_worker_manager baremetal_native tcp://127.0.0.1:6378 --worker-manager-id wm-quiet --telemetry-relay false
+    scaler_worker_manager native tcp://127.0.0.1:6378 --worker-manager-id wm-quiet --telemetry-relay false
 
 Relay
 -----

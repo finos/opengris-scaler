@@ -1,12 +1,13 @@
+import atexit
 import dataclasses
 import functools
 import logging
 import sys
-import threading
+import warnings
+import weakref
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from inspect import signature
 from types import TracebackType
 from typing import Any, Callable, Dict, Generator, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
@@ -17,19 +18,19 @@ from opentelemetry.trace import Span, SpanKind
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.future import ScalerFuture
-from scaler.client.object_buffer import ObjectBuffer
+from scaler.client.object_buffer import ObjectBuffer, ObjectCache
 from scaler.client.object_reference import ObjectReference
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.client.serializer.mixins import Serializer
 from scaler.config.common.security import SecurityConfig
+from scaler.config.constants import CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS
 from scaler.config.defaults import DEFAULT_CLIENT_TIMEOUT_SECONDS, DEFAULT_HEARTBEAT_INTERVAL_SECONDS
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
-from scaler.io.ymq import YMQException
-from scaler.protocol.capnp import BaseMessage, ClientDisconnect, ClientShutdownResponse, GraphTask, Task
+from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
 from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
-from scaler.utility.exceptions import ClientQuitException, MissingObjects
+from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
@@ -78,11 +79,22 @@ class _CallNode:
                 raise TypeError(f"argument `{arg}` must be a string and the string has to be in the graph")
 
 
+_clients: "weakref.WeakSet[Client]" = weakref.WeakSet()
+
+
+@atexit.register
+def _disconnect_clients() -> None:
+    """For a script that ends without `disconnect()`: the agents' threads have stopped once `__del__()` runs."""
+    for client in list(_clients):
+        client.disconnect()
+
+
 class Client:
     def __init__(
         self,
-        address: Optional[str] = None,
-        profiling: bool = False,
+        scheduler_address: Optional[str] = None,
+        *,
+        profiling: Optional[bool] = None,
         timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         serializer: Serializer = DefaultSerializer(),
@@ -91,16 +103,18 @@ class Client:
         security_config: Optional[SecurityConfig] = None,
         capabilities: Optional[Dict[str, int]] = None,
         baggage: Optional[Mapping[str, Any]] = None,
+        address: Optional[str] = None,
     ) -> None:
         """
         The Scaler Client used to send tasks to a scheduler.
 
-        :param address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
+        :param scheduler_address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
                        when running inside a worker context.
-        :type address: Optional[str]
-        :param profiling: If True, the returned futures will have the `task_duration()` property enabled.
-        :type profiling: bool
-        :param timeout_seconds: Seconds until heartbeat times out
+        :type scheduler_address: Optional[str]
+        :param profiling: Deprecated, has no effect: every task is profiled, see `ScalerFuture.profiling_info()`.
+        :type profiling: Optional[bool]
+        :param timeout_seconds: Seconds without an answer from the scheduler, also while connecting to it.
+                                After them, the client's futures and calls raise `DisconnectedError`.
         :type timeout_seconds: int
         :param heartbeat_interval_seconds: Frequency of heartbeat to scheduler in seconds
         :type heartbeat_interval_seconds: int
@@ -119,10 +133,20 @@ class Client:
                         span of those tasks carries it as attributes, as strings. `baggage()` adds baggage for a block
                         of submits.
         :type baggage: Optional[Mapping[str, Any]]
+        :param address: Deprecated name of `scheduler_address`.
+        :type address: Optional[str]
         """
+        if address is not None:
+            if scheduler_address is not None:
+                raise TypeError("pass scheduler_address or its deprecated name address, not both")
+            warnings.warn("Client(address=...) is deprecated, use scheduler_address=...", DeprecationWarning, 2)
+            scheduler_address = address
+
+        if profiling is not None:
+            warnings.warn("Client(profiling=...) is deprecated: every task is profiled", DeprecationWarning, 2)
+
         self.__initialize__(
-            address,
-            profiling,
+            scheduler_address,
             timeout_seconds,
             heartbeat_interval_seconds,
             serializer,
@@ -135,8 +159,7 @@ class Client:
 
     def __initialize__(
         self,
-        address: Optional[str],
-        profiling: bool,
+        scheduler_address: Optional[str],
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer = DefaultSerializer(),
@@ -154,7 +177,6 @@ class Client:
 
         self._serializer = serializer
 
-        self._profiling = profiling
         self._stream_output = stream_output
         self._identity = ClientID.generate_client_id()
         self._security_config = security_config
@@ -162,12 +184,10 @@ class Client:
 
         self._backend: NetworkBackend = get_network_backend_from_env()
 
-        self._scheduler_address = self.__resolve_scheduler_address(address)
-        object_storage_address = self.__resolve_object_storage_address(address, object_storage_address)
+        self._scheduler_address = self.__resolve_scheduler_address(scheduler_address)
+        object_storage_address = self.__resolve_object_storage_address(scheduler_address, object_storage_address)
         self._timeout_seconds = timeout_seconds
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
-
-        self._stop_event = threading.Event()
 
         self._future_manager = ClientFutureManager(self._serializer)
         self._bridge = create_default_bridge(
@@ -175,7 +195,6 @@ class Client:
             scheduler_address=self._scheduler_address,
             network_backend=self._backend,
             future_manager=self._future_manager,
-            stop_event=self._stop_event,
             timeout_seconds=self._timeout_seconds,
             heartbeat_interval_seconds=self._heartbeat_interval_seconds,
             serializer=self._serializer,
@@ -184,16 +203,18 @@ class Client:
         )
         self._bridge.start()
 
-        self._connector_agent = self._bridge.connector
-
         # The object storage server is accessed by the client agent, on its event loop.
-        self._object_buffer = ObjectBuffer(self._identity, self._serializer, self._connector_agent, self._bridge)
+        self._object_buffer = ObjectBuffer(self._identity, self._serializer, self._bridge.connector, self._bridge)
         self._future_factory = functools.partial(
             ScalerFuture,
             serializer=self._serializer,
-            connector_agent=self._connector_agent,
+            connector_agent=self._bridge.connector,
             object_buffer=self._object_buffer,
+            bridge=self._bridge,
         )
+
+        self._connector_agent = self._bridge.connector  # last, as it makes `disconnect()` wait for the agent
+        _clients.add(self)
 
     @property
     def identity(self) -> ClientID:
@@ -239,8 +260,7 @@ class Client:
         """
 
         return {
-            "address": repr(self._scheduler_address),
-            "profiling": self._profiling,
+            "scheduler_address": repr(self._scheduler_address),
             "stream_output": self._stream_output,
             "timeout_seconds": self._timeout_seconds,
             "heartbeat_interval_seconds": self._heartbeat_interval_seconds,
@@ -251,8 +271,7 @@ class Client:
     def __setstate__(self, state: Dict[str, Any]) -> None:
         # TODO: fix copy the serializer
         self.__initialize__(
-            address=state["address"],
-            profiling=state["profiling"],
+            scheduler_address=state["scheduler_address"],
             stream_output=state["stream_output"],
             timeout_seconds=state["timeout_seconds"],
             heartbeat_interval_seconds=state["heartbeat_interval_seconds"],
@@ -281,7 +300,7 @@ class Client:
         finally:
             _block_baggage.reset(token)
 
-    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> ScalerFuture:
+    def submit(self, fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future.
 
@@ -299,12 +318,12 @@ class Client:
 
     def submit_verbose(
         self,
-        fn: Callable[..., Any],
+        fn: Callable[..., _T],
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
+        *,
         capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
-    ) -> ScalerFuture:
+    ) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future. Possibly route the task to
         specific workers.
@@ -313,39 +332,31 @@ class Client:
         :type fn: Callable
         :param args: positional arguments will be passed to function
         :param kwargs: keyword arguments will be passed to function
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize this task's argument objects instead of reusing a cached snapshot,
-                            and refresh the cache. Because identical content uploads once, the re-serialized bytes are
-                            re-uploaded only if the content actually changed, so this is cheap when nothing changed. Use
-                            this after mutating an argument in place. Defaults to False, where a reused object is
-                            serialized and uploaded once.
-        :type reserialize: bool
         :return: future of the submitted task
         :rtype: ScalerFuture
         """
 
         self.__assert_client_not_stopped()
 
-        function_object_id = self._object_buffer.buffer_send_function(fn).object_id
-        all_args = Client.__convert_kwargs_to_args(fn, args, kwargs)
-
-        task, future = self.__submit(
-            function_object_id, all_args, delayed=True, capabilities=capabilities, reserialize=reserialize
+        call_cache: Dict[int, ObjectCache] = {}
+        function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
+        task, future = self.__build_task(
+            function_object_id, args, kwargs, call_cache, delayed=True, capabilities=capabilities
         )
 
         self._object_buffer.commit_send_objects()
+
+        # after the upload: if Ctrl-C ends that, the task is never sent, and nobody would confirm its cancel
+        self._future_manager.add_future(future)
         assert self._connector_agent is not None
         self._connector_agent.send(task)
         return future
 
     def map(
-        self,
-        fn: Callable[..., _T],
-        *iterables: Iterable[Any],
-        capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
+        self, fn: Callable[..., _T], *iterables: Iterable[Any], capabilities: Optional[Dict[str, int]] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterables, collecting the results in a list.
@@ -362,29 +373,19 @@ class Client:
         :type fn: Callable[..., _T]
         :param iterables: one or more iterables, each providing one argument to the function
         :type iterables: Iterable[Any]
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize the argument objects instead of reusing a cached snapshot, and refresh
-                            the cache. Because identical content uploads once, the re-serialized bytes are re-uploaded
-                            only if the content actually changed, so this is cheap when nothing changed. Use this after
-                            mutating an argument in place. Defaults to False, where a reused object is serialized and
-                            uploaded once.
-        :type reserialize: bool
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
         if len(iterables) == 0:
             raise TypeError("map() requires at least one iterable")
 
-        return self.starmap(fn, zip(*iterables), capabilities=capabilities, reserialize=reserialize)
+        return self.starmap(fn, zip(*iterables), capabilities=capabilities)
 
     def starmap(
-        self,
-        fn: Callable[..., _T],
-        iterable: Iterable[Iterable[Any]],
-        capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
+        self, fn: Callable[..., _T], iterable: Iterable[Iterable[Any]], *, capabilities: Optional[Dict[str, int]] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterable, where each item is an iterable of arguments to unpack.
@@ -401,15 +402,9 @@ class Client:
         :type fn: Callable[..., _T]
         :param iterable: iterable of argument iterables to unpack and pass to the function
         :type iterable: Iterable[Iterable[Any]]
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize the argument objects instead of reusing a cached snapshot, and refresh
-                            the cache. Because identical content uploads once, the re-serialized bytes are re-uploaded
-                            only if the content actually changed, so this is cheap when nothing changed. Use this after
-                            mutating an argument in place. Defaults to False, where a reused object is serialized and
-                            uploaded once.
-        :type reserialize: bool
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
@@ -417,38 +412,36 @@ class Client:
 
         self.__assert_client_not_stopped()
 
-        function_object_id = self._object_buffer.buffer_send_function(fn).object_id
-        tasks, futures = zip(
-            *[
-                self.__submit(
-                    function_object_id, args, delayed=False, capabilities=capabilities, reserialize=reserialize
-                )
-                for args in iterable_list
-            ]
-        )
+        call_cache: Dict[int, ObjectCache] = {}
+        function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
+        submissions = [
+            self.__build_task(function_object_id, args, {}, call_cache, delayed=False, capabilities=capabilities)
+            for args in iterable_list
+        ]
 
         self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
-        for task in tasks:
+        for task, future in submissions:
+            self._future_manager.add_future(future)
             self._connector_agent.send(task)
 
         try:
-            results = [fut.result() for fut in futures]
-        except Exception as e:
-            logger.exception(f"Error occured during scaler client.starmap:\n{e}")
-            self.disconnect()
-            raise e
-
-        return results
+            return [future.result() for _, future in submissions]
+        except BaseException:
+            # As Executor.map() does: nobody can read the other results anymore. Nobody needs the scheduler's answers.
+            for _, future in reversed(submissions):  # a worker that stops a task starts its next one
+                with suppress(TimeoutError):
+                    future.cancel(timeout=0)
+            raise
 
     def get(
         self,
         graph: Mapping[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
-        keys: List[str],
+        keys: Iterable[str],
+        *,
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
-        reserialize: bool = False,
-    ) -> Dict[str, Union[Any, ScalerFuture]]:
+    ) -> Dict[str, Any]:
         """
         .. code-block:: python
            :linenos:
@@ -463,19 +456,13 @@ class Client:
         :param graph: dictionary presentation of task graphs
         :type graph: Mapping[str, Union[Any, Tuple[Union[Callable, str], ...]]]
         :param keys: list of keys want to get results from computed graph
-        :type keys: List[str]
+        :type keys: Iterable[str]
         :param block: if True, it will directly return a dictionary that maps from keys to results
         :return: dictionary of mapping keys to futures, or map to results if block=True is specified
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 2, "memory": 1_000_000_000}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
                              If None, uses the client's capabilities.
         :type capabilities: Optional[Dict[str, int]]
-        :param reserialize: If True, re-serialize the graph's data nodes instead of reusing a cached snapshot, and
-                            refresh the cache. Because identical content uploads once, the re-serialized bytes are
-                            re-uploaded only if the content actually changed, so this is cheap when nothing changed. Use
-                            this after mutating a data node in place. Defaults to False, where a reused object is
-                            serialized and uploaded once.
-        :type reserialize: bool
-        :rtype: Dict[ScalerFuture]
+        :rtype: Dict[str, Any]
         """
 
         self.__assert_client_not_stopped()
@@ -483,14 +470,18 @@ class Client:
         if capabilities is None:
             capabilities = self._capabilities
 
+        keys = list(keys)
         graph = cull_graph(graph, keys)
 
-        node_name_to_argument, call_graph = self.__split_data_and_graph(graph, reserialize=reserialize)
+        call_cache: Dict[int, ObjectCache] = {}
+        node_name_to_argument, call_graph = self.__split_data_and_graph(graph, call_cache)
         self.__check_graph(node_name_to_argument, call_graph, keys)
 
         graph_task, graph_span, compute_futures, finished_futures = self.__construct_graph(
-            node_name_to_argument, call_graph, keys, block, capabilities
+            node_name_to_argument, call_graph, keys, call_cache, block, capabilities
         )
+
+        self._object_buffer.commit_send_objects()
 
         # future needs to be added first to avoid having task completes too early
         self._future_manager.add_future(
@@ -511,7 +502,6 @@ class Client:
         for future in compute_futures.values():
             self._future_manager.add_future(future)
 
-        self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
         self._connector_agent.send(graph_task)
 
@@ -527,14 +517,7 @@ class Client:
             # just return futures
             return futures
 
-        try:
-            results = {k: v.result() for k, v in futures.items()}
-        except Exception as e:
-            logger.exception(f"error happened when do scaler client.get:\n{e}")
-            self.disconnect()
-            raise e
-
-        return results
+        return {key: future.result() for key, future in futures.items()}
 
     def send_object(self, obj: Any, name: Optional[str] = None) -> ObjectReference:
         """
@@ -551,9 +534,7 @@ class Client:
 
         self.__assert_client_not_stopped()
 
-        # dedup=False: send_object() returns to the user before the next commit,
-        # so a kept dedup entry could serve a later submit() a stale snapshot.
-        cache = self._object_buffer.buffer_send_object(obj, name, reserialize=False, dedup=False)
+        cache = self._object_buffer.buffer_send_object(obj, name, {})
         return ObjectReference(cache.object_name, len(cache.object_payload), cache.object_id)
 
     def clear(self) -> None:
@@ -575,48 +556,34 @@ class Client:
 
         # Handle case where the object exists but __initialize__ never ran (e.g. built by __new__
         # during a failed unpickling), so none of the attributes below exist yet.
-        if not hasattr(self, "_stop_event"):
+        if not hasattr(self, "_connector_agent"):
             return
 
-        # Initialization was interrupted before the connector was created (e.g. Ctrl-C while waiting
-        # for an unreachable scheduler); there is nothing to disconnect. The agent, if it was
-        # started, is a daemon thread that stops on its own.
+        # Initialization did not finish, such as on Ctrl-C: nothing to disconnect, and the agent thread is a daemon.
         if self._connector_agent is None:
             return
 
-        if self._stop_event.is_set():
+        assert self._bridge is not None
+        if not self._bridge.is_alive():
             self.__destroy()
             return
 
         logger.info(f"ScalerClient: disconnect from {self._scheduler_address!r}")
 
-        self._future_manager.cancel_all_futures()
-
         try:
+            self._future_manager.cancel_all_futures(CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS)
+        finally:  # also on Ctrl-C, as the scheduler then cancels the rest
             self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
-        except YMQException:
-            # Race: between the _stop_event.is_set() check above and this send, the agent
-            # thread can observe the scheduler going away, exit __get_loops, and destroy its
-            # internal binder. The send then fails with ConnectorSocketClosedByRemoteEnd. The
-            # agent has already torn itself down, so just fall through to __destroy().
-            pass
-
-        self.__destroy()
+            self.__destroy()
 
     def __receive_shutdown_response(self) -> None:
         assert self._connector_agent is not None
-        message: Optional[BaseMessage] = None
-        try:
-            while not isinstance(message, ClientShutdownResponse):
-                message = self._connector_agent.receive()
-        except YMQException:
-            # The scheduler may close its end of the socket immediately after raising
-            # ClientShutdownException, before YMQ has flushed the ClientShutdownResponse on the wire.
-            # The client agent then sees the remote-end close and tears down its connectors, which
-            # surfaces here as a YMQException. Treat this as a successful shutdown -- the scheduler
-            # acknowledged the request before quitting.
+        message = self._connector_agent.receive()
+        if message is None:
+            # The agent lost the scheduler first: it may quit before YMQ has flushed the response on the wire.
             return
 
+        assert isinstance(message, ClientShutdownResponse)
         if not message.accepted:
             raise ValueError("Scheduler is in protected mode. Can't shutdown")
 
@@ -634,7 +601,7 @@ class Client:
 
         logger.info(f"ScalerClient: request shutdown for {self._scheduler_address!r}")
 
-        self._future_manager.cancel_all_futures()
+        self._future_manager.cancel_all_futures(CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS)
 
         self._connector_agent.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.shutdown))
         try:
@@ -642,30 +609,33 @@ class Client:
         finally:
             self.__destroy()
 
-    def __submit(
+    def __build_task(
         self,
         function_object_id: ObjectID,
         args: Tuple[Any, ...],
+        kwargs: Dict[str, Any],
+        call_cache: Dict[int, ObjectCache],
         delayed: bool,
         capabilities: Optional[Dict[str, int]],
-        reserialize: bool,
-    ) -> Tuple[Task, ScalerFuture]:
+    ) -> Tuple[Task, ScalerFuture[Any]]:
         task_id = TaskID.generate_task_id()
 
         if capabilities is None:
             capabilities = self._capabilities
 
-        function_args: List[Union[ObjectID, TaskID]] = []
-        for arg in args:
-            if isinstance(arg, ObjectReference):
-                if not self._object_buffer.is_valid_object_id(arg.object_id):
-                    raise MissingObjects(f"unknown object: {arg.object_id!r}.")
+        function_args: List[Task.Argument] = []
+        for keyword, arg in [*(("", arg) for arg in args), *kwargs.items()]:
+            if not isinstance(keyword, str):
+                raise TypeError("keywords must be strings")  # as a call with **kwargs raises
 
-                function_args.append(arg.object_id)
-            else:
-                function_args.append(
-                    self._object_buffer.buffer_send_object(arg, None, reserialize=reserialize, dedup=True).object_id
+            function_args.append(
+                Task.Argument(
+                    type=Task.Argument.ArgumentType.objectID,
+                    data=self.__get_object_id(arg, None, call_cache),
+                    keyword=keyword,
+                    shared=Client.__is_shared(arg),
                 )
+            )
 
         task_flags_bytes = self.__get_task_flags().serialize()
 
@@ -676,48 +646,33 @@ class Client:
             source=self._identity,
             metadata=task_flags_bytes,
             funcObjectId=function_object_id,
-            functionArgs=[
-                Task.Argument(type=Task.Argument.ArgumentType.objectID, data=argument) for argument in function_args
-            ],
+            functionArgs=function_args,
             capabilities=dict_to_capabilities(capabilities),
             **trace_context_field(span_context),
         )
 
-        future = self._future_factory(task=task, is_delayed=delayed, group_task_id=None, span=span)
-        self._future_manager.add_future(future)
-        return task, future
+        # the caller registers the future, once every task of the call is built
+        return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None, span=span)
+
+    def __get_object_id(self, arg: Any, name: Optional[str], call_cache: Dict[int, ObjectCache]) -> ObjectID:
+        """Buffers the argument for the next upload, unless it refers to an object that the client has sent already."""
+        if not isinstance(arg, ObjectReference):
+            return self._object_buffer.buffer_send_object(arg, name, call_cache).object_id
+
+        if not self._object_buffer.is_valid_object_id(arg.object_id):
+            raise MissingObjectError(f"unknown object: {arg.object_id!r}.")
+
+        return arg.object_id
 
     @staticmethod
-    def __convert_kwargs_to_args(
-        fn: Callable[..., Any], args: Tuple[Any, ...], kwargs: Dict[str, Any]
-    ) -> Tuple[Any, ...]:
-        all_params = [p for p in signature(fn).parameters.values()]
-
-        params = [p for p in all_params if p.kind in {p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD}]
-
-        if len(args) >= len(params):
-            return args
-
-        number_of_required = len([p for p in params if p.default is p.empty])
-
-        args_list = list(args)
-        kwargs = kwargs.copy()
-        kwargs.update({p.name: p.default for p in all_params if p.kind == p.KEYWORD_ONLY if p.default != p.empty})
-
-        for p in params[len(args_list) : number_of_required]:
-            try:
-                args_list.append(kwargs.pop(p.name))
-            except KeyError:
-                missing = tuple(p.name for p in params[len(args_list) : number_of_required])
-                raise TypeError(f"{fn} missing {len(missing)} arguments: {missing}")
-
-        for p in params[len(args_list) :]:
-            args_list.append(kwargs.pop(p.name, p.default))
-
-        return tuple(args_list)
+    def __is_shared(arg: Any) -> bool:
+        """Whether the tasks of a processor share the argument, where each gets its own copy otherwise."""
+        return isinstance(arg, (ObjectReference, Client))  # a client connects again for every copy
 
     def __split_data_and_graph(
-        self, graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]], reserialize: bool
+        self,
+        graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
+        call_cache: Dict[int, ObjectCache],
     ) -> Tuple[Dict[str, Tuple[ObjectID, Any]], Dict[str, _CallNode]]:
         call_graph = {}
         node_name_to_argument: Dict[str, Tuple[ObjectID, Any]] = dict()
@@ -727,14 +682,7 @@ class Client:
                 call_graph[node_name] = _CallNode(func=node[0], args=node[1:])  # type: ignore[arg-type]
                 continue
 
-            if isinstance(node, ObjectReference):
-                object_id = node.object_id
-            else:
-                object_id = self._object_buffer.buffer_send_object(
-                    node, name=node_name, reserialize=reserialize, dedup=True
-                ).object_id
-
-            node_name_to_argument[node_name] = (object_id, node)
+            node_name_to_argument[node_name] = (self.__get_object_id(node, node_name, call_cache), node)
 
         return node_name_to_argument, call_graph
 
@@ -767,9 +715,10 @@ class Client:
         node_name_to_arguments: Dict[str, Tuple[ObjectID, Any]],
         call_graph: Dict[str, _CallNode],
         keys: List[str],
+        call_cache: Dict[int, ObjectCache],
         block: bool,
         capabilities: Dict[str, int],
-    ) -> Tuple[GraphTask, Span, Dict[str, ScalerFuture], Dict[str, ScalerFuture]]:
+    ) -> Tuple[GraphTask, Span, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
         graph_task_id = TaskID.generate_task_id()
 
         node_name_to_task_id = {node_name: TaskID.generate_task_id() for node_name in call_graph.keys()}
@@ -781,36 +730,29 @@ class Client:
 
         for node_name, node in call_graph.items():
             task_id = node_name_to_task_id[node_name]
-            function_cache = self._object_buffer.buffer_send_function(node.func)
+            function_cache = self._object_buffer.buffer_send_function(node.func, call_cache)
 
-            arguments: List[Union[TaskID, ObjectID]] = []
+            arguments: List[Task.Argument] = []
             for arg in node.args:
-                assert arg in call_graph or arg in node_name_to_arguments
-
                 if arg in call_graph:
-                    arguments.append(TaskID(node_name_to_task_id[arg]))
-                elif arg in node_name_to_arguments:
-                    argument, _ = node_name_to_arguments[arg]
-                    arguments.append(argument)
-                else:
-                    raise ValueError("Not possible")
+                    arguments.append(
+                        Task.Argument(type=Task.Argument.ArgumentType.task, data=node_name_to_task_id[arg])
+                    )
+                    continue
+
+                object_id, data = node_name_to_arguments[arg]
+                arguments.append(
+                    Task.Argument(
+                        type=Task.Argument.ArgumentType.objectID, data=object_id, shared=Client.__is_shared(data)
+                    )
+                )
 
             task_id_to_tasks[task_id] = Task(
                 taskId=task_id,
                 source=self._identity,
                 metadata=task_flags_bytes,
                 funcObjectId=function_cache.object_id,
-                functionArgs=[
-                    Task.Argument(
-                        type=(
-                            Task.Argument.ArgumentType.task
-                            if isinstance(argument, TaskID)
-                            else Task.Argument.ArgumentType.objectID
-                        ),
-                        data=argument,
-                    )
-                    for argument in arguments
-                ],
+                functionArgs=arguments,
                 capabilities=dict_to_capabilities(capabilities),
                 **trace_context_field(graph_context),
             )
@@ -833,7 +775,7 @@ class Client:
 
             elif key in node_name_to_arguments:
                 argument, data = node_name_to_arguments[key]
-                future: ScalerFuture = self._future_factory(
+                future: ScalerFuture[Any] = self._future_factory(
                     task=Task(
                         taskId=TaskID.generate_task_id(),
                         source=self._identity,
@@ -891,11 +833,12 @@ class Client:
         else:
             task_priority = 0
 
-        return TaskFlags(profiling=self._profiling, priority=task_priority, stream_output=self._stream_output)
+        return TaskFlags(priority=task_priority, stream_output=self._stream_output)
 
     def __assert_client_not_stopped(self) -> None:
-        if self._stop_event.is_set():
-            raise ClientQuitException("client is already stopped.")
+        end = self._future_manager.get_end()
+        if end is not None:
+            raise end
 
     def __destroy(self) -> None:
         if self._bridge is not None and not sys.is_finalizing():
@@ -937,11 +880,11 @@ class Client:
 
         return capabilities_to_dict(current_task.capabilities)
 
-    def __resolve_scheduler_address(self, address: Optional[str]) -> AddressConfig:
+    def __resolve_scheduler_address(self, scheduler_address: Optional[str]) -> AddressConfig:
         """Resolve the scheduler address based on the provided address and worker context."""
         # Provided address always takes precedence
-        if address is not None:
-            return AddressConfig.from_string(address)
+        if scheduler_address is not None:
+            return AddressConfig.from_string(scheduler_address)
 
         # No address provided, check if we're running inside a worker context
         current_processor = Processor.get_current_processor() if Processor is not None else None

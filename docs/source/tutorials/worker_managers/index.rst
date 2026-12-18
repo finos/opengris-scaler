@@ -24,8 +24,8 @@ Configure the scheduler with a scaling policy, then start a worker manager:
     # Terminal 2 — Scheduler
     scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 -pc "allocate=even_load; scaling=vanilla"
 
-    # Terminal 3 — Worker Manager (e.g., Baremetal Native)
-    scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 --max-task-concurrency 8
+    # Terminal 3 — Worker Manager (e.g., Native)
+    scaler_worker_manager native tcp://127.0.0.1:8516 --max-task-concurrency 8
 
 The vanilla policy automatically scales workers up and down based on the task-to-worker ratio. For available policies and their parameters, see :doc:`../policy_engine`.
 
@@ -45,15 +45,15 @@ Worker Managers Overview
      - Dynamically provisions workers on AWS EC2 instances using the ORB system.
      - Dynamic (scheduler-driven)
      - AWS EC2
-   * - :doc:`AWS HPC Batch <aws_hpc_batch>`
+   * - :doc:`AWS Batch <aws_batch>`
      - Runs each task as an AWS Batch job on managed EC2 compute.
      - Concurrency-limited
      - AWS Batch + S3
-   * - :doc:`AWS Raw ECS <aws_raw_ecs>`
+   * - :doc:`AWS ECS <aws_ecs>`
      - Provisions full Scaler worker processes as Fargate tasks.
      - Dynamic (scheduler-driven)
      - AWS ECS Fargate
-   * - :doc:`Baremetal Native <baremetal_native>`
+   * - :doc:`Native <native>`
      - Spawns workers as local subprocesses. The simplest worker manager and the recommended starting point.
      - Dynamic (scheduler-driven)
      - Local machine
@@ -61,11 +61,11 @@ Worker Managers Overview
      - Offloads tasks to IBM Spectrum Symphony via the SOAM API.
      - Concurrency-limited
      - IBM Symphony
-   * - :doc:`OCI Raw <oci_raw>`
+   * - :doc:`OCI Instance <oci_instance>`
      - Provisions full Scaler worker processes as OCI Container Instances.
      - Dynamic (scheduler-driven)
      - OCI Container Instances
-   * - :doc:`OCI HPC <oci_hpc>`
+   * - :doc:`OCI Job <oci_job>`
      - Runs each task as a dedicated OCI Container Instance job.
      - Concurrency-limited
      - OCI Container Instances + Object Storage
@@ -84,10 +84,10 @@ The :ref:`scaler <cmd-scaler>` command boots the full stack from a single TOML c
     :hidden:
 
     orb_aws_ec2/index
-    aws_hpc_batch
-    aws_raw_ecs
-    baremetal_native
+    aws_batch
+    aws_ecs
+    native
     symphony
-    oci_raw
-    oci_hpc
+    oci_instance
+    oci_job
     common_parameters

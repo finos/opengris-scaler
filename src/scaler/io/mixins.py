@@ -19,9 +19,6 @@ class ConnectorRemoteType(Enum):
     # Connector connects to a binder
     Binder = "binder"
 
-    # Connector connects to another connector
-    Connector = "connector"
-
 
 class NetworkBackend(metaclass=abc.ABCMeta):
     @abc.abstractmethod
@@ -30,7 +27,7 @@ class NetworkBackend(metaclass=abc.ABCMeta):
 
     @staticmethod
     @abc.abstractmethod
-    def create_internal_address(name: str, same_process: bool) -> AddressConfig:
+    def create_internal_address(name: str) -> AddressConfig:
         raise NotImplementedError()
 
     @abc.abstractmethod
@@ -125,10 +122,6 @@ class AsyncConnector(Looper, metaclass=abc.ABCMeta):
     async def connect(
         self, address: AddressConfig, remote_type: ConnectorRemoteType, security_config: Optional[SecurityConfig] = None
     ) -> None:
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod

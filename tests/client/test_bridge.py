@@ -1,5 +1,4 @@
-"""Tests for the ``_InProcessAsyncConnector`` / ``_InProcessSyncConnector`` pair
-and ``InProcessAgentBridge``.
+"""Tests for the pairs of connectors between a client and its agent, and for ``InProcessAgentBridge``.
 
 The tests exercise only the bridge primitives, not a full ClientAgent, and
 patch ``scaler.client.agent.bridge._run_sync`` so the sync half of the
@@ -7,10 +6,13 @@ connector pair can be driven from plain CPython (no JSPI required).
 """
 
 import asyncio
+import concurrent.futures
+import gc
+import queue
 import threading
 import unittest
 from types import ModuleType
-from typing import Any, ContextManager, List, Optional, Tuple
+from typing import Any, ContextManager, Coroutine, Dict, List, Optional, Tuple
 from unittest.mock import Mock, patch
 
 from typing_extensions import override
@@ -19,14 +21,21 @@ from scaler.client.agent import bridge as bridge_module
 from scaler.client.agent.bridge import (
     ClientAgentBridge,
     InProcessAgentBridge,
-    IPCAgentBridge,
+    ThreadAgentBridge,
     _InProcessAsyncConnector,
+    _InProcessFuture,
     _InProcessSyncConnector,
+    _ThreadSyncConnector,
     create_default_bridge,
 )
+from scaler.client.agent.client_agent import ClientAgent
+from scaler.client.agent.future_manager import ClientFutureManager
+from scaler.client.serializer.default import DefaultSerializer
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.protocol.capnp import BaseMessage, ClientDisconnect
+from scaler.protocol.capnp import BaseMessage, ClientDisconnect, ClientShutdownResponse
 from scaler.utility.identifiers import ClientID
+
+TIMEOUT_SECONDS = 10
 
 
 class _ImmediateRunSync:
@@ -79,12 +88,6 @@ class InProcessConnectorPairTest(unittest.TestCase):
             outgoing=outgoing,
         )
         return async_conn, sync_conn, received
-
-    def test_bind_and_connect_are_noops(self) -> None:
-        async_conn, _, _ = self._make_pair()
-        addr = AddressConfig(SocketType.inproc, host="x")
-        self._loop.run_until_complete(async_conn.bind(addr))
-        self.assertEqual(async_conn.address, addr)
 
     def test_sync_send_reaches_async_receive(self) -> None:
         async_conn, sync_conn, _ = self._make_pair()
@@ -142,19 +145,114 @@ class InProcessConnectorPairTest(unittest.TestCase):
         sync_conn.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
 
 
+class ThreadConnectorPairTest(unittest.TestCase):
+    """The same pair when the agent's event loop runs on its own thread."""
+
+    @override
+    def setUp(self) -> None:
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever)
+        self._thread.start()
+        self.addCleanup(self._stop_loop)
+
+        agent = Mock(spec=ClientAgent)
+        agent.get_event_loop.return_value = self._loop
+
+        self._received: List[BaseMessage] = []
+        incoming, outgoing = asyncio.Queue[Optional[BaseMessage]](), queue.SimpleQueue[Optional[BaseMessage]]()
+        self._agent_half = _InProcessAsyncConnector(
+            identity=b"ident", callback=self._on_receive, incoming=incoming, outgoing=outgoing
+        )
+        self._client_half = _ThreadSyncConnector(identity=b"ident", agent=agent, incoming=incoming, outgoing=outgoing)
+
+    def _stop_loop(self) -> None:
+        if self._loop.is_closed():
+            return
+
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join()
+        self._loop.close()
+
+    async def _on_receive(self, message: BaseMessage) -> None:
+        self._received.append(message)
+
+    def _run(self, coroutine: Coroutine[Any, Any, None]) -> None:
+        asyncio.run_coroutine_threadsafe(coroutine, self._loop).result(TIMEOUT_SECONDS)
+
+    def test_messages_reach_the_agent_in_order(self) -> None:
+        messages = [ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect) for _ in range(100)]
+        for message in messages:
+            self._client_half.send(message)
+
+        for _ in messages:
+            self._run(self._agent_half.routine())
+
+        self.assertEqual([id(message) for message in self._received], [id(message) for message in messages])
+
+    def test_an_answer_reaches_the_client(self) -> None:
+        answer = ClientShutdownResponse(accepted=True)
+        self._run(self._agent_half.send(answer, detached=True))
+        self.assertIs(self._client_half.receive(), answer)
+
+    def test_a_client_that_waits_for_an_answer_learns_that_the_agent_ended(self) -> None:
+        with concurrent.futures.ThreadPoolExecutor(1) as executor:
+            waiting = executor.submit(self._client_half.receive)
+            self._loop.call_soon_threadsafe(self._agent_half.destroy)
+            self.assertIsNone(waiting.result(TIMEOUT_SECONDS))
+
+    def test_a_message_to_an_agent_that_ended_is_ignored(self) -> None:
+        self._stop_loop()
+        self._client_half.send(ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect))
+
+
+class InProcessFutureTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self._driver = _ImmediateRunSync()
+        self.addCleanup(self._driver.close)
+
+        self._logged_by_asyncio: List[Dict[str, Any]] = []
+        self._driver.loop.set_exception_handler(lambda _, context: self._logged_by_asyncio.append(context))
+
+    def _start(self, coroutine: Coroutine[Any, Any, int]) -> _InProcessFuture[int]:
+        future = _InProcessFuture(coroutine)
+        ClientFutureManager(DefaultSerializer()).add_agent_future(future, self._driver.loop)
+        return future
+
+    def test_waiting_lets_the_event_loop_run_the_coroutine(self) -> None:
+        with _patched_run_sync(self._driver):
+            self.assertEqual(self._start(asyncio.sleep(0.01, 42)).result(TIMEOUT_SECONDS), 42)
+            self.assertIsNone(self._start(asyncio.sleep(0.01, 42)).exception(TIMEOUT_SECONDS))
+
+            with self.assertRaises(TimeoutError):
+                self._start(asyncio.sleep(0.1, 42)).result(0.01)
+
+    def test_only_the_caller_gets_an_exception(self) -> None:
+        """asyncio would log a second traceback for a future of its own whose exception nobody retrieves."""
+
+        async def fail() -> int:
+            await asyncio.sleep(0.01)
+            raise ValueError("a defect")
+
+        with _patched_run_sync(self._driver), self.assertRaisesRegex(ValueError, "a defect"):
+            self._start(fail()).result(TIMEOUT_SECONDS)
+
+        gc.collect()
+        self.assertEqual(self._logged_by_asyncio, [])
+
+
 class CreateDefaultBridgeTest(unittest.TestCase):
-    def test_native_platform_selects_ipc_bridge(self) -> None:
-        # On any non-emscripten platform the default must be IPCAgentBridge.
+    def test_native_platform_selects_thread_bridge(self) -> None:
+        # On any non-emscripten platform the default must be ThreadAgentBridge.
         # We can't fully construct one here without a backend; instead assert
         # that the factory picks the class without attempting to call it.
         with patch.object(bridge_module.sys, "platform", "linux"):
-            with patch.object(bridge_module, "IPCAgentBridge") as mock_cls:
+            with patch.object(bridge_module, "ThreadAgentBridge") as mock_cls:
                 create_default_bridge(
                     identity=ClientID.generate_client_id(),
                     scheduler_address=AddressConfig(SocketType.tcp, "127.0.0.1", 1),
                     network_backend=object(),  # type: ignore[arg-type]
                     future_manager=object(),  # type: ignore[arg-type]
-                    stop_event=threading.Event(),
                     timeout_seconds=10,
                     heartbeat_interval_seconds=1,
                     serializer=object(),  # type: ignore[arg-type]
@@ -169,7 +267,6 @@ class CreateDefaultBridgeTest(unittest.TestCase):
                     scheduler_address=AddressConfig(SocketType.ws, "host", 1),
                     network_backend=object(),  # type: ignore[arg-type]
                     future_manager=object(),  # type: ignore[arg-type]
-                    stop_event=threading.Event(),
                     timeout_seconds=10,
                     heartbeat_interval_seconds=1,
                     serializer=object(),  # type: ignore[arg-type]
@@ -183,12 +280,12 @@ class BridgeSurfaceParityTest(unittest.TestCase):
 
     def test_both_bridges_implement_the_abstract_methods(self) -> None:
         methods = {"start", "connector", "is_alive", "join", "run_in_agent"}
-        for cls in (IPCAgentBridge, InProcessAgentBridge):
+        for cls in (ThreadAgentBridge, InProcessAgentBridge):
             for name in methods:
                 self.assertTrue(hasattr(cls, name), f"{cls.__name__} is missing required bridge method {name!r}")
 
     def test_both_bridges_are_client_agent_bridges(self) -> None:
-        self.assertTrue(issubclass(IPCAgentBridge, ClientAgentBridge))
+        self.assertTrue(issubclass(ThreadAgentBridge, ClientAgentBridge))
         self.assertTrue(issubclass(InProcessAgentBridge, ClientAgentBridge))
 
 
@@ -203,7 +300,6 @@ class InProcessAgentBridgeStartTest(unittest.TestCase):
                 scheduler_address=AddressConfig(SocketType.ws, "host", 1),
                 network_backend=object(),  # type: ignore[arg-type]
                 future_manager=object(),  # type: ignore[arg-type]
-                stop_event=threading.Event(),
                 timeout_seconds=10,
                 heartbeat_interval_seconds=1,
                 serializer=object(),  # type: ignore[arg-type]

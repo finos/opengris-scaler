@@ -8,6 +8,7 @@ from typing import Any, Dict, List, NoReturn, Tuple
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
+from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
@@ -46,7 +47,7 @@ class TestGraph(unittest.TestCase):
         self.combo = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
         self.addCleanup(self.combo.shutdown)
         wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
 
     def test_graph(self) -> None:
         # fmt: off
@@ -79,7 +80,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             with ScopedLogger("test graph with duplicated dependency"):
                 futures = client.get(graph, keys=["c", "d"], block=False)
                 self.assertEqual(futures["c"].result(timeout=30.0), 6)
@@ -98,7 +99,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # without a clean abort the graph would leak and this call would hang instead of raising
             with ScopedLogger("test duplicated dependency abort"), self.assertRaises(ValueError):
                 client.get(graph, keys=["c", "d"])
@@ -116,6 +117,9 @@ class TestGraph(unittest.TestCase):
         with Client(self.address) as client:
             with ScopedLogger("test graph node fail"), self.assertRaises(ValueError):
                 client.get(graph, ["e"])
+
+            with ScopedLogger("test client stays connected"):
+                self.assertEqual(client.get({"a": 2, "b": (inc, "a")}, ["b"]), {"b": 3})
 
     def test_graph_fail_2(self) -> None:
         # fmt: off
@@ -143,7 +147,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             with self.assertRaises(KeyError):
                 client.get(graph, keys=["e", "d", "c", "c"])
 
@@ -163,7 +167,7 @@ class TestGraph(unittest.TestCase):
             self.assertEqual(result["b"], [1])
 
     def test_reference_data_key(self) -> None:
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             obj_ref = client.send_object(5, name="foobar")
 
             # fmt: off
@@ -180,11 +184,25 @@ class TestGraph(unittest.TestCase):
                 results = client.get(graph, keys=["e", "d", "c"])
                 self.assertEqual(results, {"e": 4, "d": 7, "c": 3})
 
+    def test_a_reference_to_an_object_that_the_client_does_not_hold(self) -> None:
+        """As submit(), get() raises at once: the graph would wait forever for an object that was deleted."""
+        with Client(scheduler_address=self.address) as client, Client(scheduler_address=self.address) as other_client:
+            cleared_reference = client.send_object(5)
+            client.clear()
+
+            for reference in (cleared_reference, other_client.send_object(5)):
+                with self.assertRaises(MissingObjectError):
+                    client.get({"a": reference, "b": (inc, "a")}, keys=["b"])
+
+    def test_keys_can_be_any_iterable(self) -> None:
+        with Client(scheduler_address=self.address) as client:
+            self.assertEqual(client.get({"a": 1, "b": (inc, "a")}, keys=iter(["b", "a"])), {"b": 2, "a": 1})
+
     def test_none_value(self) -> None:
         def func(a: int, optional_param_can_be_none: None) -> int:
             return a
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # fmt: off
             graph = {
                 "None": None,
@@ -202,7 +220,7 @@ class TestGraph(unittest.TestCase):
             time.sleep(5)
             return a
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # fmt: off
             graph = {
                 "a": 1,
@@ -227,7 +245,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=combo.get_address()) as client:
+        with Client(scheduler_address=combo.scheduler_address) as client:
             future = client.get(graph, ["c"], block=False)["c"]
 
             time.sleep(0.15)
@@ -241,7 +259,7 @@ class TestGraph(unittest.TestCase):
             time.sleep(10)
             return a
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             # fmt: off
             graph = {
                 "a": 1,
@@ -291,7 +309,7 @@ class TestGraph(unittest.TestCase):
         }
         # fmt: on
 
-        with Client(address=self.address) as client:
+        with Client(scheduler_address=self.address) as client:
             futures = client.get(graph, keys=["e", "f", "g"], block=False)
 
             time.sleep(4)

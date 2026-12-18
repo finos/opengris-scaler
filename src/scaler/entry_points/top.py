@@ -58,7 +58,7 @@ def poke(screen: curses.window, config: TopConfig) -> None:
             identity=identity,
             address=config.monitor_address,
             callback=functools.partial(show_status, screen=screen),
-            timeout=timedelta(seconds=config.timeout),
+            timeout=timedelta(seconds=config.timeout_seconds),
             security_config=config.security,
         )
         subscriber.run()

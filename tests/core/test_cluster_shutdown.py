@@ -23,7 +23,6 @@ SHUTDOWN_DEADLINE_SECONDS = 30
 
 
 def noop_sleep(seconds: float) -> float:
-    # a Python function: before 3.13, Python cannot read the signature of the builtin time.sleep, which submit needs
     time.sleep(seconds)
     return seconds
 
@@ -54,17 +53,17 @@ class TestClusterShutdown(unittest.TestCase):
         """A client shutdown drains workers with queued tasks promptly, and the scheduler exits after its managers."""
         cluster = SchedulerClusterCombo(n_workers=1, per_worker_task_queue_size=QUEUED_TASK_COUNT, protected=False)
         self.addCleanup(cluster.shutdown)
-        address = cluster.get_address()
+        address = cluster.scheduler_address
 
         # The tasks belong to a client that stays connected: a shutting-down client cancels its own tasks first.
-        with Client(address=address) as task_client:
+        with Client(scheduler_address=address) as task_client:
             wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
 
             for _ in range(QUEUED_TASK_COUNT):
                 task_client.submit(noop_sleep, TASK_SECONDS)
             time.sleep(DISPATCH_SECONDS)
 
-            with Client(address=address) as shutdown_client:
+            with Client(scheduler_address=address) as shutdown_client:
                 shutdown_client.shutdown()
 
             manager_process = cluster._worker_manager_process
@@ -89,7 +88,7 @@ class TestClusterShutdown(unittest.TestCase):
         """By default, SchedulerClusterCombo.shutdown() drains: the running task returns its result first."""
         cluster = SchedulerClusterCombo(n_workers=1)
 
-        with Client(address=cluster.get_address()) as task_client:
+        with Client(scheduler_address=cluster.scheduler_address) as task_client:
             wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
 
             future = task_client.submit(noop_sleep, TASK_SECONDS)
@@ -134,7 +133,7 @@ class TestClusterShutdown(unittest.TestCase):
             n_workers=1, per_worker_task_queue_size=QUEUED_TASK_COUNT, drain_timeout_seconds=drain_timeout_seconds
         )
 
-        with Client(address=cluster.get_address()) as task_client:
+        with Client(scheduler_address=cluster.scheduler_address) as task_client:
             wait_until_workers_ready(cluster.monitor_address, 1, CLUSTER_READY_TIMEOUT_SECONDS)
 
             for _ in range(QUEUED_TASK_COUNT):
