@@ -35,14 +35,12 @@ Example implementation
 This example uses tagged payloads and mixes strategies:
 
 * DataFrames -> parquet bytes
-* Integers -> packed binary
 * All other objects -> cloudpickle
 
 .. testcode:: python
 
     import enum
     import pickle
-    import struct
     from io import BytesIO
     from typing import Any
 
@@ -54,7 +52,6 @@ This example uses tagged payloads and mixes strategies:
 
     class ObjType(enum.Enum):
         General = b"G"
-        Integer = b"I"
         DataFrame = b"D"
 
 
@@ -66,9 +63,6 @@ This example uses tagged payloads and mixes strategies:
                 obj.to_parquet(buffer)
                 return ObjType.DataFrame.value + buffer.getvalue()
 
-            if isinstance(obj, int):
-                return ObjType.Integer.value + struct.pack("I", obj)
-
             return ObjType.General.value + cloudpickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
 
         @staticmethod
@@ -79,8 +73,5 @@ This example uses tagged payloads and mixes strategies:
             if obj_type == ObjType.DataFrame:
                 buffer = BytesIO(payload)
                 return pd.read_parquet(buffer)
-
-            if obj_type == ObjType.Integer:
-                return struct.unpack("I", payload)[0]
 
             return cloudpickle.loads(payload)

@@ -1,4 +1,5 @@
 import dataclasses
+import enum
 from abc import ABC, abstractmethod
 from typing import Dict, Hashable, List
 
@@ -6,6 +7,12 @@ from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
 from scaler.utility.mixins import Looper, Reporter
 
 UnitHandle = Hashable  # opaque to the controller: each provisioner picks its own type
+
+
+class HelloAnswer(enum.Enum):
+    admit = enum.auto()
+    refuse = enum.auto()
+    ask_again = enum.auto()  # create in flight: no handle yet, so the unit says hello again
 
 
 @dataclasses.dataclass(frozen=True)
@@ -35,6 +42,11 @@ class FleetController(Looper, Reporter):
         raise NotImplementedError()
 
     @abstractmethod
+    def on_unit_hello(self, unit_id: str) -> HelloAnswer:
+        """The unit asks to serve: it dials the scheduler only once admitted."""
+        raise NotImplementedError()
+
+    @abstractmethod
     def on_unit_disconnect(self, unit_id: str) -> None:
         """The unit is about to exit."""
         raise NotImplementedError()
@@ -42,6 +54,11 @@ class FleetController(Looper, Reporter):
     @abstractmethod
     def is_unit_serving(self, unit_id: str) -> bool:
         """False for a unit that must drain: one told to, or one this controller does not know."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def is_unit_active(self, unit_id: str) -> bool:
+        """True for an admitted unit that serves."""
         raise NotImplementedError()
 
     @abstractmethod

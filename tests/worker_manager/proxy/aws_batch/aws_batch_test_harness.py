@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-AWS HPC Worker Manager Test Harness.
+AWS Batch Worker Manager Test Harness.
 
 Validates the AWS Batch worker manager by submitting tasks to a running scheduler.
 
@@ -132,14 +132,14 @@ TESTS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AWS HPC Worker Manager Test Harness")
+    parser = argparse.ArgumentParser(description="AWS Batch Worker Manager Test Harness")
     parser.add_argument("--scheduler", default="tcp://127.0.0.1:2345", help="Scheduler address")
     parser.add_argument("--test", default="all", choices=["all"] + list(TESTS.keys()), help="Test to run")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="Timeout per task (seconds)")
     args = parser.parse_args()
 
     print("=" * 50)
-    print("AWS HPC Worker Manager Test Harness")
+    print("AWS Batch Worker Manager Test Harness")
     print("=" * 50)
     print(f"Scheduler: {args.scheduler}")
 
@@ -155,7 +155,7 @@ def main() -> None:
         print(f"AWS Credentials: Unable to verify ({e})")
 
     try:
-        with Client(address=args.scheduler) as client:
+        with Client(scheduler_address=args.scheduler) as client:
             print("Connected to scheduler")
 
             tests_to_run = list(TESTS.keys()) if args.test == "all" else [args.test]

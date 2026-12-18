@@ -58,7 +58,7 @@ bind_address = "tcp://127.0.0.1:8516"
 object_storage_address = "tcp://127.0.0.1:8517"
 
 [[worker_manager]]
-type = "baremetal_native"
+type = "native"
 scheduler_address = "tcp://127.0.0.1:8516"
 worker_manager_id = "wm-native"
 ```
@@ -79,7 +79,7 @@ def square(value: int) -> int:
     return value * value
 
 
-with Client(address="tcp://127.0.0.1:8516") as client:
+with Client(scheduler_address="tcp://127.0.0.1:8516") as client:
     results = client.map(square, range(10))
 
 print(results)

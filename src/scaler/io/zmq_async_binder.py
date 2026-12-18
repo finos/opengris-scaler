@@ -68,7 +68,6 @@ class ZMQAsyncBinder(AsyncBinder):
         try:
             message: Optional[BaseMessage] = deserialize(payload.bytes)
             if message is None:
-                logger.error(f"received unknown message from {source.bytes!r}: {payload!r}")
                 return
         except Exception as e:
             logger.error(f"{self.__get_prefix()} failed to deserialize message from {source.bytes!r}: {e}")

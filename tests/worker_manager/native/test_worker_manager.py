@@ -10,7 +10,7 @@ def _make_provisioner(max_task_concurrency: int = -1) -> NativeWorkerProvisioner
     config.worker_config.per_worker_capabilities.capabilities = dict[str, int]()
     config.worker_manager_config.max_task_concurrency = max_task_concurrency
     config.worker_manager_config.worker_manager_id = "test-wm"
-    config.worker_type = "NAT"
+    config.worker_id_prefix = "NAT"
     return NativeWorkerProvisioner(config, AddressConfig.from_string("tcp://127.0.0.1:2"))
 
 
