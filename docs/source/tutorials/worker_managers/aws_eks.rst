@@ -32,7 +32,6 @@ How It Works
 * A pod drains its workers once it has heard nothing from the worker manager for its own ``--unit-timeout-seconds``.
   In job mode the pod then exits, and frees its node.
   In replica mode its container restarts and waits: the replica count stays until a worker manager runs again.
-  So run the worker manager with a liveness probe, and Kubernetes restarts one that hangs.
 * A pod that sends no heartbeat for ``unit_timeout_seconds`` is deleted, and its Deployment, or its Job, starts another.
   It gets 30 seconds to stop, not its ``terminationGracePeriodSeconds``: a pod that hangs cannot drain.
 * When the scheduler shuts down, every pod drains and exits, every Deployment that the worker manager scales goes to 0 replicas, and the worker manager exits.
@@ -171,7 +170,6 @@ The Worker Manager
   The last pod may go past the cap, as with the other worker managers.
   When every Deployment has ``scaler/max-units``, the worker manager tells the scheduler the smaller of this cap and the workers of all the capped pods.
 * The worker manager can run in the cluster, as a Deployment of 1 replica behind the Service the pods dial, ``scaler-worker-manager`` in the example above.
-  With ``liveness_file`` and the liveness probe of :doc:`common_parameters`, Kubernetes restarts a worker manager that hangs.
 * A SIGTERM stops the worker manager alone: its pods keep their tasks for their own ``--unit-timeout-seconds``, and dial the next worker manager.
 
 Permissions

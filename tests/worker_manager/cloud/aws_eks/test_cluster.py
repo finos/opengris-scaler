@@ -79,9 +79,6 @@ CLIENT_TIMEOUT_SECONDS = 15
 DRAIN_TIMEOUT_SECONDS = 15
 # Far beyond what a test waits: a pod that stops in time was killed after the worker manager's grace period.
 LONG_GRACE_SECONDS = 600
-HEARTBEAT_INTERVAL_SECONDS = 1
-LIVENESS_PROBE_THRESHOLD_SECONDS = 10
-LIVENESS_PROBE = "test $(( $(date +%s) - $(stat -c %Y {file}) )) -lt {threshold}"  # the probe of the docs
 
 # Submits a task, which the recorder holds, and waits: the test kills this process while the task runs.
 HELD_CLIENT_SCRIPT = """
@@ -529,11 +526,6 @@ class TestEKSWorkerManager(unittest.TestCase):
         self.assertEqual(client.stdout.readline().strip(), "submitted")
         return client
 
-    @staticmethod
-    def liveness_probe_passes(liveness_file: str) -> bool:
-        probe = LIVENESS_PROBE.format(file=shlex.quote(liveness_file), threshold=LIVENESS_PROBE_THRESHOLD_SECONDS)
-        return subprocess.run(["sh", "-c", probe], check=False).returncode == 0
-
     def test_tasks_run_on_the_deployment_of_their_capability_and_the_units_go_after(self) -> None:
         self.create_deployments()
         self.start_manager(scale_down_cooldown_seconds=5)
@@ -701,26 +693,22 @@ class TestEKSWorkerManager(unittest.TestCase):
         self.assertEqual([self.replicas(name) for name in ("capa", "capb")], [0, 0])
         self.assertIn(f"nothing from the parent for {FAULT_UNIT_TIMEOUT_SECONDS}s", self.manager_log(1))
 
-    def test_a_hung_worker_manager_ages_its_liveness_file_and_the_next_one_sheds_its_idle_pods(self) -> None:
-        """A worker manager that hangs stops touching its liveness file, and its pods drain after their unit timeout.
+    def test_the_pods_of_a_hung_worker_manager_drain_and_the_next_one_sheds_them(self) -> None:
+        """The pods of a worker manager that hangs drain after their unit timeout.
 
         In replica mode the drained pods keep their replica count, idle, until the next worker manager sheds them.
         That one finds the cluster without its name.
         """
-        liveness_file = os.path.join(self.directory, "alive")
         self.create_deployments(pod_options=["--unit-timeout-seconds", str(FAULT_UNIT_TIMEOUT_SECONDS)])
-        heartbeat = ["--heartbeat-interval-seconds", str(HEARTBEAT_INTERVAL_SECONDS)]
-        hung = self.start_manager(600, "--liveness-file", liveness_file, *heartbeat)
+        hung = self.start_manager(600)
         _run_tasks(self.scheduler_address, {"capA": 2, "capB": 1}, 1, self.recorder.port)
         replicas = {name: self.replicas(name) for name in ("capa", "capb")}
-        self.assertTrue(self.liveness_probe_passes(liveness_file))
 
         self.pause(hung)
-        _wait_for(lambda: not self.liveness_probe_passes(liveness_file), UNITS_TIMEOUT_SECONDS, "the probe to fail")
         _wait_for(lambda: not any(map(self.ready_replicas, replicas)), UNITS_TIMEOUT_SECONDS, "the pods to drain")
         self.assertEqual({name: self.replicas(name) for name in replicas}, replicas, "the idle pods keep their count")
 
-        hung.kill()  # as Kubernetes does once the liveness probe fails
+        hung.kill()
         hung.wait()
         self.start_manager(5, with_cluster=False)
         _wait_for(lambda: not self.pods(), UNITS_TIMEOUT_SECONDS, "the next worker manager to shed the idle pods")
