@@ -152,6 +152,7 @@ Each task is one trace:
           └─ scaler.processor.execute    the function call, recording the exception of a failed task
              ├─ scaler.processor.fetch_objects
              │  └─ scaler.object_storage.get    the object storage server answering one fetch
+             ├─ scaler.processor.deserialize_arguments    this task's own copy of each argument
              ├─ <spans the task function starts>
              └─ scaler.processor.store_result
                 └─ scaler.object_storage.set

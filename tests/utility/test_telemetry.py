@@ -159,6 +159,18 @@ class TestTelemetry(unittest.TestCase):
         self.assertTrue(str(event.attributes["scaler.worker.id"]).startswith("Worker|"))
         self.assertIn("scaler.worker_manager.id", event.attributes)
 
+    def test_argument_deserialization_is_its_own_span_under_execute(self) -> None:
+        """A processor deserializes each task's own copy of its arguments in a span of its own, under execute."""
+        with Client(address=self.cluster.get_address()) as client:
+            self.assertEqual(client.submit(len, b"x" * OBJECT_BYTES).result(), OBJECT_BYTES)
+
+        span_names = ["scaler.processor.execute", "scaler.processor.deserialize_arguments"]
+        wait_for(lambda: all(self.receiver.spans_named(name) for name in span_names), f"spans {span_names}")
+
+        (execute,) = self.receiver.spans_named("scaler.processor.execute")
+        (deserialize,) = self.receiver.spans_named("scaler.processor.deserialize_arguments")
+        self.assertEqual(deserialize.span.parent_span_id, execute.span.span_id)
+
     def test_task_spans_nest_from_client_to_user_code(self) -> None:
         """A task's spans form one trace: client parent, scheduler, worker, processor, then the user's own span."""
         token = context.attach(client_parent_context())

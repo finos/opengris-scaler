@@ -42,6 +42,7 @@ from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.semantic_conventions import (
+    PROCESSOR_DESERIALIZE_ARGUMENTS_SPAN,
     PROCESSOR_EXECUTE_SPAN,
     PROCESSOR_FETCH_OBJECTS_SPAN,
     PROCESSOR_STORE_RESULT_SPAN,
@@ -383,9 +384,10 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         try:
             function = self._object_cache.get_function(task.source, ObjectID(task.funcObjectId))
 
-            args, kwargs = split_arguments(
-                task, [self.__get_argument(task, argument) for argument in task.functionArgs]
-            )
+            with tracer.start_as_current_span(PROCESSOR_DESERIALIZE_ARGUMENTS_SPAN):
+                args, kwargs = split_arguments(
+                    task, [self.__get_argument(task, argument) for argument in task.functionArgs]
+                )
 
             if task_flags.stream_output:
                 with (
