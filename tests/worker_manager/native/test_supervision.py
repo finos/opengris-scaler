@@ -18,8 +18,8 @@ from tests.utility.utility import logging_test_name
 # Short, so the scheduler forgets the killed worker instead of assigning the next task to it.
 WORKER_TIMEOUT_SECONDS = 5
 
-# Short, so the manager declares the killed worker lost well within the test's budget.
-UNIT_TIMEOUT_SECONDS = 5
+# Longer than the test: only the exit of the worker's process can make the manager replace it in time.
+UNIT_TIMEOUT_SECONDS = 3600
 
 REPLACEMENT_TIMEOUT_SECONDS = 60
 
@@ -35,7 +35,7 @@ class TestNativeWorkerSupervision(unittest.TestCase):
         logging_test_name(self)
 
     def test_a_killed_worker_is_replaced(self) -> None:
-        """A worker killed without notice sends no heartbeat; its manager declares it lost and replaces it."""
+        """A killed worker sends nothing: its manager sees its process exit and replaces it at once."""
         combo = SchedulerClusterCombo(n_workers=0, worker_timeout_seconds=WORKER_TIMEOUT_SECONDS)
         manager_process = multiprocessing.get_context("spawn").Process(
             target=NativeWorkerManager(

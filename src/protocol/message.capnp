@@ -148,6 +148,11 @@ struct UnitHello {
 struct UnitAdmit {
 }
 
+# Child manager -> its parent manager, on SIGTERM: the child drains its fleet on its own, and the parent replaces it.
+# Sent again with every heartbeat, until WorkerManagerDisconnectNotification once the fleet is gone.
+struct UnitDraining {
+}
+
 # Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.
 struct WorkerManagerDisconnectNotification {
 }
@@ -289,5 +294,6 @@ struct Message {
 
         unitHello @30 :UnitHello;
         unitAdmit @31 :UnitAdmit;
+        unitDraining @32 :UnitDraining;
     }
 }

@@ -1,11 +1,12 @@
 import asyncio
 import logging
 import os
+import pathlib
 import tempfile
 import time
 import unittest
 from typing import List, Optional
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
@@ -14,6 +15,7 @@ from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
+    BaseMessage,
     ObjectInstruction,
     ObjectMetadata,
     Task,
@@ -21,6 +23,7 @@ from scaler.protocol.capnp import (
     TaskCapability,
     UnitAdmit,
     UnitCounts,
+    UnitDraining,
     UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
@@ -35,13 +38,16 @@ from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.worker_manager.mixins import UnitProvisioner
+from scaler.worker_manager.mixins import UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
 from scaler.worker_manager.unit_controller import Unit, UnitState
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 4
+
+# Longer than one loop step: an exit that ends every task can cut such a send short.
+SLOW_SEND_SECONDS = 0.05
 
 
 class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +64,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
         provisioner.max_units.return_value = -1
         provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         provisioner.startup_timeout_seconds.return_value = 60
+        provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=WorkerManagerConfig(
@@ -115,7 +122,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.__child_heartbeat(unit_id, assigned_tasks=0), TASK_CONCURRENCY_PER_UNIT)
 
 
-class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
+class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -129,6 +136,7 @@ class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
         self.provisioner.max_units.return_value = NO_LIMIT
         self.provisioner.task_concurrency_per_unit.return_value = TASK_CONCURRENCY_PER_UNIT
         self.provisioner.startup_timeout_seconds.return_value = 60
+        self.provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=WorkerManagerConfig(
@@ -229,6 +237,48 @@ class TestUnitHandshake(unittest.IsolatedAsyncioTestCase):
         await self.runner._send_heartbeat()
         self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [WorkerManagerHeartbeat])
 
+    async def test_a_child_manager_on_sigterm_drains_and_says_so_at_once_and_with_every_heartbeat(self) -> None:
+        """The parent replaces the unit at once, and a lost UnitDraining costs one heartbeat."""
+        self.runner._loop = asyncio.get_running_loop()
+        self.runner._on_sigterm()
+        assert self.runner._sigterm_drain_task is not None
+        await self.runner._sigterm_drain_task
+        self.assertEqual([type(call.args[0]) for call in self.parent.send.call_args_list], [UnitDraining])
+        self.assertTrue(self.runner._unit_controller.is_shutting_down())
+
+        self.parent.send.reset_mock()
+        await self.runner._send_heartbeat()
+        sent = [type(call.args[0]) for call in self.parent.send.call_args_list]
+        self.assertEqual(sent, [UnitDraining, WorkerManagerHeartbeat])
+
+    async def test_a_child_manager_on_sigterm_as_its_fleet_ends_notifies_its_parent_before_it_exits(self) -> None:
+        """The exit ends every other task, so the notification must be sent by the exit itself."""
+        sent: List[type] = []
+
+        async def slow_send(message: BaseMessage, detached: bool) -> None:
+            await asyncio.sleep(SLOW_SEND_SECONDS)
+            sent.append(type(message))
+
+        self.parent.send = AsyncMock(side_effect=slow_send)
+        self.runner._loop = asyncio.get_running_loop()
+        self.runner._task = MagicMock()  # the main task: the exit cancels it, then every other task
+        quit_loop = asyncio.ensure_future(self.runner._quit_when_shut_down())
+        await asyncio.sleep(0)
+
+        # In one loop step: a UnitShutdown ends a fleet of no units, and SIGTERM arrives.
+        self.runner._unit_controller.begin_shutdown()
+        self.runner._on_sigterm()
+        await quit_loop
+        self.runner._task.cancel.assert_called_once()
+        self.assertIn(WorkerManagerDisconnectNotification, sent)
+
+    async def test_a_unit_that_drains_on_its_own_no_longer_serves(self) -> None:
+        unit_id = await self.__created_unit()
+        await self.__answers_to(unit_id, UnitHello())
+
+        self.assertEqual(await self.__answers_to(unit_id, UnitDraining()), [])
+        self.assertFalse(self.runner._unit_controller.is_unit_serving(unit_id))
+
 
 class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
     @override
@@ -238,6 +288,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.provisioner = MagicMock(spec=UnitProvisioner)
         self.provisioner.max_units.return_value = 4
         self.provisioner.task_concurrency_per_unit.return_value = 1
+        self.provisioner.check_unit_liveness.return_value = UnitLiveness.alive
         self.send_mock = AsyncMock()
         self.runner = WorkerManagerRunner(
             name="test_runner",
@@ -394,6 +445,22 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
     async def test_a_command_after_shutdown_began_writes_no_ready_file(self) -> None:
         self.runner._unit_controller.begin_shutdown()
         await self.__command(2)
+        self.assertFalse(os.path.exists(self.ready_file))
+
+    async def test_a_ready_file_that_cannot_be_written_fails_the_start(self) -> None:
+        """Not the first command, whose handler only logs: the manager would run, and its probe would never pass."""
+        self.runner._ready_file = pathlib.Path(self.directory.name, "missing", "ready")
+        with self.assertRaises(FileNotFoundError):
+            await self.runner._get_loops()
+
+    async def test_the_start_never_creates_the_ready_file(self) -> None:
+        """Not even for a moment: a probe that only checks for the file would take this manager for one in service."""
+        with (
+            patch("pathlib.Path.unlink"),  # a file that the start creates and removes again stays behind
+            patch.object(self.runner, "_initialize_network", side_effect=InterruptedError),
+            self.assertRaises(InterruptedError),
+        ):
+            await self.runner._get_loops()
         self.assertFalse(os.path.exists(self.ready_file))
 
 
