@@ -1,9 +1,41 @@
 import asyncio
+import signal
+import subprocess
+import sys
 import unittest
 from typing import Callable
 
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.exceptions import ClientShutdownException
+
+PROCESS_TIMEOUT_SECONDS = 60
+
+# Gets SIGTERM inside loop.close(), once the signal wakeup fd is closed and before the signal handlers are removed.
+SIGTERM_WHILE_THE_LOOP_CLOSES = """
+import asyncio
+import os
+import signal
+
+from scaler.utility.event_loop import run_task_forever
+from scaler.utility.signal_handler import install_async_shutdown_handler
+
+
+async def main() -> None:
+    install_async_shutdown_handler(asyncio.get_running_loop(), lambda: None)
+
+
+loop = asyncio.new_event_loop()
+close_selector = loop._selector.close
+
+
+def close_selector_then_get_sigterm() -> None:
+    close_selector()
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+loop._selector.close = close_selector_then_get_sigterm
+run_task_forever(loop, main())
+"""
 
 
 class _Routine:
@@ -58,6 +90,21 @@ class TestCreateAsyncLoopRoutine(unittest.TestCase):
         routine = _Routine(behavior)
         with self.assertRaises(ValueError):
             asyncio.new_event_loop().run_until_complete(create_async_loop_routine(routine.routine, 0))
+
+
+class TestRunTaskForever(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "asyncio signal handlers exist only on POSIX")
+    def test_a_sigterm_while_the_loop_closes_ends_the_process_without_a_traceback(self) -> None:
+        """A worker that the native manager stops as it exits printed "Exception ignored when trying to write to the
+        signal wakeup fd"."""
+        result = subprocess.run(
+            [sys.executable, "-c", SIGTERM_WHILE_THE_LOOP_CLOSES],
+            capture_output=True,
+            text=True,
+            timeout=PROCESS_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, -signal.SIGTERM)
 
 
 if __name__ == "__main__":
