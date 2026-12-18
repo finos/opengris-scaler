@@ -5,11 +5,14 @@ import sys
 import time
 import unittest
 from typing import List, Optional
+from unittest import mock
 
 import psutil
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.trace.v1.trace_pb2 import Span, Status
 from typing_extensions import override
 
-from scaler import SchedulerClusterCombo
+from scaler import Client, SchedulerClusterCombo
 from scaler.config.defaults import (
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
     DEFAULT_IO_THREADS,
@@ -22,6 +25,7 @@ from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
+    TelemetryBatch,
     UnitAdmit,
     UnitHello,
     UnitShutdown,
@@ -32,12 +36,17 @@ from scaler.protocol.capnp import (
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
+from scaler.utility.telemetry import empty_trace_context
 from scaler.worker.worker import Worker
+from tests.utility.test_telemetry import FAST_EXPORT_ENVIRONMENT, WINDOWS_STOP_LOSES_TELEMETRY
 from tests.utility.utility import logging_test_name
 
 UNIT_ID = "unit-under-test"
 TIMEOUT_SECONDS = 60
 POLL_INTERVAL_SECONDS = 0.01
+
+# longer than the test runs, so the worker still holds the task when it stops
+LONG_TASK_SECONDS = 600
 
 
 class _FakeManager:
@@ -47,6 +56,7 @@ class _FakeManager:
         self.address = address
         self.refuse = refuse
         self.received: List[str] = []
+        self.relayed: List[TelemetryBatch] = []
         self.worker_pid: Optional[int] = None
         self.children_at_disconnect: Optional[List[psutil.Process]] = None
         self.heartbeat = asyncio.Event()
@@ -70,7 +80,9 @@ class _FakeManager:
         assert source == UNIT_ID.encode(), "the worker dials with its unit id as identity"
         self.received.append(type(message).__name__)
 
-        if isinstance(message, UnitHello):
+        if isinstance(message, TelemetryBatch):
+            self.relayed.append(message)
+        elif isinstance(message, UnitHello):
             await self._binder.send(source, UnitShutdown() if self.refuse else UnitAdmit(), detached=True)
         elif isinstance(message, WorkerHeartbeat):
             await self._binder.send(source, WorkerHeartbeatEcho(), detached=True)
@@ -80,6 +92,31 @@ class _FakeManager:
             assert self.worker_pid is not None
             self.children_at_disconnect = _live_children(self.worker_pid)
             self.disconnected.set()
+
+
+def noop_sleep(seconds: float) -> float:
+    # a Python function: Python 3.11 cannot read the signature of the builtin time.sleep, which submit needs
+    time.sleep(seconds)
+    return seconds
+
+
+def _relayed_spans(manager: _FakeManager, name: str) -> List[Span]:
+    spans: List[Span] = []
+    for batch in manager.relayed:
+        if TelemetryBatch.Signal(batch.signal) != TelemetryBatch.Signal.traces:
+            continue
+        for resource_spans in ExportTraceServiceRequest.FromString(bytes(batch.payload)).resource_spans:
+            for scope_spans in resource_spans.scope_spans:
+                spans.extend(span for span in scope_spans.spans if span.name == name)
+    return spans
+
+
+async def _wait_for_relayed_span(manager: _FakeManager, name: str) -> Span:
+    deadline = time.monotonic() + TIMEOUT_SECONDS
+    while not (spans := _relayed_spans(manager, name)):
+        assert time.monotonic() < deadline, f"timed out waiting for a relayed {name} span"
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+    return spans[0]
 
 
 def _live_children(pid: int) -> List[psutil.Process]:
@@ -99,7 +136,7 @@ def _is_live(process: psutil.Process) -> bool:
     return False
 
 
-def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
+def _worker(combo: SchedulerClusterCombo, manager: _FakeManager, telemetry_relay: bool = False) -> Worker:
     return Worker(
         event_loop="builtin",
         name="manager_link",
@@ -114,11 +151,14 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
         trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
         death_timeout_seconds=TIMEOUT_SECONDS,
         hard_processor_suspend=False,
+        telemetry_relay=telemetry_relay,
+        otlp_endpoint=None,
         logging_paths=DEFAULT_LOGGING_PATHS,
         logging_level=DEFAULT_LOGGING_LEVEL,
         worker_manager_id=WorkerManagerID(b"fake-manager"),
         worker_manager_address=manager.address,
         unit_id=UNIT_ID,
+        trace_context=empty_trace_context(),
     )
 
 
@@ -151,6 +191,83 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             if worker.is_alive():
                 worker.kill()
                 worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    async def test_a_worker_that_stops_holding_a_task_ends_its_task_span_as_an_error(self) -> None:
+        # A fake manager, because a real one loses the worker's last batch as it stops: see #1129.
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
+            worker = _worker(combo, manager, telemetry_relay=True)
+            worker.start()
+        manager.worker_pid = worker.pid
+        client = Client(address=combo.get_address())
+        loop = asyncio.get_running_loop()
+        try:
+            client.submit(noop_sleep, LONG_TASK_SECONDS)
+            await _wait_for_relayed_span(manager, "scaler.worker.queued")  # it ends as the task reaches a processor
+
+            worker.terminate()
+            await asyncio.wait_for(manager.disconnected.wait(), TIMEOUT_SECONDS)
+
+            worker_task = await _wait_for_relayed_span(manager, "scaler.worker.task")
+            self.assertEqual(worker_task.status.code, Status.STATUS_CODE_ERROR)
+            self.assertEqual([event.name for event in worker_task.events], ["worker_exited"])
+        finally:
+            await loop.run_in_executor(None, client.disconnect)
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
+    async def test_an_admitted_worker_records_its_admission_on_its_start_span(self) -> None:
+        """The start span of an admitted worker carries an admitted event, and ends OK once it reaches the scheduler."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
+            worker = _worker(combo, manager, telemetry_relay=True)
+            worker.start()
+        manager.worker_pid = worker.pid
+        try:
+            start = await _wait_for_relayed_span(manager, "scaler.worker.start")
+            self.assertEqual(start.status.code, Status.STATUS_CODE_OK)
+            self.assertEqual([event.name for event in start.events], ["admitted"])
+        finally:
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    async def test_a_refused_worker_ends_its_start_span_without_an_error(self) -> None:
+        """A refusal is the manager's decision, not a fault: the start span carries a refused event and no error."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT), refuse=True)
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
+            worker = _worker(combo, manager, telemetry_relay=True)
+            worker.start()
+        manager.worker_pid = worker.pid
+        try:
+            start = await _wait_for_relayed_span(manager, "scaler.worker.start")
+            self.assertEqual(start.status.code, Status.STATUS_CODE_UNSET)
+            self.assertEqual([event.name for event in start.events], ["refused"])
+        finally:
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
             manager_task.cancel()
             manager.destroy()
             combo.shutdown()
