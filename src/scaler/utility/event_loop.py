@@ -1,6 +1,9 @@
 import asyncio
 import enum
 import logging
+import signal
+import sys
+import threading
 from typing import Awaitable, Callable, Optional, Set, TypeVar
 
 from scaler.utility.exceptions import ClientShutdownException
@@ -103,5 +106,11 @@ def run_task_forever(
 
         if cleanup_callback is not None:
             cleanup_callback()
+
+        # loop.close() closes the signal wakeup fd before removing the handlers: a signal in between prints a traceback
+        can_have_signal_handlers = sys.platform != "win32" and threading.current_thread() is threading.main_thread()
+        if can_have_signal_handlers:
+            loop.remove_signal_handler(signal.SIGINT)
+            loop.remove_signal_handler(signal.SIGTERM)
 
         loop.close()

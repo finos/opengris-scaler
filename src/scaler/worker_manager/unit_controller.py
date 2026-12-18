@@ -20,7 +20,14 @@ from scaler.config.constants import (
 from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
 from scaler.utility.cooldown import Cooldown
 from scaler.worker_manager.desired_concurrency import extract_desired_count
-from scaler.worker_manager.mixins import FleetController, FleetStatus, HelloAnswer, UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import (
+    FleetController,
+    FleetStatus,
+    HelloAnswer,
+    UnitHandle,
+    UnitLiveness,
+    UnitProvisioner,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +60,10 @@ class UnitController(FleetController):
     Every unit has the capabilities and the size of the provisioner's.
     Every provisioner call runs in the background, so a slow cloud API never stops the routine.
 
-    A unit is supervised by its messages: its hello asks to serve, its heartbeat says it works, and its disconnect
-    notification says it is gone.
+    A unit is supervised by its messages: its hello asks to serve, its heartbeat says it works, UnitDraining says it
+    drains on its own, and its disconnect notification says it is gone.
     A unit that sends no heartbeat, such as a deadlocked worker, is lost.
-    A unit that its provisioner sees end, such as a killed local process, is lost at once.
+    A unit that its provisioner sees die, such as a killed local process, is lost at once.
 
     A unit talks to the scheduler only once admitted, so a unit that is not active holds no task. A unit shed before its
     admission is destroyed without a drain, and refused if it says hello first.
@@ -149,6 +156,16 @@ class UnitController(FleetController):
         self._set_state(unit, UnitState.stopping)
 
     @override
+    def on_unit_draining(self, unit_id: str) -> None:
+        """Shed the unit, which replaces it without a loss."""
+        unit = self._units.get(unit_id)
+        if unit is None or not self.is_unit_serving(unit_id):
+            return  # a repeat, or a unit already shed
+
+        logger.info(f"unit {unit_id!r} drains on its own from state {unit.state.name}")
+        self._shed(unit)
+
+    @override
     def is_unit_serving(self, unit_id: str) -> bool:
         unit = self._units.get(unit_id)
         return unit is not None and unit.state in (UnitState.creating, UnitState.pending, UnitState.active)
@@ -216,7 +233,7 @@ class UnitController(FleetController):
 
     @override
     async def routine(self) -> None:
-        self._sweep_exited_units()
+        self._sweep_ended_units()
         self._sweep_silent_units()
         self._sweep_drains()
         self._reconcile()
@@ -251,11 +268,22 @@ class UnitController(FleetController):
         self._create_not_before = time.monotonic() + backoff_seconds
         logger.warning(f"{self._consecutive_unit_losses} consecutive unit loss(es): no create for {backoff_seconds}s")
 
-    def _sweep_exited_units(self) -> None:
+    def _sweep_ended_units(self) -> None:
         """Destroy each unit that its provisioner saw end, such as a killed local process: it sends nothing again."""
         for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
-            if unit.handle is not None and self._provisioner.has_unit_exited(unit.handle):
-                self.on_unit_disconnect(unit.unit_id)
+            liveness = self._provisioner.check_unit_liveness(unit.handle)
+            match liveness:
+                case UnitLiveness.alive:
+                    continue
+                case UnitLiveness.exited:
+                    self.on_unit_disconnect(unit.unit_id)  # the same as its notification, whichever arrives first
+                case UnitLiveness.died:
+                    logger.warning(f"unit {unit.unit_id!r} died from state {unit.state.name}, destroying it")
+                    if unit.state != UnitState.draining:
+                        self._on_unit_lost(unit)
+                    self._set_state(unit, UnitState.stopping)
+                case _:
+                    assert_never(liveness)
 
     def _sweep_silent_units(self) -> None:
         """Destroy each unit that exists but sent no heartbeat in time. A silent unit that serves counts as lost."""

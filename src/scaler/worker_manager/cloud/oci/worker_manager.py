@@ -17,7 +17,7 @@ from scaler.worker_manager.cloud.child_command import (
     format_capabilities,
     load_requirements_content,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 from scaler.worker_manager.unit_controller import UnitController
 
@@ -61,8 +61,8 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
             raise RuntimeError(f"failed to delete OCI Container Instance {handle[-20:]}")
         logger.info(f"stopped OCI Container Instance {handle[-20:]}")
 
-    def has_unit_exited(self, handle: UnitHandle) -> bool:
-        return False  # a lost container instance says nothing: the unit timeout catches it
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        return UnitLiveness.alive  # a lost container instance says nothing: the unit timeout catches it
 
     def max_units(self) -> int:
         return self._max_instances
