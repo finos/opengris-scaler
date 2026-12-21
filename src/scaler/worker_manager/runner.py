@@ -3,6 +3,9 @@ import faulthandler
 import logging
 import os
 import pathlib
+import signal
+import sys
+import tempfile
 from typing import Callable, Dict, Optional, assert_never
 
 from scaler.config.common.security import SecurityConfig
@@ -24,6 +27,7 @@ from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
     UnitAdmit,
+    UnitDraining,
     UnitHello,
     UnitShutdown,
     WorkerDisconnectNotification,
@@ -53,6 +57,7 @@ class WorkerManagerRunner:
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
     A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
     A unit says hello on every heartbeat until it is admitted or refused, for the same reason.
+    On SIGTERM, a unit (a manager with a unit id) drains its fleet and sends UnitDraining now and with every heartbeat.
     The provisioner is created once the children address is bound, so its units dial the port the binder got.
     """
 
@@ -89,6 +94,7 @@ class WorkerManagerRunner:
         self._parent_timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
         )
+        self._sigterm_drain_task: Optional[asyncio.Task[None]] = None  # set on SIGTERM; the loop holds tasks weakly
 
         self._backend: Optional[NetworkBackend] = None
         self._connector_parent: Optional[AsyncConnector] = None
@@ -125,8 +131,24 @@ class WorkerManagerRunner:
         logger.info(f"Worker manager {self._ident!r} received signal, shutting down")
         self._task.cancel()
 
-    def _register_signal(self) -> None:
-        install_async_shutdown_handler(self._loop, self._destroy)
+    def _register_sigterm_drain(self) -> None:
+        """Replace the SIGTERM handler set before the dial: add_signal_handler keeps one handler per signal."""
+        if self._unit_id is not None and sys.platform != "win32":
+            # A platform that retires a unit, such as Kubernetes deleting a pod, sends SIGTERM and waits for the exit.
+            self._loop.add_signal_handler(signal.SIGTERM, self._on_sigterm)
+
+    def _on_sigterm(self) -> None:
+        if self._sigterm_drain_task is not None:
+            return
+
+        logger.info(f"{self._ident!r}: received SIGTERM, draining the fleet")
+        self._sigterm_drain_task = self._loop.create_task(self._drain_on_sigterm())
+
+    async def _drain_on_sigterm(self) -> None:
+        """Tell the parent first, so that it replaces this unit now rather than once the drain ends."""
+        assert self._connector_parent is not None
+        await self._connector_parent.send(UnitDraining(), detached=True)
+        await self._begin_shutdown()
 
     async def _run(self) -> None:
         self._task = self._loop.create_task(self._get_loops())
@@ -136,6 +158,8 @@ class WorkerManagerRunner:
         assert self._connector_parent is not None
         if self._unit_id is not None and not self._admitted and not self._unit_controller.is_shutting_down():
             await self._connector_parent.send(UnitHello(), detached=True)
+        if self._sigterm_drain_task is not None:
+            await self._connector_parent.send(UnitDraining(), detached=True)
 
         status = self._unit_controller.get_status()
         max_units = self._provisioner.max_units()
@@ -156,15 +180,23 @@ class WorkerManagerRunner:
 
     async def _get_loops(self) -> None:
         self._remove_ready_file()  # a file left by a killed manager must not mark this one ready
+        if self._ready_file is not None:
+            # Fails now if the ready file could not be written later. Not tried on the file itself: a probe may see it.
+            tempfile.TemporaryFile(dir=self._ready_file.parent).close()
         await self._initialize_network()
         assert self._connector_parent is not None and self._binder_children is not None
-        await self._connector_parent.connect(
-            self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
-        )
-        await self._binder_children.bind(self._children_address, security_config=self._security_config)
+        # Before the dial, which can take a minute: the first process of a container ignores a signal without a handler.
+        install_async_shutdown_handler(self._loop, self._destroy)
+        try:
+            await self._connector_parent.connect(
+                self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
+            )
+            await self._binder_children.bind(self._children_address, security_config=self._security_config)
+        except asyncio.CancelledError:
+            return  # a signal ended the start, and no unit exists yet
         assert self._binder_children.address is not None
         self._create_unit_controller(self._binder_children.address)
-        self._register_signal()
+        self._register_sigterm_drain()
 
         # swallow_routine_errors=True: a manager serves many units, and a defect in one routine must not take the
         # whole fleet down with it.
@@ -195,9 +227,9 @@ class WorkerManagerRunner:
         finally:
             faulthandler.cancel_dump_traceback_later()  # terminate() may take longer than the watchdog allows
 
+        self._remove_ready_file()  # before terminate(), which a second signal cuts short
         # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
         await self._unit_controller.terminate()
-        self._remove_ready_file()
 
     async def _reset_watchdog(self) -> None:
         """Restart the countdown to the exit of a hung process, with code 1 and every thread's stack in the log."""
@@ -337,6 +369,10 @@ class WorkerManagerRunner:
             instruction = self._instruction_for(unit_id)
             if instruction is not None:
                 await self._binder_children.send(source, instruction, detached=True)
+            return
+
+        if isinstance(message, UnitDraining):
+            self._unit_controller.on_unit_draining(unit_id)
             return
 
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):

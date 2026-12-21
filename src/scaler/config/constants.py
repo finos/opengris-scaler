@@ -41,3 +41,6 @@ WORKER_MANAGER_WATCHDOG_TIMEOUT_SECONDS = 600
 
 # how often the event loop of a worker manager resets that countdown
 WORKER_MANAGER_WATCHDOG_RESET_INTERVAL_SECONDS = 1
+
+# AWS Batch rejects every job submitted with a shorter timeout
+AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS = 60

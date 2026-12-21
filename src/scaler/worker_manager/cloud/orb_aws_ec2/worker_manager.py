@@ -26,7 +26,7 @@ from scaler.worker_manager.cloud.child_command import (
     format_capabilities,
     load_requirements_content,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,9 @@ class ORBWorkerProvisioner(UnitProvisioner):
         await self._sdk.delete_template(template_id=template_id)
         logger.info(f"returned instance {instance_id}")
 
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        return UnitLiveness.alive  # a lost instance says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 
@@ -158,7 +161,7 @@ class ORBWorkerProvisioner(UnitProvisioner):
 class ORBAWSEC2WorkerManager:
     def __init__(self, config: ORBAWSEC2WorkerManagerConfig) -> None:
         self._config = config
-        self._worker_scheduler_address = config.worker_manager_config.effective_worker_scheduler_address
+        self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._event_loop = config.worker_config.event_loop
         self._logging_paths = config.logging_config.paths
         self._logging_level = config.logging_config.level
@@ -427,9 +430,9 @@ set +e
             workers_per_instance,
             worker_manager_config.drain_timeout_seconds,
         )
-        script += f"""{backend_prefix}nohup scaler_worker_manager baremetal_native {self._worker_scheduler_address!r} \\
+        script += f"""{backend_prefix}nohup scaler_worker_manager native {self._advertised_scheduler_address!r} \\
     {link_arguments} \\
-    --worker-type ORB \\
+    --worker-id-prefix ORB \\
     --worker-manager-id {wm_id} \\
     --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \\
     --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \\
