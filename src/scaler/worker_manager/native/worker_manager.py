@@ -6,10 +6,11 @@ from scaler.worker.worker import Worker
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
+    check_local_process_liveness,
     local_children_address,
     stop_local_process,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 class NativeWorkerProvisioner(UnitProvisioner):
     def __init__(self, config: NativeWorkerManagerConfig, children_address: AddressConfig) -> None:
         self._children_address = children_address
-        self._worker_scheduler_address = config.worker_manager_config.effective_worker_scheduler_address
+        self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._object_storage_address = config.worker_manager_config.object_storage_address
         self._capabilities = config.worker_config.per_worker_capabilities.capabilities
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
@@ -26,7 +27,6 @@ class NativeWorkerProvisioner(UnitProvisioner):
         self._task_queue_size = config.worker_config.per_worker_task_queue_size
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
         self._heartbeat_interval_seconds = config.worker_config.heartbeat_interval_seconds
-        self._task_timeout_seconds = config.worker_config.task_timeout_seconds
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
@@ -37,19 +37,18 @@ class NativeWorkerProvisioner(UnitProvisioner):
         self._logging_level = config.logging_config.level
         self._security_config = config.security
 
-        self._worker_prefix = config.worker_type
+        self._worker_id_prefix = config.worker_id_prefix
 
     def _create_worker(self, unit_id: str) -> Worker:
         return Worker(
-            name=f"{self._worker_prefix}|{unit_id}",
-            address=self._worker_scheduler_address,
+            name=f"{self._worker_id_prefix}|{unit_id}",
+            address=self._advertised_scheduler_address,
             object_storage_address=self._object_storage_address,
             preload=self._preload,
             capabilities=self._capabilities,
             io_threads=self._io_threads,
             task_queue_size=self._task_queue_size,
             heartbeat_interval_seconds=self._heartbeat_interval_seconds,
-            task_timeout_seconds=self._task_timeout_seconds,
             death_timeout_seconds=self._death_timeout_seconds,
             garbage_collect_interval_seconds=self._garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=self._trim_memory_threshold_bytes,
@@ -73,6 +72,10 @@ class NativeWorkerProvisioner(UnitProvisioner):
         assert isinstance(handle, Worker)
         await stop_local_process(handle)
         logger.info(f"stopped native worker {handle.identity!r}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, Worker)
+        return check_local_process_liveness(handle)
 
     def max_units(self) -> int:
         return self._max_task_concurrency

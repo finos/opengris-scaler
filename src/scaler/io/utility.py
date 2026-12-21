@@ -22,11 +22,14 @@ def deserialize(data: Buffer) -> Optional[BaseMessage]:
         payload = Message.from_bytes(bytes(data), traversal_limit_in_words=CAPNP_MESSAGE_SIZE_LIMIT)
     except (ValueError, RuntimeError) as e:
         raise CapnpDeserializationError(str(e)) from e
-    if not hasattr(payload, payload.which()):
-        logger.error(f"unknown message type: {payload.which()}")
+
+    try:
+        message_type = payload.which()
+    except AttributeError:
+        logger.error("the sender runs a later release, which has a message type that this one does not know")
         return None
 
-    return getattr(payload, payload.which())
+    return getattr(payload, message_type)
 
 
 def serialize(message: BaseMessage) -> bytes:

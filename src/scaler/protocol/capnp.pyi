@@ -181,6 +181,8 @@ class Task(BaseMessage):
     class Argument(CapnpStruct):
         type: Any
         data: bytes
+        keyword: str
+        shared: bool
 
         class ArgumentType(IntEnum):
             task = 0
@@ -283,6 +285,9 @@ class ObjectInstruction(BaseMessage):
 
 class WorkerDisconnectNotification(BaseMessage): ...
 class UnitShutdown(BaseMessage): ...
+class UnitHello(BaseMessage): ...
+class UnitAdmit(BaseMessage): ...
+class UnitDraining(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class ClientDisconnect(BaseMessage):
@@ -350,6 +355,7 @@ class StateGraphTask(BaseMessage):
         target = 1
 
 class ProcessorInitialized(BaseMessage): ...
+class ProcessorStop(BaseMessage): ...
 
 class InformationRequest(BaseMessage):
     request: bytes
@@ -387,6 +393,10 @@ class Message(CapnpUnionStruct):
     workerDisconnectNotification: WorkerDisconnectNotification
     unitShutdown: UnitShutdown
     workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
+    processorStop: ProcessorStop
+    unitHello: UnitHello
+    unitAdmit: UnitAdmit
+    unitDraining: UnitDraining
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]

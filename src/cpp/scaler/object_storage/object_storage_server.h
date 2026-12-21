@@ -43,8 +43,6 @@ public:
         // called on this thread with the bound address, which differs from `address` where that names port 0
         std::function<void(const scaler::ymq::Address&)> onReady = [](const scaler::ymq::Address&) {});
 
-    void shutdown();
-
 private:
     struct Client {
         Identity _identity;

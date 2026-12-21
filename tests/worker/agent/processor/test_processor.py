@@ -285,8 +285,7 @@ class ProcessorRunForeverTest(unittest.TestCase):
         self.processor._object_cache = Mock()
 
     def test_system_exit_is_logged_and_re_raised(self) -> None:
-        # A task calling sys.exit(3) raises SystemExit, which __process_task's `except Exception` does not
-        # catch, so it unwinds into __run_forever.
+        # A task calling sys.exit(3) raises SystemExit, which __process_task re-raises into __run_forever.
         agent: Any = self.processor._connector_agent
         agent.receive.side_effect = SystemExit(3)
 

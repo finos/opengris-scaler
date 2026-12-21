@@ -1,7 +1,9 @@
 import dataclasses
+import difflib
 import os
+import sys
 import tomllib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from scaler.config.type_utils import get_type_args, is_config_class
 
@@ -16,10 +18,55 @@ def _find_config_arg(argv: List[str]) -> Optional[str]:
     return None
 
 
-def _load_toml(config_path: str) -> Dict[str, Any]:
-    """Parse a TOML file and return its full contents as a dict."""
+def _load_toml(config_path: str, sections: Tuple[str, ...]) -> Dict[str, Any]:
+    """Parse a TOML file, warn about each section that is not one of sections, and return its full contents."""
     with open(config_path, "rb") as f:
-        return tomllib.load(f)
+        toml_data = tomllib.load(f)
+
+    for section in toml_data:
+        if section not in sections:
+            _print_warning(f"ignoring unknown config section [{section}]{_suggest(section, sections)}")
+
+    return toml_data
+
+
+def _warn_about_unknown_keys(section: str, section_data: Dict[str, Any], cls: type) -> None:
+    """A misspelled key leaves the default of the right one in place, and nothing else would show it."""
+    key_to_dest, nested_classes = _get_toml_keys(cls)
+    for key, value in section_data.items():
+        name = key.replace("-", "_")
+        if name in nested_classes and isinstance(value, dict):
+            _warn_about_unknown_keys(f"{section}.{key}", value, nested_classes[name])
+        elif name in nested_classes:
+            _print_warning(f"ignoring config key {key} in [{section}], which must be a table")
+        elif name not in key_to_dest:
+            _print_warning(f"ignoring unknown config key {key} in [{section}]{_suggest(name, key_to_dest)}")
+
+
+def _print_warning(message: str) -> None:
+    print(f"warning: {message}", file=sys.stderr)  # the config that sets up logging is still being read
+
+
+def _suggest(name: str, known_names: Iterable[str]) -> str:
+    closest_names = difflib.get_close_matches(name, known_names, n=1)
+    return f", did you mean {closest_names[0]}?" if closest_names else ""
+
+
+def _get_toml_keys(cls: type) -> Tuple[Dict[str, str], Dict[str, type]]:
+    """Return the argparse dest of each TOML key of a section, and the config class of each table inside of it."""
+    key_to_dest: Dict[str, str] = {}
+    nested_classes: Dict[str, type] = {}
+    for f in dataclasses.fields(cls):
+        if is_config_class(f.type):
+            nested_classes[f.name] = f.type  # type: ignore[assignment]
+            for ff in dataclasses.fields(f.type):  # type: ignore[arg-type]
+                long = ff.metadata.get("long", f"--{ff.name.replace('_', '-')}")
+                key_to_dest[long.lstrip("-").replace("-", "_")] = ff.name
+        elif "subcommand" not in f.metadata and "section" not in f.metadata:
+            long = f.metadata.get("long", f"--{f.name.replace('_', '-')}")
+            key_to_dest[long.lstrip("-").replace("-", "_")] = f.name
+
+    return key_to_dest, nested_classes
 
 
 def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str, Any]:
@@ -29,24 +76,20 @@ def _toml_section_defaults(section_data: Dict[str, Any], cls: type) -> Dict[str,
     underscores or hyphens interchangeably. For fields without an explicit long
     name, the field name is used (which equals the auto-derived long name).
     Only returns keys that correspond to actual fields on cls (and its nested
-    ConfigClass fields), so unrelated TOML keys are silently ignored.
+    ConfigClass fields).
+
+    The keys of a nested ConfigClass field are in the section itself, or in a table with the name of the field.
+    For example, the table [scheduler.logging_config] holds the keys of the scheduler's logging_config field.
     """
-    # Map normalized TOML key -> argparse dest (field name).
-    key_to_dest: Dict[str, str] = {}
-    for f in dataclasses.fields(cls):
-        if is_config_class(f.type):
-            for ff in dataclasses.fields(f.type):  # type: ignore[arg-type]
-                long = ff.metadata.get("long", f"--{ff.name.replace('_', '-')}")
-                key_to_dest[long.lstrip("-").replace("-", "_")] = ff.name
-        elif "subcommand" not in f.metadata and "section" not in f.metadata:
-            long = f.metadata.get("long", f"--{f.name.replace('_', '-')}")
-            key_to_dest[long.lstrip("-").replace("-", "_")] = f.name
+    key_to_dest, nested_classes = _get_toml_keys(cls)
 
     result: Dict[str, Any] = {}
     for key, value in section_data.items():
-        dest = key_to_dest.get(key.replace("-", "_"))
-        if dest is not None:
-            result[dest] = value
+        name = key.replace("-", "_")
+        if name in key_to_dest:
+            result[key_to_dest[name]] = value
+        elif name in nested_classes and isinstance(value, dict):
+            result.update(_toml_section_defaults(value, nested_classes[name]))
     return result
 
 

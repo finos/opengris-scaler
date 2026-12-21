@@ -43,7 +43,6 @@ def main() -> None:
                 per_worker_capabilities=WorkerCapabilities({"gpu": -1}),
                 per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                 heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
-                task_timeout_seconds=base_worker_config.task_timeout_seconds,
                 death_timeout_seconds=base_worker_config.death_timeout_seconds,
                 garbage_collect_interval_seconds=base_worker_config.garbage_collect_interval_seconds,
                 trim_memory_threshold_bytes=base_worker_config.trim_memory_threshold_bytes,
@@ -61,7 +60,7 @@ def main() -> None:
     gpu_manager_process = multiprocessing.get_context("spawn").Process(target=gpu_manager.run)
     gpu_manager_process.start()
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         gpu_future = client.submit_verbose(gpu_task, args=(16.0,), kwargs={}, capabilities={"gpu": 1})
         cpu_future = client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities={})
         gpu_future.result()

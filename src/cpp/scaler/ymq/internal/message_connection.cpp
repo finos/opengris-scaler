@@ -274,8 +274,10 @@ void MessageConnection::recvMagicNumber() noexcept
         const bool magicIsValid = std::memcmp(payload->data(), magicString.data(), magicString.size()) == 0;
 
         if (!magicIsValid) {
-            _logger.log(Logger::LoggingLevel::error, "Invalid YMQ magic string received");
-            onRemoteDisconnect(DisconnectReason::Aborted);
+            _logger.log(
+                Logger::LoggingLevel::error,
+                "Invalid YMQ magic string received: the remote end runs another YMQ version, or another protocol");
+            onRemoteDisconnect(DisconnectReason::ProtocolMismatch);
             return;
         }
 

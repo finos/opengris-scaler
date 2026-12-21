@@ -17,6 +17,8 @@ struct Task {
     struct Argument {
         type @0 :ArgumentType;
         data @1 :Data;
+        keyword @2 :Text;   # the parameter that takes this argument, empty for a positional argument
+        shared @3 :Bool;    # the tasks of a processor get the same object, otherwise each gets its own copy
 
         enum ArgumentType {
             task @0;
@@ -96,7 +98,7 @@ struct WorkerHeartbeatEcho {
 }
 
 struct WorkerManagerHeartbeat {
-    maxTaskConcurrency @0 :UInt32;
+    maxTaskConcurrency @0 :Int32;      # -1 for no limit
     capabilities @1 :List(CommonType.TaskCapability);
     workerManagerID @2 :Data;
     activeTaskConcurrency @3 :UInt32;  # task slots of the units that serve
@@ -135,6 +137,20 @@ struct WorkerDisconnectNotification {
 # Parent -> unit (owner -> scheduler, scheduler -> worker manager, worker manager -> worker or child manager): finish
 # the running tasks, take no new one, then exit.
 struct UnitShutdown {
+}
+
+# Unit -> its worker manager, on every heartbeat interval until answered: admit me. A worker dials the scheduler only
+# once admitted. The manager answers UnitAdmit, UnitShutdown to refuse, or nothing while the unit's create is in flight.
+struct UnitHello {
+}
+
+# Worker manager -> unit: serve. Answers UnitHello.
+struct UnitAdmit {
+}
+
+# Child manager -> its parent manager, on SIGTERM: the child drains its fleet on its own, and the parent replaces it.
+# Sent again with every heartbeat, until WorkerManagerDisconnectNotification once the fleet is gone.
+struct UnitDraining {
 }
 
 # Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.
@@ -220,6 +236,9 @@ struct StateGraphTask {
 struct ProcessorInitialized {
 }
 
+struct ProcessorStop {
+}
+
 struct InformationRequest {
     request @0 :Data;
 }
@@ -270,5 +289,11 @@ struct Message {
 
         unitShutdown @27 :UnitShutdown;
         workerManagerDisconnectNotification @28 :WorkerManagerDisconnectNotification;
+
+        processorStop @29 :ProcessorStop;
+
+        unitHello @30 :UnitHello;
+        unitAdmit @31 :UnitAdmit;
+        unitDraining @32 :UnitDraining;
     }
 }

@@ -1,4 +1,6 @@
+import contextlib
 import dataclasses
+import io
 import unittest
 from typing import Any, ContextManager, Dict, List, Optional
 from unittest.mock import MagicMock, patch
@@ -153,7 +155,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
     def test_worker_manager_native_parsed_from_toml(self) -> None:
         toml = {
             "worker_manager": {
-                "type": "baremetal_native",
+                "type": "native",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-1",
             }
@@ -162,10 +164,45 @@ class TestScalerAllConfigShape(unittest.TestCase):
         self.assertEqual(len(config.worker_managers), 1)
         self.assertIsInstance(config.worker_managers[0], NativeWorkerManagerConfig)
 
+    def test_unknown_keys_are_named(self) -> None:
+        native = {"scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1", "type": "native"}
+        toml = {
+            "scheduler": {
+                "bind_address": "tcp://127.0.0.1:6378",
+                "object_storage_address": "tcp://127.0.0.1:6379",
+                "worker_timeout_second": 600,
+            },
+            "worker_manager": [native, {**native, "max_task_concurency": 1}],
+        }
+        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+            self._parse(toml)
+
+        self.assertEqual(
+            stderr.getvalue().splitlines(),
+            [
+                "warning: ignoring unknown config key worker_timeout_second in [scheduler],"
+                " did you mean worker_timeout_seconds?",
+                "warning: ignoring unknown config key max_task_concurency in [worker_manager #2],"
+                " did you mean max_task_concurrency?",
+            ],
+        )
+
+    def test_unknown_worker_manager_type_is_named(self) -> None:
+        """A worker manager whose type no class has fails with that type and the valid types."""
+        native = {"scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"}
+        for entry, named in (({**native, "type": "aws_hpc"}, "'aws_hpc'"), (native, "None")):
+            with (
+                self.subTest(named=named),
+                self.assertRaisesRegex(
+                    ValueError, rf"^worker_manager #1: type must be one of native, .*oci_job, got {named}$"
+                ),
+            ):
+                self._parse({"worker_manager": entry})
+
     def test_per_manager_worker_io_threads_from_toml(self) -> None:
         toml = {
             "worker_manager": {
-                "type": "baremetal_native",
+                "type": "native",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-1",
                 "io_threads": 4,
@@ -177,7 +214,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
     def test_per_manager_event_loop_from_toml(self) -> None:
         toml = {
             "worker_manager": {
-                "type": "baremetal_native",
+                "type": "native",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-1",
                 "event_loop": "builtin",
@@ -189,8 +226,8 @@ class TestScalerAllConfigShape(unittest.TestCase):
     def test_multiple_worker_managers_from_toml(self) -> None:
         toml = {
             "worker_manager": [
-                {"type": "baremetal_native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"},
-                {"type": "baremetal_native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-2"},
+                {"type": "native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"},
+                {"type": "native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-2"},
             ]
         }
         config = self._parse(toml)
@@ -199,7 +236,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
     def _native_base(self, **extra: Any) -> Dict[str, Any]:
         return {
             "worker_manager": {
-                "type": "baremetal_native",
+                "type": "native",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-1",
                 **extra,
@@ -221,9 +258,9 @@ class TestScalerAllConfigShape(unittest.TestCase):
         caps = config.worker_managers[0].worker_config.per_worker_capabilities
         self.assertIn("linux", caps.capabilities)
 
-    def test_worker_config_task_timeout_seconds(self) -> None:
-        config = self._parse(self._native_base(task_timeout_seconds=300))
-        self.assertEqual(config.worker_managers[0].worker_config.task_timeout_seconds, 300)
+    def test_worker_config_death_timeout_seconds(self) -> None:
+        config = self._parse(self._native_base(death_timeout_seconds=400))
+        self.assertEqual(config.worker_managers[0].worker_config.death_timeout_seconds, 400)
 
     def test_orb_aws_ec2_worker_manager_parsed_from_toml(self) -> None:
         toml = {
@@ -262,7 +299,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
     def test_mixed_native_and_orb_aws_ec2_worker_managers(self) -> None:
         toml = {
             "worker_manager": [
-                {"type": "baremetal_native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"},
+                {"type": "native", "scheduler_address": "tcp://127.0.0.1:6378", "worker_manager_id": "wm-1"},
                 {
                     "type": "orb_aws_ec2",
                     "scheduler_address": "tcp://127.0.0.1:6378",
@@ -278,14 +315,14 @@ class TestScalerAllConfigShape(unittest.TestCase):
         self.assertIsInstance(config.worker_managers[0], NativeWorkerManagerConfig)
         self.assertIsInstance(config.worker_managers[1], ORBAWSEC2WorkerManagerConfig)
 
-    def test_oci_hpc_worker_manager_parsed_from_toml(self) -> None:
-        from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
+    def test_oci_job_worker_manager_parsed_from_toml(self) -> None:
+        from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConfig
 
         toml = {
             "worker_manager": {
-                "type": "oci_hpc",
+                "type": "oci_job",
                 "scheduler_address": "tcp://127.0.0.1:6378",
-                "worker_manager_id": "wm-oci-hpc",
+                "worker_manager_id": "wm-oci-job",
                 "compartment_id": "ocid1.compartment.oc1..example",
                 "availability_domain": "AD-1",
                 "subnet_id": "ocid1.subnet.oc1.phx.example",
@@ -296,14 +333,14 @@ class TestScalerAllConfigShape(unittest.TestCase):
         }
         config = self._parse(toml)
         self.assertEqual(len(config.worker_managers), 1)
-        self.assertIsInstance(config.worker_managers[0], OCIHPCWorkerManagerConfig)
+        self.assertIsInstance(config.worker_managers[0], OCIJobWorkerManagerConfig)
 
-    def test_oci_raw_worker_manager_parsed_from_toml(self) -> None:
-        from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+    def test_oci_instance_worker_manager_parsed_from_toml(self) -> None:
+        from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 
         toml = {
             "worker_manager": {
-                "type": "oci_raw",
+                "type": "oci_instance",
                 "scheduler_address": "tcp://127.0.0.1:6378",
                 "worker_manager_id": "wm-oci-raw",
                 "children_address": "tcp://203.0.113.10:6390",
@@ -317,7 +354,7 @@ class TestScalerAllConfigShape(unittest.TestCase):
         }
         config = self._parse(toml)
         self.assertEqual(len(config.worker_managers), 1)
-        self.assertIsInstance(config.worker_managers[0], OCIRawWorkerManagerConfig)
+        self.assertIsInstance(config.worker_managers[0], OCIInstanceWorkerManagerConfig)
 
 
 class TestRunWorkerManager(unittest.TestCase):

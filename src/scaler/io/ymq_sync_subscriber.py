@@ -1,4 +1,3 @@
-import logging
 import threading
 from datetime import timedelta
 from typing import Callable, Optional
@@ -10,8 +9,6 @@ from scaler.io.utility import deserialize
 from scaler.io.ymq import ConnectorSocket, IOContext
 from scaler.io.ymq.utils import to_tls_config
 from scaler.protocol.capnp import BaseMessage
-
-logger = logging.getLogger(__name__)
 
 
 class YMQSyncSubscriber(SyncSubscriber):
@@ -69,7 +66,6 @@ class YMQSyncSubscriber(SyncSubscriber):
     def __routine_receive(self, payload: bytes) -> None:
         result: Optional[BaseMessage] = deserialize(payload)
         if result is None:
-            logger.error(f"received unknown message: {payload!r}")
             return
 
         self._callback(result)

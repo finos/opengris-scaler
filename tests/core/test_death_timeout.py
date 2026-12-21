@@ -13,7 +13,6 @@ from scaler.config.defaults import (
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
     DEFAULT_PER_WORKER_QUEUE_SIZE,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig
@@ -51,7 +50,6 @@ class TestDeathTimeout(unittest.TestCase):
             heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
             garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
             trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
-            task_timeout_seconds=DEFAULT_TASK_TIMEOUT_SECONDS,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
             logging_paths=DEFAULT_LOGGING_PATHS,
@@ -69,8 +67,8 @@ class TestDeathTimeout(unittest.TestCase):
         cluster = SchedulerClusterCombo(
             n_workers=2, per_worker_task_queue_size=2, event_loop="builtin", protected=False
         )
-        address = cluster.get_address()
-        client = Client(address=address)
+        address = cluster.scheduler_address
+        client = Client(scheduler_address=address)
 
         time.sleep(10)
         logging.info("Shutting down")
@@ -100,7 +98,7 @@ class TestDeathTimeout(unittest.TestCase):
             event_loop="builtin",
             client_timeout_seconds=client_timeout_seconds,
         )
-        address = cluster.get_address()
+        address = cluster.scheduler_address
 
         try:
             with Client(address, timeout_seconds=client_timeout_seconds) as client:
