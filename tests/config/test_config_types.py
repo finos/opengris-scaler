@@ -2,7 +2,7 @@ import unittest
 
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.http import HTTPConfig
-from scaler.config.types.worker import WorkerCapabilities, WorkerNames
+from scaler.config.types.worker import WorkerCapabilities, WorkerNames, format_capabilities, parse_capabilities
 
 
 class TestConfigTypes(unittest.TestCase):
@@ -103,6 +103,26 @@ class TestConfigTypes(unittest.TestCase):
             with self.subTest(text=text):
                 with self.assertRaisesRegex(ValueError, "Expected an integer, but got"):
                     WorkerCapabilities.from_string(text)
+
+    def test_format_capabilities(self) -> None:
+        """Test that flag capabilities are written as bare names and valued ones as name=value."""
+        self.assertEqual(format_capabilities({"linux": -1, "cpu": 4}), "linux,cpu=4")
+        self.assertEqual(format_capabilities({}), "")
+
+    def test_capabilities_round_trip(self) -> None:
+        """Test that parsing a formatted string gives back the same capabilities, whichever form was parsed."""
+        for text in ["", "linux", "linux,cpu=4", "gpu=0", "linux=-1,cpu=4", "cpu=-2"]:
+            with self.subTest(text=text):
+                capabilities = parse_capabilities(text)
+                self.assertEqual(parse_capabilities(format_capabilities(capabilities)), capabilities)
+                self.assertEqual(
+                    WorkerCapabilities.from_string(str(WorkerCapabilities(capabilities))).capabilities, capabilities
+                )
+
+    def test_worker_capabilities_str_matches_format(self) -> None:
+        """Test that the config value prints the shorthand form, and an empty string when there are none."""
+        self.assertEqual(str(WorkerCapabilities.from_string("linux=-1,cpu=4")), "linux,cpu=4")
+        self.assertEqual(str(WorkerCapabilities()), "")
 
     def test_worker_capabilities_multiple_equals(self) -> None:
         """Test that only the first '=' separates name and value, so 'a=1=2' has a non-integer value."""

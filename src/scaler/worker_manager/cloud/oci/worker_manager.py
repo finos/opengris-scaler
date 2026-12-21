@@ -11,10 +11,10 @@ import oci
 from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
+from scaler.config.types.worker import format_capabilities
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
