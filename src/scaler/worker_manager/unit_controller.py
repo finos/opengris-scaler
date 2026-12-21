@@ -28,7 +28,7 @@ from scaler.utility.semantic_conventions import (
     WORKER_MANAGER_DESTROY_UNIT_SPAN,
     WORKER_MANAGER_DRAIN_UNIT_SPAN,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +82,10 @@ class UnitController(Looper, Reporter):
     Every provisioner call runs in the background, so a slow cloud API never stops the routine. The controller sends
     no message: the runner answers each unit heartbeat from the state the controller keeps.
 
-    A unit is supervised by its messages alone: its hello asks to serve, its heartbeat says it works, and its disconnect
-    notification says it is gone. A unit that sends no heartbeat, such as a crashed or deadlocked worker, is lost.
+    A unit is supervised by its messages: its hello asks to serve, its heartbeat says it works, UnitDraining says it
+    drains on its own, and its disconnect notification says it is gone.
+    A unit that sends no heartbeat, such as a deadlocked worker, is lost.
+    A unit that its provisioner sees die, such as a killed local process, is lost at once.
 
     A unit talks to the scheduler only once admitted, so a unit that is not active holds no task. A unit shed before its
     admission is destroyed without a drain, and refused if it says hello first.
@@ -171,6 +173,15 @@ class UnitController(Looper, Reporter):
             self._on_unit_lost(unit)
         self._set_state(unit, UnitState.stopping)
 
+    def on_unit_draining(self, unit_id: str) -> None:
+        """The unit drains on its own, such as one its platform retires: shed it, which replaces it without a loss."""
+        unit = self._units.get(unit_id)
+        if unit is None or not self.is_unit_serving(unit_id):
+            return  # a repeat, or a unit already shed
+
+        logger.info(f"unit {unit_id!r} drains on its own from state {unit.state.name}")
+        self._shed(unit)
+
     def is_unit_serving(self, unit_id: str) -> bool:
         """False for a unit that must drain: one told to, or one this controller does not know."""
         unit = self._units.get(unit_id)
@@ -223,6 +234,7 @@ class UnitController(Looper, Reporter):
         )
 
     async def routine(self) -> None:
+        self._sweep_ended_units()
         self._sweep_silent_units()
         self._sweep_drains()
         self._reconcile()
@@ -255,6 +267,23 @@ class UnitController(Looper, Reporter):
         backoff_seconds = self._restart_backoff_seconds * 2**doublings
         self._create_not_before = time.monotonic() + backoff_seconds
         logger.warning(f"{self._consecutive_unit_losses} consecutive unit loss(es): no create for {backoff_seconds}s")
+
+    def _sweep_ended_units(self) -> None:
+        """Destroy each unit that its provisioner saw end, such as a killed local process: it sends nothing again."""
+        for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
+            liveness = self._provisioner.check_unit_liveness(unit.handle)
+            match liveness:
+                case UnitLiveness.alive:
+                    continue
+                case UnitLiveness.exited:
+                    self.on_unit_disconnect(unit.unit_id)  # the same as its notification, whichever arrives first
+                case UnitLiveness.died:
+                    logger.warning(f"unit {unit.unit_id!r} died from state {unit.state.name}, destroying it")
+                    if unit.state != UnitState.draining:
+                        self._on_unit_lost(unit)
+                    self._set_state(unit, UnitState.stopping, drain_error="died while draining")
+                case _:
+                    assert_never(liveness)
 
     def _sweep_silent_units(self) -> None:
         """Destroy each unit that exists but sent no heartbeat in time. A silent unit that serves counts as lost."""

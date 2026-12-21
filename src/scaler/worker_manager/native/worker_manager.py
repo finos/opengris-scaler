@@ -7,10 +7,11 @@ from scaler.worker.worker import Worker
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
+    check_local_process_liveness,
     local_children_address,
     stop_local_process,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,10 @@ class NativeWorkerProvisioner(UnitProvisioner):
         assert isinstance(handle, Worker)
         await stop_local_process(handle)
         logger.info(f"stopped native worker {handle.identity!r}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, Worker)
+        return check_local_process_liveness(handle)
 
     def max_units(self) -> int:
         return self._max_task_concurrency

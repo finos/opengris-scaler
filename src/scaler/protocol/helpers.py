@@ -116,6 +116,7 @@ PROTOCOL: bidict.bidict[str, type] = bidict.bidict(
         "processorStop": capnp.ProcessorStop,
         "unitHello": capnp.UnitHello,
         "unitAdmit": capnp.UnitAdmit,
+        "unitDraining": capnp.UnitDraining,
         "telemetryBatch": capnp.TelemetryBatch,
     }
 )

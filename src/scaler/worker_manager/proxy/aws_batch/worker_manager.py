@@ -7,10 +7,11 @@ from scaler.utility.telemetry import accepts_relayed_telemetry
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
+    check_local_process_liveness,
     local_children_address,
     stop_local_process,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.aws_batch.worker import create_aws_batch_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -59,6 +60,10 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         assert isinstance(handle, WorkerProcess)
         await stop_local_process(handle)
         logger.info(f"stopped Batch worker process {handle.name!r}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, WorkerProcess)
+        return check_local_process_liveness(handle)
 
     def max_units(self) -> int:
         return self._max_units

@@ -15,7 +15,7 @@ from scaler.worker_manager.cloud.child_command import (
     load_requirements_content,
     unit_environment,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -195,6 +195,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
         if failures:
             raise RuntimeError(f"ECS stop task {handle!r} failed: {failures}")
         logger.info(f"stopped ECS task {handle!r}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        return UnitLiveness.alive  # a lost task says nothing: the unit timeout catches it
 
     def max_units(self) -> int:
         return self._max_instances

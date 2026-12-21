@@ -29,7 +29,7 @@ from scaler.worker_manager.cloud.child_command import (
     load_requirements_content,
     unit_environment,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -144,6 +144,9 @@ class ORBWorkerProvisioner(UnitProvisioner):
         await self._sdk.create_return_request(machine_ids=[instance_id])
         await self._sdk.delete_template(template_id=template_id)
         logger.info(f"returned instance {instance_id}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        return UnitLiveness.alive  # a lost instance says nothing: the unit timeout catches it
 
     def max_units(self) -> int:
         return self._max_instances
