@@ -41,7 +41,7 @@ from scaler.utility.metadata.task_flags import TaskFlags
 from scaler.worker_manager.mixins import UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
-from scaler.worker_manager.unit_controller import Unit, UnitController, UnitState
+from scaler.worker_manager.unit_controller import ProvisionerUnitController, Unit, UnitState
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 4
@@ -70,16 +70,16 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             worker_manager_id=WorkerManagerID(b"mgr"),
             scale_down_cooldown_seconds=60,
         )
-        self.controller = UnitController(provisioner, {}, worker_manager_config)
+        self.controller = ProvisionerUnitController(provisioner, {}, worker_manager_config)
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=worker_manager_config,
             heartbeat_interval_seconds=5,
-            create_fleet_controller=lambda _children_address: self.controller,
+            create_unit_controller=lambda _children_address: self.controller,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
         # _get_loops creates the controller after the bind, which never runs here
-        self.runner._fleet_controller = self.controller
+        self.runner._unit_controller = self.controller
         self.binder = AsyncMock()
         self.runner._binder_children = self.binder
 
@@ -141,18 +141,18 @@ class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
         worker_manager_config = WorkerManagerConfig(
             scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"), worker_manager_id=WorkerManagerID(b"mgr")
         )
-        self.controller = UnitController(self.provisioner, {}, worker_manager_config)
+        self.controller = ProvisionerUnitController(self.provisioner, {}, worker_manager_config)
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=worker_manager_config,
             heartbeat_interval_seconds=5,
-            create_fleet_controller=lambda _children_address: self.controller,
+            create_unit_controller=lambda _children_address: self.controller,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             parent_address=AddressConfig.from_string("tcp://127.0.0.1:3"),
             unit_id="child-unit",
         )
         # _get_loops creates the controller after the bind, which never runs here
-        self.runner._fleet_controller = self.controller
+        self.runner._unit_controller = self.controller
         self.binder = AsyncMock()
         self.runner._binder_children = self.binder
         self.parent = AsyncMock()
@@ -294,19 +294,19 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         worker_manager_config = WorkerManagerConfig(
             scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"), worker_manager_id=WorkerManagerID(b"mgr")
         )
-        self.controller = UnitController(self.provisioner, {"cpu": 4}, worker_manager_config)
+        self.controller = ProvisionerUnitController(self.provisioner, {"cpu": 4}, worker_manager_config)
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=worker_manager_config,
             heartbeat_interval_seconds=5,
-            create_fleet_controller=lambda _children_address: self.controller,
+            create_unit_controller=lambda _children_address: self.controller,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
         connector = AsyncMock()
         connector.send = self.send_mock
         self.runner._connector_parent = connector
         # _get_loops creates the controller after the bind, which never runs here
-        self.runner._fleet_controller = self.controller
+        self.runner._unit_controller = self.controller
 
     async def test_a_manager_without_a_limit_advertises_no_limit_on_the_wire(self) -> None:
         """NO_LIMIT is not multiplied by the task concurrency per unit, and survives serialization."""
@@ -369,11 +369,11 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         """A worker and a child manager report their exit with their own notification; both end the unit."""
         for notification in (WorkerDisconnectNotification(), WorkerManagerDisconnectNotification()):
             with self.subTest(notification=type(notification).__name__):
-                self.runner._fleet_controller.on_unit_disconnect = MagicMock()  # type: ignore[method-assign]
+                self.runner._unit_controller.on_unit_disconnect = MagicMock()  # type: ignore[method-assign]
 
                 await self.runner._on_receive_child(b"unit-1", notification)
 
-                self.runner._fleet_controller.on_unit_disconnect.assert_called_once_with("unit-1")
+                self.runner._unit_controller.on_unit_disconnect.assert_called_once_with("unit-1")
 
     async def test_a_worker_heartbeat_gets_an_echo(self) -> None:
         binder = AsyncMock()
@@ -394,7 +394,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
             self.controller._units[unit_id] = Unit(
                 unit_id=unit_id, handle=unit_id, state=UnitState.active, state_since=time.monotonic()
             )
-            self.runner._fleet_controller.on_unit_heartbeat(unit_id, active_task_concurrency=1, assigned_tasks=0)
+            self.runner._unit_controller.on_unit_heartbeat(unit_id, active_task_concurrency=1, assigned_tasks=0)
         binder = AsyncMock()
         self.runner._binder_children = binder
 
@@ -416,17 +416,17 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
         worker_manager_config = WorkerManagerConfig(
             scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"), worker_manager_id=WorkerManagerID(b"mgr")
         )
-        controller = UnitController(MagicMock(spec=UnitProvisioner), {}, worker_manager_config)
+        controller = ProvisionerUnitController(MagicMock(spec=UnitProvisioner), {}, worker_manager_config)
         self.runner = WorkerManagerRunner(
             name="test_runner",
             worker_manager_config=worker_manager_config,
             heartbeat_interval_seconds=5,
-            create_fleet_controller=lambda _children_address: controller,
+            create_unit_controller=lambda _children_address: controller,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             ready_file=self.ready_file,
         )
         # _get_loops creates the controller after the bind, which never runs here
-        self.runner._fleet_controller = controller
+        self.runner._unit_controller = controller
 
     @override
     def tearDown(self) -> None:
@@ -444,7 +444,7 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ready.read().strip(), str(os.getpid()))
 
     async def test_a_command_after_shutdown_began_writes_no_ready_file(self) -> None:
-        self.runner._fleet_controller.begin_shutdown()
+        self.runner._unit_controller.begin_shutdown()
         await self.__command(2)
         self.assertFalse(os.path.exists(self.ready_file))
 

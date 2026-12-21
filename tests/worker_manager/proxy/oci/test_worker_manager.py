@@ -5,13 +5,14 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.oci.worker_manager import OCIJobWorkerManager, OCIJobWorkerProvisioner
-from scaler.worker_manager.unit_controller import UnitController
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 
 def _provisioner(runner: MagicMock) -> OCIJobWorkerProvisioner:
-    """The provisioner of the fleet controller that the manager's runner creates once it binds its children address."""
-    controller = runner.call_args.kwargs["create_fleet_controller"](AddressConfig.from_string("tcp://127.0.0.1:2"))
-    assert isinstance(controller, UnitController) and isinstance(controller._provisioner, OCIJobWorkerProvisioner)
+    """The provisioner of the unit controller that the manager's runner creates once it binds its children address."""
+    controller = runner.call_args.kwargs["create_unit_controller"](AddressConfig.from_string("tcp://127.0.0.1:2"))
+    assert isinstance(controller, ProvisionerUnitController)
+    assert isinstance(controller._provisioner, OCIJobWorkerProvisioner)
     return controller._provisioner
 
 
