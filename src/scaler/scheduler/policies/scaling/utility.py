@@ -1,6 +1,7 @@
 from types import MappingProxyType
 from typing import Dict, FrozenSet, Iterable, Mapping, Sequence, Tuple, TypeVar
 
+from scaler.config.types.capability import capabilities_to_list
 from scaler.protocol.capnp import Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
@@ -30,7 +31,9 @@ def build_set_desired_command(desired_per_capset: Sequence[Tuple[FrozenSet[str],
     yields a command whose requests list is empty (declarative "no opinion").
     """
     requests = [
-        WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=max(0, count), capabilities=sorted(caps))
+        WorkerManagerCommand.DesiredTaskConcurrencyRequest(
+            taskConcurrency=max(0, count), capabilities=capabilities_to_list(caps)
+        )
         for caps, count in desired_per_capset
     ]
     return WorkerManagerCommand(setDesiredTaskConcurrencyRequests=requests)

@@ -17,7 +17,7 @@ from scaler.config.constants import (
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.capability import CapabilitiesConfig
+from scaler.config.types.capability import CapabilitiesConfig, capabilities_to_list
 from scaler.io import ymq
 from scaler.io.mixins import AsyncBinder, AsyncConnector, ConnectorRemoteType, NetworkBackend
 from scaler.io.network_backends import get_network_backend_from_env
@@ -165,7 +165,7 @@ class WorkerManagerRunner:
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
                 maxTaskConcurrency=max_task_concurrency,
-                capabilities=sorted(self._capabilities.capabilities),
+                capabilities=capabilities_to_list(self._capabilities.capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,

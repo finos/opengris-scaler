@@ -5,7 +5,7 @@ import psutil
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.config.types.capability import CapabilitiesConfig
+from scaler.config.types.capability import CapabilitiesConfig, capabilities_to_list
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
 from scaler.protocol.helpers import to_capnp_cpu
@@ -100,7 +100,7 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
             latencyMicroseconds=self._latency_microseconds,
             taskLock=not self._task_manager.can_accept_task(),
             processors=self._processor_status_provider.get_processor_statuses(),
-            capabilities=sorted(self._capabilities.capabilities),
+            capabilities=capabilities_to_list(self._capabilities.capabilities),
             workerManagerID=self._worker_manager_id,
             state=WorkerState.draining if self._task_manager.is_draining() else WorkerState.active,
         )

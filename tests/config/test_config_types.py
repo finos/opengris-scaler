@@ -3,7 +3,7 @@ import pickle
 import unittest
 
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.capability import CapabilitiesConfig
+from scaler.config.types.capability import CapabilitiesConfig, capabilities_to_list
 from scaler.config.types.http import HTTPConfig
 from scaler.config.types.worker import WorkerNames
 
@@ -66,6 +66,11 @@ class TestConfigTypes(unittest.TestCase):
         self.assertEqual(len(wn), 2)
         wn_empty = WorkerNames.from_string("")
         self.assertEqual(wn_empty.names, [])
+
+    def test_capabilities_to_list_sorts_mutable_and_frozen_sets(self) -> None:
+        names = {"linux", "gpu", "cpu"}
+        self.assertEqual(capabilities_to_list(names), ["cpu", "gpu", "linux"])
+        self.assertEqual(capabilities_to_list(frozenset(names)), ["cpu", "gpu", "linux"])
 
     def test_capabilities_config_round_trip(self) -> None:
         parsed = CapabilitiesConfig.from_string(" linux, GPU_1-v2.0,linux ")

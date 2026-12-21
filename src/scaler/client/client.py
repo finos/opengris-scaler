@@ -21,7 +21,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.constants import CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS
 from scaler.config.defaults import DEFAULT_CLIENT_TIMEOUT_SECONDS, DEFAULT_HEARTBEAT_INTERVAL_SECONDS
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.capability import validate_capabilities
+from scaler.config.types.capability import capabilities_to_list, validate_capabilities
 from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
@@ -735,9 +735,9 @@ class Client:
 
     def __task_capabilities(self, capabilities: Optional[set[str]]) -> list[str]:
         if capabilities is None:
-            return sorted(self._capabilities)
+            return capabilities_to_list(self._capabilities)
         validate_capabilities(capabilities)
-        return sorted(capabilities)
+        return capabilities_to_list(capabilities)
 
     def __get_task_flags(self) -> TaskFlags:
         parent_task_priority = self.__get_parent_task_priority()

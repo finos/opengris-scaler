@@ -10,6 +10,10 @@ def validate_capabilities(capabilities: set[str]) -> None:
     _validate_names(capabilities)
 
 
+def capabilities_to_list(capabilities: AbstractSet[str]) -> list[str]:
+    return sorted(capabilities)
+
+
 @dataclasses.dataclass(frozen=True)
 class CapabilitiesConfig(ConfigType):
     """An immutable snapshot of capability names."""
