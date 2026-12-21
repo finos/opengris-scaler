@@ -4,18 +4,13 @@ from typing import Dict, List, Optional, Tuple
 
 from typing_extensions import override
 
-from scaler.config.constants import NO_LIMIT
-from scaler.config.defaults import TASKS_PER_WORKER
+from scaler.config.constants import NO_LIMIT, SCALING_POLICY_WATERFALL_RATIO
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.waterfall import WaterfallRule, WaterfallScalingPolicy, parse_waterfall_rules
-from scaler.scheduler.policies.scaling.waterfall.policy import (
-    allocate,
-    lower_priority_tier_above_floor,
-    target_worker_count,
-)
+from scaler.scheduler.policies.scaling.waterfall.policy import allocate, lower_priority_tier_above_floor
 from scaler.scheduler.policies.scaling.waterfall.types import Tier
 from scaler.scheduler.policies.utility import create_policies
 from scaler.scheduler.types import WorkerManagerInfo
@@ -409,13 +404,6 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
         self.assertEqual(_generic_request(commands_b[0]).taskConcurrency, 3)
 
 
-class TestTargetWorkerCount(unittest.TestCase):
-    def test_one_worker_per_ten_tasks_rounded_up(self) -> None:
-        for task_count, target in ((0, 0), (1, 1), (10, 1), (11, 2), (200, 20)):
-            with self.subTest(task_count=task_count):
-                self.assertEqual(target_worker_count(task_count), target)
-
-
 class TestAllocate(unittest.TestCase):
     """Floors count as supply first; the rest of the target fills tiers above their floors in priority order."""
 
@@ -506,7 +494,9 @@ class TestWaterfallFloor(unittest.TestCase):
             ]
         )
         managers = {manager_id_native: 8, manager_id_cloud: 100}
-        desired = _desired_by_manager(policy, task_count=20 * TASKS_PER_WORKER, advertised_max_by_manager=managers)
+        desired = _desired_by_manager(
+            policy, task_count=20 * SCALING_POLICY_WATERFALL_RATIO, advertised_max_by_manager=managers
+        )
         self.assertEqual(desired, {manager_id_native: 8, manager_id_cloud: 12})
 
     def test_a_floor_is_clamped_to_the_advertised_maximum(self) -> None:
