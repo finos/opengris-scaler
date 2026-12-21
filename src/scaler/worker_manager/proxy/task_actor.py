@@ -30,6 +30,7 @@ class _TaskState(enum.Enum):
 @dataclasses.dataclass
 class _TaskEntry:
     task: Task
+    priority: int
     state: _TaskState
     start_time: Optional[float] = None
     future: Optional[asyncio.Future[Any]] = None
@@ -97,6 +98,8 @@ class TaskActor:
         self._task_id_to_entry: Dict[TaskID, _TaskEntry] = dict()
         self._queued_task_id_queue: StablePriorityQueue[int, TaskID] = StablePriorityQueue()
         self._permit_holder_queue: StablePriorityQueue[int, TaskID] = StablePriorityQueue()
+        # One task per priority above every permit holder runs without a permit, so nested tasks cannot deadlock.
+        self._priority_to_bypass_task_id: Dict[int, TaskID] = dict()
 
         # a draining worker starts no task: the scheduler cancels the queued ones
         self._draining = False
@@ -158,18 +161,14 @@ class TaskActor:
             logger.warning(f"Ignoring a task already on this worker: task_id={task.taskId.hex()}")
             return
 
-        task_priority = self._get_task_priority(task)
-        entry = _TaskEntry(task=task, state=_TaskState.QUEUED)
+        entry = _TaskEntry(task=task, priority=self._get_task_priority(task), state=_TaskState.QUEUED)
         self._task_id_to_entry[task.taskId] = entry
 
-        if not self._draining and len(self._permit_holder_queue) == self._base_concurrency:
-            negated_highest_held_priority, _ = self._permit_holder_queue.max_priority_item()
-            if task_priority > -negated_highest_held_priority:
-                # Bypass tasks intentionally exceed base_concurrency to service higher-priority requests immediately.
-                self._start_task(entry, holds_permit=False)
-                return
+        if not self._draining and self._can_bypass(entry.priority):
+            self._start_task(entry, holds_permit=False)
+            return
 
-        self._queued_task_id_queue.put(-task_priority, task.taskId)
+        self._queued_task_id_queue.put(-entry.priority, task.taskId)
         self._start_queued_tasks()
 
     async def _handle_cancel(self, task_cancel: TaskCancel) -> None:
@@ -212,6 +211,8 @@ class TaskActor:
         entry = self._task_id_to_entry[task_id]
         if task_id in self._permit_holder_queue:
             self._permit_holder_queue.remove(task_id)
+        else:
+            self._priority_to_bypass_task_id.pop(entry.priority)
         self._execution_backend.on_cleanup(task_id)
         self._start_queued_tasks()
 
@@ -237,15 +238,40 @@ class TaskActor:
         await self._send_cancel_confirm(task_id, TaskCancelConfirmType.cancelFailed)
 
     def _start_queued_tasks(self) -> None:
-        while not self._draining and self.has_free_permit and len(self._queued_task_id_queue) > 0:
+        if self._draining:
+            return
+
+        while self.has_free_permit and len(self._queued_task_id_queue) > 0:
             _, task_id = self._queued_task_id_queue.get()
             self._start_task(self._task_id_to_entry[task_id], holds_permit=True)
+
+        while (entry := self._next_queued_bypass_entry()) is not None:
+            self._queued_task_id_queue.remove(entry.task.taskId)
+            self._start_task(entry, holds_permit=False)
+
+    def _can_bypass(self, priority: int) -> bool:
+        if self.has_free_permit or priority in self._priority_to_bypass_task_id:
+            return False
+
+        negated_highest_held_priority, _ = self._permit_holder_queue.max_priority_item()
+        return priority > -negated_highest_held_priority
+
+    def _next_queued_bypass_entry(self) -> Optional[_TaskEntry]:
+        """The highest-priority queued task that may bypass, the oldest among equals; entries keep arrival order."""
+        candidates = [
+            entry
+            for entry in self._task_id_to_entry.values()
+            if entry.state == _TaskState.QUEUED and self._can_bypass(entry.priority)
+        ]
+        return max(candidates, key=lambda entry: entry.priority, default=None)
 
     def _start_task(self, entry: _TaskEntry, holds_permit: bool) -> None:
         entry.state = _TaskState.STARTING
         entry.start_time = time.monotonic()
         if holds_permit:
-            self._permit_holder_queue.put(-self._get_task_priority(entry.task), entry.task.taskId)
+            self._permit_holder_queue.put(-entry.priority, entry.task.taskId)
+        else:
+            self._priority_to_bypass_task_id[entry.priority] = entry.task.taskId
         self._spawn(self._execute(entry.task))
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None]) -> None:
