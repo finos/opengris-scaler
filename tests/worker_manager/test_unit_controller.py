@@ -865,6 +865,23 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(in_flight_during_callback, [True])
         self.assertEqual(self.controller._tasks, set())
 
+    async def test_terminate_creates_no_unit_when_a_unit_disconnects_while_it_runs(self) -> None:
+        """A disconnect during terminate() reaches routine(), as the runner sends it, and starts no replacement."""
+        unit_ids = await self.__active_units(2)
+        self.provisioner.hold_destroys = True
+
+        terminate = asyncio.ensure_future(self.controller.terminate())
+        await asyncio.sleep(0)
+        for unit_id in unit_ids:
+            self.controller.on_unit_disconnect(unit_id)
+            await self.controller.routine()
+        self.provisioner.release_destroys.set()
+        await terminate
+
+        self.assertEqual(sorted(self.provisioner.created), sorted(unit_ids))
+        self.assertEqual(self.provisioner.existing, set())
+        self.assertEqual(self.controller._units, {})
+
     async def test_terminate_waits_for_a_destroy_in_flight_instead_of_repeating_it(self) -> None:
         (unit_id,) = await self.__active_units(1)
         self.provisioner.hold_destroys = True

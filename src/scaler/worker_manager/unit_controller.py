@@ -45,6 +45,12 @@ class UnitState(enum.Enum):
     destroying = enum.auto()  # destroy call in flight
 
 
+class ControllerPhase(enum.Enum):
+    running = enum.auto()  # creates and drains toward the desired task concurrency
+    shutting_down = enum.auto()  # creates nothing, drains every unit
+    terminating = enum.auto()  # creates nothing, destroys every unit now, gives a failed destroy up
+
+
 class HelloAnswer(enum.Enum):
     admit = enum.auto()
     refuse = enum.auto()
@@ -104,7 +110,7 @@ class UnitController(Looper, Reporter):
         self._unit_timeout_seconds = unit_timeout_seconds
         self._drain_timeout_seconds = drain_timeout_seconds
         self._restart_backoff_seconds = restart_backoff_seconds
-        self._shutting_down = False
+        self._phase = ControllerPhase.running
 
         self._desired_task_concurrency = 0
         # the span that last changed the desired concurrency: each create or destroy reconciling toward it links to it
@@ -119,7 +125,6 @@ class UnitController(Looper, Reporter):
 
         self._consecutive_unit_losses = 0
         self._create_not_before = 0.0  # time.monotonic()
-        self._terminating = False  # set by terminate(): a failed destroy is given up, not retried
 
     def set_desired_task_concurrency(self, task_concurrency: int) -> None:
         if task_concurrency != self._desired_task_concurrency:
@@ -193,19 +198,20 @@ class UnitController(Looper, Reporter):
 
     def begin_shutdown(self) -> None:
         """Drain every unit, create no more, and ignore new desired counts. A repeated call does nothing."""
-        if self._shutting_down:
+        if self._phase != ControllerPhase.running:
             return
 
         logger.info(f"shutting down: draining {len(self._units)} unit(s)")
-        self._shutting_down = True
+        self._phase = ControllerPhase.shutting_down
         self._set_if_shut_down()
 
     def is_shutting_down(self) -> bool:
-        return self._shutting_down
+        """True once begin_shutdown() or terminate() was called: no unit is created again."""
+        return self._phase != ControllerPhase.running
 
     def is_shut_down(self) -> bool:
         """True once shutdown has begun, no unit remains, and no provisioner call is in flight."""
-        return self._shutting_down and not self._units and not self._tasks
+        return self.is_shutting_down() and not self._units and not self._tasks
 
     async def wait_until_shut_down(self) -> None:
         await self._shut_down.wait()
@@ -245,7 +251,7 @@ class UnitController(Looper, Reporter):
 
         A create can take minutes, such as an ORB request polled for its instance, and the process may be killed.
         """
-        self._terminating = True
+        self._phase = ControllerPhase.terminating
         for unit in self._units_in(UnitState.creating):
             self._set_state(unit, UnitState.abandoned)
         for unit in self._units_in(UnitState.pending, UnitState.active, UnitState.draining):
@@ -324,7 +330,7 @@ class UnitController(Looper, Reporter):
         """
         per_unit = self._provisioner.task_concurrency_per_unit()
         desired_units = math.ceil(self._desired_task_concurrency / per_unit)
-        if self._shutting_down:
+        if self.is_shutting_down():
             desired_units = 0
         elif self._provisioner.max_units() != -1:
             desired_units = min(desired_units, self._provisioner.max_units())
@@ -339,12 +345,12 @@ class UnitController(Looper, Reporter):
         # Anchors to the first scale-down request in the streak, so a scale-down that keeps being asked for is
         # honored once the cooldown elapses, even if the requested count changes meanwhile. A shutdown does not wait.
         self._scale_down_cooldown.start_if_not_running()
-        if self._scale_down_cooldown.remaining_seconds() is not None and not self._shutting_down:
+        if self._scale_down_cooldown.remaining_seconds() is not None and not self.is_shutting_down():
             return
 
         self._scale_down_cooldown.reset()
         for unit in self._select_units_to_shed(supply - desired_units):
-            unit.stop_links = [] if self._shutting_down else self._desired_change_links
+            unit.stop_links = [] if self.is_shutting_down() else self._desired_change_links
             self._shed(unit)
 
     def _shed(self, unit: Unit) -> None:
@@ -377,7 +383,7 @@ class UnitController(Looper, Reporter):
 
     def _dispatch_create(self) -> None:
         """Add a pending unit and create it in the background, unless the crash-loop backoff is active."""
-        if self._shutting_down or time.monotonic() < self._create_not_before:
+        if self.is_shutting_down() or time.monotonic() < self._create_not_before:
             return
 
         unit = Unit(unit_id=uuid.uuid4().hex, handle=None, state=UnitState.creating, state_since=time.monotonic())
@@ -439,7 +445,7 @@ class UnitController(Looper, Reporter):
         error = _failure_of(task)
         _end_span(span, error)
 
-        if error is not None and self._terminating:
+        if error is not None and self._phase == ControllerPhase.terminating:
             logger.error(f"failed to destroy unit {unit.unit_id!r}: {error!r}")
             self._units.pop(unit.unit_id, None)
             return
