@@ -491,6 +491,17 @@ Arguments (shared by all subcommands)
      - ``OTEL_EXPORTER_OTLP_ENDPOINT``
      - OTLP/HTTP endpoint the worker manager exports telemetry to, and its workers too unless
        ``--advertised-otlp-endpoint`` is set (see :doc:`telemetry`).
+   * - ``-tr``, ``--telemetry-relay``
+     - No
+     - ``true``
+     - Relay the telemetry of the worker manager, its workers, and their processors up to the scheduler when they have
+       no endpoint of their own; ``false`` exports nothing instead (see :doc:`telemetry`).
+   * - ``-aoe``, ``--advertised-otlp-endpoint``
+     - No
+     - ``--otlp-endpoint``
+     - OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local or in cloud
+       units, e.g. the collector's address as the units reach it through NAT; cloud units then also get the worker
+       manager's ``OTEL_EXPORTER_OTLP_HEADERS`` (see :ref:`telemetry-cloud-units`).
    * - ``-pwc``, ``--per-worker-capabilities``
      - No
      - Empty
@@ -520,17 +531,6 @@ Arguments (shared by all subcommands)
      - No
      - ``False``
      - Use OS-level processor suspension (SIGTSTP) for paused tasks.
-   * - ``-tr``, ``--telemetry-relay``
-     - No
-     - ``true``
-     - Relay the telemetry of the worker manager, its workers, and their processors up to the scheduler when they have
-       no endpoint of their own; ``false`` exports nothing instead (see :doc:`telemetry`).
-   * - ``-aoe``, ``--advertised-otlp-endpoint``
-     - No
-     - ``--otlp-endpoint``
-     - OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local or in cloud
-       units, e.g. the collector's address as the units reach it through NAT; cloud units then also get the worker
-       manager's ``OTEL_EXPORTER_OTLP_HEADERS`` (see :ref:`telemetry-cloud-units`).
    * - ``-it``, ``--io-threads``
      - No
      - ``1``

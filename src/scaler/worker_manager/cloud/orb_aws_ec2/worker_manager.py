@@ -183,7 +183,7 @@ class ORBAWSEC2WorkerManager:
             assert requirements_txt is not None
             requirements_content = load_requirements_content(requirements_txt)
             self._validate_requirements(requirements_content)
-            check_unit_requirements_support_telemetry(requirements_content, config.worker_config)
+            check_unit_requirements_support_telemetry(requirements_content, config.worker_manager_config)
 
     def _build_app_config(self) -> Dict[str, Any]:
         region = self._config.aws_region
@@ -270,7 +270,7 @@ class ORBAWSEC2WorkerManager:
             create_provisioner=create_provisioner,
             children_address=children_address,
             io_threads=self._config.worker_config.io_threads,
-            telemetry_relay=self._config.worker_config.telemetry_relay,
+            telemetry_relay=self._config.worker_manager_config.telemetry_relay,
         )
 
     def run(self) -> None:
@@ -434,7 +434,7 @@ set +e
 
         environment = {
             "SCALER_NETWORK_BACKEND": self._config.network_backend.name,
-            **unit_environment(self._config.worker_config),
+            **unit_environment(self._config.worker_manager_config),
         }
         backend_prefix = "".join(f"{name}={shlex.quote(value)} " for name, value in environment.items())
         wm_id = shlex.quote(str(worker_manager_config.worker_manager_id))
@@ -460,7 +460,7 @@ set +e
         if worker_config.hard_processor_suspend:
             script += " \\\n    --hard-processor-suspend"
 
-        if not worker_config.telemetry_relay:
+        if not worker_manager_config.telemetry_relay:
             script += " \\\n    --telemetry-relay false"
 
         if worker_manager_config.object_storage_address:

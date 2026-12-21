@@ -186,6 +186,7 @@ class SchedulerClusterCombo:
                         object_storage_address=self._object_storage_address,
                         max_task_concurrency=n_workers,
                         drain_timeout_seconds=drain_timeout_seconds,
+                        telemetry_relay=telemetry_relay,
                     ),
                     worker_config=WorkerConfig(
                         per_worker_capabilities=WorkerCapabilities(per_worker_capabilities or {}),
@@ -195,7 +196,6 @@ class SchedulerClusterCombo:
                         garbage_collect_interval_seconds=garbage_collect_interval_seconds,
                         trim_memory_threshold_bytes=trim_memory_threshold_bytes,
                         hard_processor_suspend=hard_processor_suspend,
-                        telemetry_relay=telemetry_relay,
                         io_threads=worker_io_threads,
                         event_loop=event_loop,
                     ),

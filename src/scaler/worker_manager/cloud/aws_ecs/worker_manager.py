@@ -39,7 +39,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
         self._hard_processor_suspend = config.worker_config.hard_processor_suspend
-        self._telemetry_relay = config.worker_config.telemetry_relay
+        self._telemetry_relay = config.worker_manager_config.telemetry_relay
         self._preload = config.worker_config.preload
         self._event_loop = config.worker_config.event_loop
 
@@ -48,7 +48,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         requirements_txt = config.python_worker_environment.requirements_txt
         assert requirements_txt is not None
         self._requirements_content = load_requirements_content(requirements_txt)
-        check_unit_requirements_support_telemetry(self._requirements_content, config.worker_config)
+        check_unit_requirements_support_telemetry(self._requirements_content, config.worker_manager_config)
         self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
@@ -56,7 +56,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._ecs_subnets = config.ecs_subnets
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._cloud_children_config = config.cloud_children_config
-        self._worker_config = config.worker_config
+        self._worker_manager_config = config.worker_manager_config
         self._drain_timeout_seconds = config.worker_manager_config.drain_timeout_seconds
 
         aws_session = boto3.Session(
@@ -163,7 +163,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
                             {"name": "PYTHON_VERSION", "value": self._python_version},
                             *(
                                 {"name": name, "value": value}
-                                for name, value in unit_environment(self._worker_config).items()
+                                for name, value in unit_environment(self._worker_manager_config).items()
                             ),
                         ],
                     }
@@ -224,7 +224,7 @@ class ECSWorkerManager:
             create_provisioner=lambda children_address: ECSWorkerProvisioner(config, children_address),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_config.telemetry_relay,
+            telemetry_relay=config.worker_manager_config.telemetry_relay,
         )
 
     def run(self) -> None:

@@ -49,8 +49,8 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
             worker_manager_id=config.worker_manager_config.worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,
-            telemetry_relay=config.worker_config.telemetry_relay and accepts_relayed_telemetry(),
-            otlp_endpoint=config.worker_config.advertised_otlp_endpoint,
+            telemetry_relay=config.worker_manager_config.telemetry_relay and accepts_relayed_telemetry(),
+            otlp_endpoint=config.worker_manager_config.advertised_otlp_endpoint,
         )
         worker.start()
         logger.info(f"started Batch worker process {worker.name!r}")
@@ -96,6 +96,6 @@ class AWSBatchWorkerManager:
             create_provisioner=lambda children_address: AWSBatchWorkerProvisioner(config, max_units, children_address),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_config.telemetry_relay,
+            telemetry_relay=config.worker_manager_config.telemetry_relay,
         )
         runner.run()

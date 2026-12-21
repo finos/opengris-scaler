@@ -32,8 +32,8 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._event_loop = config.worker_config.event_loop
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
-        self._telemetry_relay = config.worker_config.telemetry_relay
-        self._advertised_otlp_endpoint = config.worker_config.advertised_otlp_endpoint
+        self._telemetry_relay = config.worker_manager_config.telemetry_relay
+        self._advertised_otlp_endpoint = config.worker_manager_config.advertised_otlp_endpoint
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         worker = create_symphony_worker(
@@ -89,7 +89,7 @@ class SymphonyWorkerManager:
             create_provisioner=lambda children_address: SymphonyWorkerProvisioner(config, children_address),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_config.telemetry_relay,
+            telemetry_relay=config.worker_manager_config.telemetry_relay,
         )
 
     def run(self) -> None:

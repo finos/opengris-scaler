@@ -357,8 +357,9 @@ def start_native_worker_manager(
                 worker_manager_id=WorkerManagerID.from_string(worker_manager_id),
                 max_task_concurrency=1,
                 otlp_endpoint=otlp_endpoint,
+                telemetry_relay=telemetry_relay,
             ),
-            worker_config=WorkerConfig(heartbeat_interval_seconds=1, telemetry_relay=telemetry_relay),
+            worker_config=WorkerConfig(heartbeat_interval_seconds=1),
         )
     )
     process = multiprocessing.get_context("spawn").Process(target=_run_native_worker_manager, args=(manager,))
@@ -527,10 +528,9 @@ class TestConfiguredEndpoints(unittest.TestCase):
                     worker_manager_id=WorkerManagerID.from_string("endpoint-test"),
                     max_task_concurrency=1,
                     otlp_endpoint=self.manager_receiver.endpoint,
+                    advertised_otlp_endpoint=self.worker_receiver.endpoint,
                 ),
-                worker_config=WorkerConfig(
-                    heartbeat_interval_seconds=1, advertised_otlp_endpoint=self.worker_receiver.endpoint
-                ),
+                worker_config=WorkerConfig(heartbeat_interval_seconds=1),
             )
         )
         manager_process = multiprocessing.get_context("spawn").Process(

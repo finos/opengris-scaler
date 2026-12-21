@@ -3,7 +3,7 @@ import re
 from typing import Dict, Optional
 
 from scaler.config.common.cloud_children import CloudChildrenConfig
-from scaler.config.common.worker import WorkerConfig
+from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
     OTLP_ENDPOINT_ENV,
     OTLP_EXPORTER_ENV_PREFIX,
@@ -76,7 +76,7 @@ def child_link_arguments(
     )
 
 
-def unit_environment(worker_config: WorkerConfig) -> Dict[str, str]:
+def unit_environment(worker_manager_config: WorkerManagerConfig) -> Dict[str, str]:
     """The environment a unit starts with: this manager's OpenTelemetry settings, and the trace of the unit create
     starting it, so the unit's manager and workers sample, batch, and describe telemetry the same way.
 
@@ -85,21 +85,23 @@ def unit_environment(worker_config: WorkerConfig) -> Dict[str, str]:
     environment = {**otel_environment(), **trace_context_environment()}
     exporter_names = [name for name in environment if name.startswith(OTLP_EXPORTER_ENV_PREFIX)]
     exporter_settings = {name: environment.pop(name) for name in exporter_names}
-    if worker_config.advertised_otlp_endpoint is None:
+    if worker_manager_config.advertised_otlp_endpoint is None:
         return environment
 
     environment.update({name: value for name, value in exporter_settings.items() if name in UNIT_EXPORTER_SETTINGS})
-    environment[OTLP_ENDPOINT_ENV] = worker_config.advertised_otlp_endpoint
+    environment[OTLP_ENDPOINT_ENV] = worker_manager_config.advertised_otlp_endpoint
     return environment
 
 
-def check_unit_requirements_support_telemetry(requirements_content: Optional[str], worker_config: WorkerConfig) -> None:
+def check_unit_requirements_support_telemetry(
+    requirements_content: Optional[str], worker_manager_config: WorkerManagerConfig
+) -> None:
     """Fail at start when units would export telemetry but their requirements leave out the OpenTelemetry SDK.
 
     A unit given an endpoint without the SDK exits at start, and one that relays loses its telemetry."""
     # a unit relays to this manager, which forwards when it exports; whether the scheduler forwards is not known yet
-    units_export = worker_config.advertised_otlp_endpoint is not None or (
-        worker_config.telemetry_relay and is_export_configured()
+    units_export = worker_manager_config.advertised_otlp_endpoint is not None or (
+        worker_manager_config.telemetry_relay and is_export_configured()
     )
     if requirements_content is None or not units_export:
         return

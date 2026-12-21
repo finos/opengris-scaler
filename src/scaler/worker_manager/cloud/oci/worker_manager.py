@@ -36,7 +36,8 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         self._children_address = children_address
         requirements_txt = config.python_worker_environment.requirements_txt
         check_unit_requirements_support_telemetry(
-            load_requirements_content(requirements_txt) if requirements_txt is not None else None, config.worker_config
+            load_requirements_content(requirements_txt) if requirements_txt is not None else None,
+            config.worker_manager_config,
         )
         self._capabilities = config.worker_config.per_worker_capabilities.capabilities
         self._container_instances_client: Any = None
@@ -113,7 +114,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         if worker_config.hard_processor_suspend:
             command += " --hard-processor-suspend"
 
-        if not worker_config.telemetry_relay:
+        if not config.worker_manager_config.telemetry_relay:
             command += " --telemetry-relay false"
 
         object_storage_address = config.worker_manager_config.object_storage_address
@@ -151,7 +152,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
                         "COMMAND": command,
                         "PYTHON_REQUIREMENTS": requirements_content,
                         "PYTHON_VERSION": config.python_worker_environment.python_version,
-                        **unit_environment(config.worker_config),
+                        **unit_environment(config.worker_manager_config),
                     },
                 )
             ],
@@ -218,7 +219,7 @@ class OCIInstanceWorkerManager:
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_config.telemetry_relay,
+            telemetry_relay=config.worker_manager_config.telemetry_relay,
         )
 
     def run(self) -> None:
