@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 ORB_AWS_EC2_POLLING_INTERVAL_SECONDS = 5
 ORB_AWS_EC2_MAX_POLLING_ATTEMPTS = 60
+ORB_AWS_EC2_FAILURE_STATUSES = frozenset({"failed", "cancelled", "partial", "timeout"})
 
 
 def _extract_git_url_and_branch(requirements_content: str) -> Optional[Tuple[str, str]]:
@@ -115,25 +116,54 @@ class ORBWorkerProvisioner(UnitProvisioner):
 
         logger.info(f"ORB request {request_id} submitted, polling for its instance ID...")
         timeout_seconds = ORB_AWS_EC2_MAX_POLLING_ATTEMPTS * ORB_AWS_EC2_POLLING_INTERVAL_SECONDS
-        for _ in range(ORB_AWS_EC2_MAX_POLLING_ATTEMPTS):
-            await asyncio.sleep(ORB_AWS_EC2_POLLING_INTERVAL_SECONDS)
+        try:
+            for _ in range(ORB_AWS_EC2_MAX_POLLING_ATTEMPTS):
+                await asyncio.sleep(ORB_AWS_EC2_POLLING_INTERVAL_SECONDS)
 
-            status_response = await self._sdk.get_request_status(request_ids=[request_id])
-            requests = status_response.get("requests", []) if isinstance(status_response, dict) else []
-            if not requests:
-                continue
+                status_response = await self._sdk.get_request_status(request_ids=[request_id])
+                requests = status_response.get("requests", []) if isinstance(status_response, dict) else []
+                if not requests:
+                    continue
 
-            req = requests[0] if isinstance(requests[0], dict) else {}
-            machine_ids = req.get("machine_ids", [])
-            if machine_ids:
-                logger.info(f"ORB request {request_id}: instance {machine_ids[0]} ready")
-                return machine_ids[0]
+                req = requests[0] if isinstance(requests[0], dict) else {}
+                status = req.get("status")
+                if isinstance(status, str) and status.lower() in ORB_AWS_EC2_FAILURE_STATUSES:
+                    raise RuntimeError(f"ORB request {request_id} reached terminal status '{status}'")
 
-            status = req.get("status", "")
-            if status.lower() in {"failed", "error", "cancelled", "canceled"}:
-                raise RuntimeError(f"ORB request {request_id} reached terminal status '{status}' with no instance")
+                machine_ids = req.get("machine_ids", [])
+                if machine_ids:
+                    logger.info(f"ORB request {request_id}: instance {machine_ids[0]} ready")
+                    return machine_ids[0]
 
-        raise TimeoutError(f"ORB request {request_id} timed out after {timeout_seconds:.0f}s with no instance")
+            raise TimeoutError(f"ORB request {request_id} timed out after {timeout_seconds:.0f}s with no instance")
+        except BaseException:
+            await self._cancel_request(request_id)
+            raise
+
+    async def _cancel_request(self, request_id: str) -> None:
+        try:
+            cancel_response = await self._sdk.cancel_request(request_id=request_id)
+        except Exception as exc:
+            logger.error(f"Failed to cancel ORB request {request_id}: {exc}")
+            return
+
+        if not isinstance(cancel_response, dict):
+            return
+
+        requests = cancel_response.get("requests")
+        req = requests[0] if isinstance(requests, list) and requests and isinstance(requests[0], dict) else {}
+        return_status = cancel_response.get("return_status") or req.get("return_status")
+        cancel_status = cancel_response.get("status") or req.get("status")
+        error_message = cancel_response.get("error")
+        return_message = cancel_response.get("return_message") or req.get("return_message") or error_message
+
+        failed_return = isinstance(return_status, str) and return_status.lower() in ORB_AWS_EC2_FAILURE_STATUSES
+        failed_cancel = (isinstance(cancel_status, str) and cancel_status.lower() == "failed") or (
+            isinstance(error_message, str) and error_message != "Request cancelled"
+        )
+        if failed_return or failed_cancel:
+            detail = f": {return_message}" if return_message else f" (return_status={return_status!r})"
+            logger.error(f"ORB cancel_request for {request_id} reported a failed return{detail}")
 
     async def destroy_unit(self, handle: UnitHandle) -> None:
         assert isinstance(handle, tuple)
