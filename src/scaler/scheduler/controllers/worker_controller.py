@@ -80,7 +80,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
             self._worker_to_manager[worker_id] = info.workerManagerID
             self._manager_to_workers.setdefault(info.workerManagerID, set()).add(worker_id)
 
-        self._worker_alive_since[worker_id] = (time.time(), info)
+        self._worker_alive_since[worker_id] = (time.monotonic(), info)
 
         if info.state == WorkerState.draining:
             await self.__drain_worker(worker_id)
@@ -121,7 +121,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
     ) -> WorkerStatus:
         current_processor = next((p for p in info.processors if not p.suspended), None)
         suspended = min(len([p for p in info.processors if p.suspended]), UINT8_MAX)
-        last_seen_seconds = min(int(time.time() - last), UINT16_MAX)
+        last_seen_seconds = min(int(time.monotonic() - last), UINT16_MAX)
 
         if current_processor:
             debug_info = f"{int(current_processor.initialized)}{int(current_processor.hasTask)}{int(info.taskLock)}"
@@ -171,7 +171,7 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         return list(self._manager_to_workers.get(manager_id, set()))
 
     async def __clean_workers(self) -> None:
-        now = time.time()
+        now = time.monotonic()
         timeout = self._config_controller.get_config("worker_timeout_seconds")
         dead_workers = [
             (dead_worker, now - alive_since)

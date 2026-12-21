@@ -3,7 +3,7 @@ import time
 import traceback
 import unittest
 from typing import Any, Callable, Dict
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cloudpickle
 from typing_extensions import override
@@ -16,6 +16,8 @@ from scaler.utility.identifiers import ClientID, ObjectID
 from scaler.worker.agent.processor.object_cache import ObjectCache
 
 CLEANUP_PASSES_TO_WAIT = 2
+GARBAGE_COLLECT_INTERVAL_SECONDS = 60
+WALL_CLOCK_JUMP_SECONDS = 3600
 
 
 def _make_cache() -> ObjectCache:
@@ -138,6 +140,23 @@ class ObjectCacheSerializerTest(unittest.TestCase):
 
         cache.del_object(serializer_id)
         self.assertFalse(cache.has_object(serializer_id))
+
+
+class ObjectCacheGarbageCollectIntervalTest(unittest.TestCase):
+    def test_the_interval_counts_the_time_that_passed(self) -> None:
+        """A wall clock set back does not hold off the next garbage collection."""
+        cache = ObjectCache(
+            garbage_collect_interval_seconds=GARBAGE_COLLECT_INTERVAL_SECONDS, trim_memory_threshold_bytes=10**12
+        )
+
+        with (
+            patch("time.time", return_value=time.time() - WALL_CLOCK_JUMP_SECONDS),
+            patch("time.monotonic", return_value=time.monotonic() + GARBAGE_COLLECT_INTERVAL_SECONDS),
+            patch("gc.collect") as collect,
+        ):
+            cache._ObjectCache__clean_memory()  # type: ignore[attr-defined]
+
+        collect.assert_called_once_with()
 
 
 class ObjectCacheMemoryTrimTest(unittest.TestCase):
