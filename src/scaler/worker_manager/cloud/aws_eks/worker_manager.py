@@ -38,7 +38,7 @@ class EKSWorkerManager:
             name="worker_manager_eks",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            create_fleet_controller=lambda _children_address: EKSFleetController(config, api, deployments, refused),
+            create_unit_controller=lambda _children_address: EKSFleetController(config, api, deployments, refused),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
         )

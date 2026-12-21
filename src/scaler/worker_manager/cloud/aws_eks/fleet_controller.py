@@ -29,7 +29,7 @@ from scaler.worker_manager.cloud.aws_eks.deployments import (
 )
 from scaler.worker_manager.cloud.aws_eks.kubernetes_api import KubernetesAPI, KubernetesAPIError
 from scaler.worker_manager.desired_concurrency import serves
-from scaler.worker_manager.mixins import FleetController, FleetStatus, HelloAnswer
+from scaler.worker_manager.mixins import HelloAnswer, UnitController, UnitControllerStatus
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class Unit:
     assigned_tasks: int = 0
 
 
-class EKSFleetController(FleetController):
+class EKSFleetController(UnitController):
     """The units of an EKS worker manager: the pods of the Deployments that carry its annotation.
 
     Kubernetes owns the pods: it creates, names, restarts, and replaces them.
@@ -206,7 +206,7 @@ class EKSFleetController(FleetController):
         return list(self._units)
 
     @override
-    def get_status(self) -> FleetStatus:
+    def get_status(self) -> UnitControllerStatus:
         serving = self._units_in(UnitState.serving)
         not_dialed = sum(
             max(0, deployment.replicas - len(self._units_of(deployment.name)))
@@ -218,7 +218,7 @@ class EKSFleetController(FleetController):
             capped = sum(deployment.max_units * deployment.workers_per_unit for deployment in deployments)
             max_task_concurrency = capped if max_task_concurrency == NO_LIMIT else min(max_task_concurrency, capped)
 
-        return FleetStatus(
+        return UnitControllerStatus(
             max_task_concurrency=max_task_concurrency,
             capabilities=self._get_capabilities(),
             active_task_concurrency=sum(unit.active_task_concurrency for unit in serving),
