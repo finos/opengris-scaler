@@ -58,7 +58,7 @@ DEFAULT_WORKER_MANAGER_UNIT_TIMEOUT_SECONDS = 60
 DEFAULT_WORKER_MANAGER_UNIT_STARTUP_TIMEOUT_SECONDS = 600
 
 # number of seconds for load balance, if value is -1 means disable load balance
-DEFAULT_LOAD_BALANCE_SECONDS = 1
+DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS = 1
 
 # when load balance advice happened repeatedly and always be the same, we issue load balance request when exact repeated
 # times happened

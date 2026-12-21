@@ -5,10 +5,11 @@ from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
+    check_local_process_liveness,
     local_children_address,
     stop_local_process,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.symphony.worker import create_symphony_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -19,7 +20,7 @@ logger = logging.getLogger(__name__)
 class SymphonyWorkerProvisioner(UnitProvisioner):
     def __init__(self, config: SymphonyWorkerManagerConfig, children_address: AddressConfig) -> None:
         self._children_address = children_address
-        self._worker_scheduler_address = config.worker_manager_config.effective_worker_scheduler_address
+        self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._object_storage_address = config.worker_manager_config.object_storage_address
         self._service_name = config.service_name
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
@@ -33,7 +34,7 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         worker = create_symphony_worker(
-            address=self._worker_scheduler_address,
+            address=self._advertised_scheduler_address,
             object_storage_address=self._object_storage_address,
             service_name=self._service_name,
             capabilities=self._capabilities,
@@ -55,6 +56,10 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
         assert isinstance(handle, WorkerProcess)
         await stop_local_process(handle)
         logger.info(f"stopped Symphony worker process {handle.name!r}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, WorkerProcess)
+        return check_local_process_liveness(handle)
 
     def max_units(self) -> int:
         return self._max_task_concurrency

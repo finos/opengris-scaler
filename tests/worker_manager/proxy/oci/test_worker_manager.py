@@ -2,22 +2,22 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scaler.config.types.address import AddressConfig
-from scaler.worker_manager.proxy.oci.worker_manager import OCIJobsWorkerManager, OCIJobsWorkerProvisioner
+from scaler.worker_manager.proxy.oci.worker_manager import OCIJobWorkerManager, OCIJobWorkerProvisioner
 
 
-def _provisioner(runner: MagicMock) -> OCIJobsWorkerProvisioner:
+def _provisioner(runner: MagicMock) -> OCIJobWorkerProvisioner:
     """The provisioner the manager's runner creates once it binds its children address."""
     return runner.call_args.kwargs["create_provisioner"](AddressConfig.from_string("tcp://127.0.0.1:2"))
 
 
-class TestOCIJobsWorkerManagerMaxTaskConcurrency(unittest.TestCase):
+class TestOCIJobWorkerManagerMaxTaskConcurrency(unittest.TestCase):
     def _run(self, max_task_concurrency: int) -> MagicMock:
         config = MagicMock()
-        config.base_concurrency = 100
+        config.max_concurrent_jobs = 100
         config.worker_config.per_worker_capabilities.capabilities = dict[str, int]()
         config.worker_manager_config.max_task_concurrency = max_task_concurrency
         with patch("scaler.worker_manager.proxy.oci.worker_manager.WorkerManagerRunner") as runner:
-            OCIJobsWorkerManager(config).run()
+            OCIJobWorkerManager(config).run()
         return runner
 
     def test_max_task_concurrency_caps_units(self) -> None:

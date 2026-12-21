@@ -13,7 +13,7 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_IO_THREADS,
-    DEFAULT_LOAD_BALANCE_SECONDS,
+    DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     DEFAULT_LOGGING_PATHS,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
@@ -61,7 +61,7 @@ class TestAdvertisedObjectStorageAddress(unittest.TestCase):
             io_threads=DEFAULT_IO_THREADS,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
             policy=PolicyConfig(policy_content="allocate=even_load; scaling=static"),

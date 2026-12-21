@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from scaler.config.section.aws_hpc_worker_manager import AWSHPCBackend
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.proxy.aws_batch.worker_manager import AWSBatchWorkerManager, AWSBatchWorkerProvisioner
 
@@ -23,7 +22,6 @@ class TestAWSBatchWorkerProvisioner(unittest.TestCase):
 class TestAWSBatchWorkerManagerMaxTaskConcurrency(unittest.TestCase):
     def _run(self, max_task_concurrency: int) -> MagicMock:
         config = MagicMock()
-        config.backend = AWSHPCBackend.batch
         config.max_concurrent_jobs = 100
         config.worker_config.per_worker_capabilities.capabilities = dict[str, int]()
         config.worker_manager_config.max_task_concurrency = max_task_concurrency
