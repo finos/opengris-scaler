@@ -221,12 +221,11 @@ class SchedulerClusterCombo:
 
         logger.info(f"{self.__get_prefix()} shutdown")
 
-        # The scheduler drains the worker manager, which drains its workers, and quits last.
+        # The scheduler drains the worker managers it knows, then quits: one that stays after that never reached it.
         if self._scheduler is not None and self._scheduler.is_alive() and self.__request_shutdown():
-            shutdown_timeout_seconds = self.__shutdown_timeout_seconds()
-            self._scheduler.join(timeout=shutdown_timeout_seconds)
+            self._scheduler.join(timeout=self.__shutdown_timeout_seconds())
             if self._worker_manager_process is not None:
-                self._worker_manager_process.join(timeout=shutdown_timeout_seconds)
+                self._worker_manager_process.join(timeout=CLUSTER_SHUTDOWN_TIMEOUT_SECONDS)
 
         self._stop_worker_manager()
         self._stop_scheduler()
@@ -237,7 +236,7 @@ class SchedulerClusterCombo:
         self._object_storage.join()
 
     def __shutdown_timeout_seconds(self) -> Optional[float]:
-        """How long each process may take to exit once asked to shut down: None waits for a drain with no deadline."""
+        """How long the scheduler may take to exit once asked to shut down: None waits for a drain with no deadline."""
         if self._drain_timeout_seconds == NO_LIMIT:
             return None
         return self._drain_timeout_seconds + CLUSTER_SHUTDOWN_TIMEOUT_SECONDS
