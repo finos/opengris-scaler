@@ -17,7 +17,7 @@ from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.cloud.aws_eks.deployments import read_deployments
-from scaler.worker_manager.cloud.aws_eks.fleet_controller import EKSFleetController, UnitState
+from scaler.worker_manager.cloud.aws_eks.unit_controller import EKSUnitController, UnitState
 from scaler.worker_manager.mixins import HelloAnswer
 from tests.utility.utility import logging_test_name
 from tests.worker_manager.cloud.aws_eks.fake_kubernetes import (
@@ -31,17 +31,17 @@ COOLDOWN_SECONDS = 60
 SYNC_POLL_SECONDS = 0.001
 
 
-class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
+class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
         self.api = FakeKubernetes()
 
-    def _start(self, config: Optional[EKSWorkerManagerConfig] = None) -> EKSFleetController:
+    def _start(self, config: Optional[EKSWorkerManagerConfig] = None) -> EKSUnitController:
         self.config = config or make_config()
         deployments, refused = read_deployments(self.api, self.config)
-        self.controller = EKSFleetController(self.config, self.api, deployments, refused)
+        self.controller = EKSUnitController(self.config, self.api, deployments, refused)
         return self.controller
 
     def _heartbeat(self, unit_id: str, assigned_tasks: int = 0) -> None:

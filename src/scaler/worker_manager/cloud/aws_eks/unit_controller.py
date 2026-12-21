@@ -55,7 +55,7 @@ class Unit:
     assigned_tasks: int = 0
 
 
-class EKSFleetController(UnitController):
+class EKSUnitController(UnitController):
     """The units of an EKS worker manager: the pods of the Deployments that carry its annotation.
 
     Kubernetes owns the pods: it creates, names, restarts, and replaces them.

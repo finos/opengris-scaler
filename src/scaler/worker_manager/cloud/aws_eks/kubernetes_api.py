@@ -28,7 +28,7 @@ class Permission:
         return f"{self.verb} {self.resource}" + (f" (group {self.group})" if self.group else "")
 
 
-# What each unit kind calls in the namespace: reads by deployments.py, writes by fleet_controller.py.
+# What each unit kind calls in the namespace: reads by deployments.py, writes by unit_controller.py.
 REQUIRED_PERMISSIONS = {
     EKSUnitKind.replica: [
         Permission("list", "deployments", "apps"),

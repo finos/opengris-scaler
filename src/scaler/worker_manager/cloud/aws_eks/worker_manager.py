@@ -2,8 +2,8 @@ import logging
 
 from scaler.config.section.aws_eks_worker_manager import EKSWorkerManagerConfig
 from scaler.worker_manager.cloud.aws_eks.deployments import read_deployments
-from scaler.worker_manager.cloud.aws_eks.fleet_controller import EKSFleetController
 from scaler.worker_manager.cloud.aws_eks.kubernetes_api import KubernetesAPI, find_missing_permissions
+from scaler.worker_manager.cloud.aws_eks.unit_controller import EKSUnitController
 from scaler.worker_manager.runner import WorkerManagerRunner
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ class EKSWorkerManager:
             name="worker_manager_eks",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            create_unit_controller=lambda _children_address: EKSFleetController(config, api, deployments, refused),
+            create_unit_controller=lambda _children_address: EKSUnitController(config, api, deployments, refused),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
         )
