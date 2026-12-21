@@ -49,12 +49,12 @@ void ObjectStorageServer::run(
     std::function<bool()> running,
     std::optional<scaler::ymq::TLSConfig> tlsConfig,
     std::function<void(const scaler::ymq::Address&)> onReady,
-    std::optional<TelemetryConfig> telemetryConfig)
+    std::optional<OtelConfig> otelConfig)
 {
     const auto logLevel = scaler::ymq::Logger::stringToLogLevel(log_level);
     _logger             = scaler::ymq::Logger(log_format, std::move(log_paths), logLevel);
-    _telemetry          = std::make_unique<ObjectStorageTelemetry>(std::move(telemetryConfig), logLevel);
-    if (_telemetry->isRecording()) {
+    _otel               = std::make_unique<ObjectStorageOtel>(std::move(otelConfig), logLevel);
+    if (_otel->isRecording()) {
         log(scaler::ymq::Logger::LoggingLevel::info, "ObjectStorageServer: exporting telemetry over OTLP/HTTP");
     }
 
@@ -88,7 +88,7 @@ void ObjectStorageServer::processRequests(std::function<bool()> running)
     std::map<Identity, FullRequest> identityToFullRequest;
     while (true) {
         // what the loop logs before dispatching a request belongs to no request
-        _telemetry->setCurrentRequest(RequestTiming {});
+        _otel->setCurrentRequest(RequestTiming {});
         try {
             auto invalids = std::ranges::remove_if(_pendingSendMessageFuts, [](const auto& x) { return !x.valid(); });
             _pendingSendMessageFuts.erase(invalids.begin(), invalids.end());
@@ -182,8 +182,8 @@ void ObjectStorageServer::processRequests(std::function<bool()> running)
             auto request = std::move(identityToFullRequest[identity]);
             identityToFullRequest.erase(identity);
             auto client = std::make_shared<Client>(identity);
-            _telemetry->startRequest(request.header, request.timing);
-            _telemetry->setCurrentRequest(request.timing);
+            _otel->startRequest(request.header, request.timing);
+            _otel->setCurrentRequest(request.timing);
 
             switch (request.header.requestType) {
                 case ObjectRequestType::SET_OBJECT: {
@@ -206,12 +206,12 @@ void ObjectStorageServer::processRequests(std::function<bool()> running)
                     processInfoGetTotalRequest(std::move(client), std::move(request));
                     break;
                 }
-                case ObjectRequestType::TELEMETRY_GET: {
-                    processTelemetryGetRequest(std::move(client), std::move(request));
+                case ObjectRequestType::OTEL_GET: {
+                    processOtelGetRequest(std::move(client), std::move(request));
                     break;
                 }
             }
-            updateTelemetryTotals();
+            updateOtelTotals();
         } catch (const kj::Exception& e) {
             _socket->closeConnection(std::move(lastMessageIdentity));
             log(scaler::ymq::Logger::LoggingLevel::error,
@@ -248,7 +248,7 @@ void ObjectStorageServer::processSetRequest(std::shared_ptr<Client> client, Full
     };
 
     writeMessage(client, responseHeader, {});
-    _telemetry->endRequest(requestHeader, request.timing, requestHeader.payloadLength);
+    _otel->endRequest(requestHeader, request.timing, requestHeader.payloadLength);
 }
 
 void ObjectStorageServer::processGetRequest(std::shared_ptr<Client> client, FullRequest request)
@@ -278,7 +278,7 @@ void ObjectStorageServer::processDeleteRequest(std::shared_ptr<Client> client, F
     };
 
     writeMessage(client, responseHeader, {});
-    _telemetry->endRequest(requestHeader, request.timing, 0);
+    _otel->endRequest(requestHeader, request.timing, 0);
 }
 
 void ObjectStorageServer::processDuplicateRequest(std::shared_ptr<Client> client, FullRequest request)
@@ -335,14 +335,14 @@ void ObjectStorageServer::processInfoGetTotalRequest(std::shared_ptr<Client> cli
         .responseType  = ObjectResponseType::INFO_GET_TOTAL_O_K,
     };
     writeMessage(client, responseHeader, {serializedPayload, payloadLength});
-    _telemetry->endRequest(requestHeader, request.timing, 0);
+    _otel->endRequest(requestHeader, request.timing, 0);
 }
 
-void ObjectStorageServer::processTelemetryGetRequest(std::shared_ptr<Client> client, FullRequest request)
+void ObjectStorageServer::processOtelGetRequest(std::shared_ptr<Client> client, FullRequest request)
 {
-    const bool wasRecording = _telemetry->isRecording();
-    auto taken              = _telemetry->takeRelayed();
-    if (!wasRecording && _telemetry->isRecording()) {
+    const bool wasRecording = _otel->isRecording();
+    auto taken              = _otel->takeRelayed();
+    if (!wasRecording && _otel->isRecording()) {
         log(scaler::ymq::Logger::LoggingLevel::info, "ObjectStorageServer: relaying telemetry through the scheduler");
     }
     if (taken.dropped > 0) {
@@ -353,8 +353,8 @@ void ObjectStorageServer::processTelemetryGetRequest(std::shared_ptr<Client> cli
     }
 
     capnp::MallocMessageBuilder builder;
-    auto batchList = builder.initRoot<scaler::protocol::TelemetryBatchList>();
-    batchList.setRelays(_telemetry->relays());
+    auto batchList = builder.initRoot<scaler::protocol::OtelBatchList>();
+    batchList.setRelays(_otel->relays());
     auto batches = batchList.initBatches(taken.batches.size());
     for (size_t batch_i = 0; batch_i < taken.batches.size(); ++batch_i) {
         const auto& batch = taken.batches[batch_i];
@@ -369,15 +369,15 @@ void ObjectStorageServer::processTelemetryGetRequest(std::shared_ptr<Client> cli
         .objectID      = request.header.objectID,
         .payloadLength = payload.size(),
         .responseID    = request.header.requestID,
-        .responseType  = ObjectResponseType::TELEMETRY_GET_O_K,
+        .responseType  = ObjectResponseType::OTEL_GET_O_K,
     };
     writeMessage(client, responseHeader, {payload.begin(), payload.size()});
-    _telemetry->endRequest(request.header, request.timing, 0);
+    _otel->endRequest(request.header, request.timing, 0);
 }
 
-void ObjectStorageServer::updateTelemetryTotals()
+void ObjectStorageServer::updateOtelTotals()
 {
-    _telemetry->setTotals({
+    _otel->setTotals({
         .objects         = objectManager.size(),
         .uniqueObjects   = objectManager.sizeUnique(),
         .bytes           = objectManager.totalObjectsSize(),
@@ -404,7 +404,7 @@ void ObjectStorageServer::sendGetResponse(
     };
 
     writeMessage(client, responseHeader, {objectPtr->data(), payloadLength});
-    _telemetry->endRequest(requestHeader, timing, payloadLength);
+    _otel->endRequest(requestHeader, timing, payloadLength);
 }
 
 void ObjectStorageServer::sendDuplicateResponse(
@@ -418,7 +418,7 @@ void ObjectStorageServer::sendDuplicateResponse(
     };
 
     writeMessage(client, responseHeader, {});
-    _telemetry->endRequest(requestHeader, timing, 0);
+    _otel->endRequest(requestHeader, timing, 0);
 }
 
 void ObjectStorageServer::addPendingRequest(

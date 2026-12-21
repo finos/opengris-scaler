@@ -22,8 +22,8 @@ from scaler.protocol.capnp import (
     WorkerState,
     WorkerStatus,
 )
-from scaler.scheduler.metrics import EventLoopLagMonitor, SchedulerMetrics
-from scaler.utility.semantic_conventions import SCHEDULER_EVENT_LOOP_LAG_METRIC
+from scaler.scheduler.otel_metrics import EventLoopLagMonitor, SchedulerMetrics
+from scaler.utility.otel_semantic_conventions import SCHEDULER_EVENT_LOOP_LAG_METRIC
 
 # a short sample keeps the test fast; its oversleep is a few milliseconds on an idle loop
 SAMPLE_SECONDS = 0.01
@@ -54,7 +54,7 @@ class TestEventLoopLagMonitor(unittest.TestCase):
 
         with (
             mock.patch.object(metrics, "get_meter", provider.get_meter),
-            mock.patch("scaler.scheduler.metrics.EVENT_LOOP_LAG_SAMPLE_SECONDS", SAMPLE_SECONDS),
+            mock.patch("scaler.scheduler.otel_metrics.EVENT_LOOP_LAG_SAMPLE_SECONDS", SAMPLE_SECONDS),
         ):
             monitor = EventLoopLagMonitor()
             asyncio.run(monitor.routine())

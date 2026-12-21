@@ -10,7 +10,7 @@ from scaler.config.reconstruction import _from_args
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.entry_points.scaler import ScalerAllConfig
-from scaler.utility.telemetry import worker_manager_service
+from scaler.utility.otel import worker_manager_service
 
 # ---------------------------------------------------------------------------
 # Minimal stub configs for section= tests
@@ -413,7 +413,7 @@ class TestRunWorkerManager(unittest.TestCase):
             config.logging_config.config_file,
             "WARNING",
             process_name=config._tag,
-            telemetry_service=worker_manager_service(config.worker_manager_config, None),
+            otel_service=worker_manager_service(config.worker_manager_config, None),
         )
 
     def _make_orb_aws_ec2_config(

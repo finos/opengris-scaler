@@ -30,14 +30,14 @@ from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerPro
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, SpanExportResult
 from typing_extensions import override
 
-from scaler.protocol.capnp import TelemetryBatch
-from scaler.utility.semantic_conventions import PROCESS_PID_ATTRIBUTE
-from scaler.utility.telemetry_relay import TelemetryRelayBuffer
+from scaler.protocol.capnp import OtelBatch
+from scaler.utility.otel_relay import OtelRelayBuffer
+from scaler.utility.otel_semantic_conventions import PROCESS_PID_ATTRIBUTE
 
 SCALER_LOGGER_NAME = "scaler"
 
 
-class BaggageSpanProcessor(SpanProcessor):
+class OtelBaggageSpanProcessor(SpanProcessor):
     """Copies the baggage of a span's parent context onto the span as attributes, so user baggage reaches every span."""
 
     @override
@@ -46,23 +46,23 @@ class BaggageSpanProcessor(SpanProcessor):
             span.set_attribute(key, str(value))
 
 
-class RelaySpanExporter(SpanExporter):
-    def __init__(self, relay_buffer: TelemetryRelayBuffer) -> None:
+class OtelRelaySpanExporter(SpanExporter):
+    def __init__(self, relay_buffer: OtelRelayBuffer) -> None:
         self._relay_buffer = relay_buffer
 
     @override
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
-        self._relay_buffer.put(TelemetryBatch.Signal.traces, encode_spans(spans).SerializeToString())
+        self._relay_buffer.put(OtelBatch.Signal.traces, encode_spans(spans).SerializeToString())
         return SpanExportResult.SUCCESS
 
 
-class RelayMetricExporter(MetricExporter):
-    def __init__(self, relay_buffer: TelemetryRelayBuffer) -> None:
+class OtelRelayMetricExporter(MetricExporter):
+    def __init__(self, relay_buffer: OtelRelayBuffer) -> None:
         super().__init__()
         self._relay_buffer = relay_buffer
 
     def export(self, metrics_data: MetricsData, timeout_millis: float = 10_000, **kwargs: Any) -> MetricExportResult:
-        self._relay_buffer.put(TelemetryBatch.Signal.metrics, encode_metrics(metrics_data).SerializeToString())
+        self._relay_buffer.put(OtelBatch.Signal.metrics, encode_metrics(metrics_data).SerializeToString())
         return MetricExportResult.SUCCESS
 
     def force_flush(self, timeout_millis: float = 10_000) -> bool:
@@ -72,12 +72,12 @@ class RelayMetricExporter(MetricExporter):
         pass
 
 
-class RelayLogExporter(LogRecordExporter):
-    def __init__(self, relay_buffer: TelemetryRelayBuffer) -> None:
+class OtelRelayLogExporter(LogRecordExporter):
+    def __init__(self, relay_buffer: OtelRelayBuffer) -> None:
         self._relay_buffer = relay_buffer
 
     def export(self, batch: Sequence[ReadableLogRecord]) -> LogRecordExportResult:
-        self._relay_buffer.put(TelemetryBatch.Signal.logs, encode_logs(batch).SerializeToString())
+        self._relay_buffer.put(OtelBatch.Signal.logs, encode_logs(batch).SerializeToString())
         return LogRecordExportResult.SUCCESS
 
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
@@ -100,21 +100,21 @@ class InstalledSDK:
         self.logger_provider.force_flush()
 
 
-def install_sdk(attributes: Dict[str, str], relay_buffer: Optional[TelemetryRelayBuffer]) -> InstalledSDK:
+def install_sdk(attributes: Dict[str, str], relay_buffer: Optional[OtelRelayBuffer]) -> InstalledSDK:
     """Install the tracer, meter, and logger providers, for the resource `attributes` describe.
 
     They export over OTLP/HTTP, or into `relay_buffer` when one is given, for the process to send through the scheduler.
     """
     resource = Resource.create({**attributes, PROCESS_PID_ATTRIBUTE: os.getpid()})
 
-    span_exporter: SpanExporter = OTLPSpanExporter() if relay_buffer is None else RelaySpanExporter(relay_buffer)
+    span_exporter: SpanExporter = OTLPSpanExporter() if relay_buffer is None else OtelRelaySpanExporter(relay_buffer)
     metric_exporter: MetricExporter = (
-        OTLPMetricExporter() if relay_buffer is None else RelayMetricExporter(relay_buffer)
+        OTLPMetricExporter() if relay_buffer is None else OtelRelayMetricExporter(relay_buffer)
     )
-    log_exporter: LogRecordExporter = OTLPLogExporter() if relay_buffer is None else RelayLogExporter(relay_buffer)
+    log_exporter: LogRecordExporter = OTLPLogExporter() if relay_buffer is None else OtelRelayLogExporter(relay_buffer)
 
     tracer_provider = TracerProvider(resource=resource)
-    tracer_provider.add_span_processor(BaggageSpanProcessor())
+    tracer_provider.add_span_processor(OtelBaggageSpanProcessor())
     tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
     trace.set_tracer_provider(tracer_provider)
 

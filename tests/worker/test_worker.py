@@ -25,7 +25,7 @@ from scaler.io.ymq import (
 )
 from scaler.protocol.capnp import WorkerDisconnectNotification
 from scaler.utility.identifiers import WorkerManagerID
-from scaler.utility.telemetry import empty_trace_context
+from scaler.utility.otel import empty_trace_context
 from scaler.worker.worker import Worker
 
 
@@ -92,8 +92,8 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             trim_memory_threshold_bytes=0,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
-            telemetry_relay=False,
-            otlp_endpoint=None,
+            otel_relay=False,
+            otel_endpoint=None,
             logging_paths=(),
             logging_level="INFO",
             worker_manager_id=WorkerManagerID(b"wm"),

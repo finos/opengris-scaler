@@ -9,7 +9,7 @@ from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
-    check_unit_requirements_support_telemetry,
+    check_unit_requirements_support_otel,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -39,7 +39,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
         self._hard_processor_suspend = config.worker_config.hard_processor_suspend
-        self._telemetry_relay = config.worker_manager_config.telemetry_relay
+        self._otel_relay = config.worker_manager_config.otel_relay
         self._preload = config.worker_config.preload
         self._event_loop = config.worker_config.event_loop
 
@@ -48,7 +48,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         requirements_txt = config.python_worker_environment.requirements_txt
         assert requirements_txt is not None
         self._requirements_content = load_requirements_content(requirements_txt)
-        check_unit_requirements_support_telemetry(self._requirements_content, config.worker_manager_config)
+        check_unit_requirements_support_otel(self._requirements_content, config.worker_manager_config)
         self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
@@ -131,8 +131,8 @@ class ECSWorkerProvisioner(UnitProvisioner):
         if self._hard_processor_suspend:
             command += " --hard-processor-suspend"
 
-        if not self._telemetry_relay:
-            command += " --telemetry-relay false"
+        if not self._otel_relay:
+            command += " --otel-relay false"
 
         if self._object_storage_address:
             command += f" --object-storage-address {self._object_storage_address!r}"
@@ -224,7 +224,7 @@ class ECSWorkerManager:
             create_provisioner=lambda children_address: ECSWorkerProvisioner(config, children_address),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_manager_config.telemetry_relay,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:

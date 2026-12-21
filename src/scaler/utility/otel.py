@@ -1,6 +1,6 @@
 """OpenTelemetry setup for Scaler processes.
 
-Instrumentation calls the OpenTelemetry API everywhere; the API is a no-op until `configure_telemetry` installs the SDK.
+Instrumentation calls the OpenTelemetry API everywhere; the API is a no-op until `configure_otel` installs the SDK.
 """
 
 import contextlib
@@ -21,8 +21,8 @@ from scaler.config.constants import (
     BAGGAGE_ENV,
     BAGGAGE_HEADER,
     OTEL_ENVIRONMENT_PREFIX,
+    OTEL_RELAY_SEND_INTERVAL_SECONDS,
     OTLP_ENDPOINT_ENV,
-    RELAY_SEND_INTERVAL_SECONDS,
     SDK_DISABLED_ENV,
     TRACEPARENT_ENV,
     TRACEPARENT_HEADER,
@@ -30,16 +30,16 @@ from scaler.config.constants import (
     TRACESTATE_HEADER,
 )
 from scaler.io.mixins import AsyncConnector
-from scaler.protocol.capnp import TraceContext
+from scaler.protocol.capnp import OtelTraceContext
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.logging.utility import LoggingLevel
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel_relay import OtelRelayBuffer, OtelRelaySender
+from scaler.utility.otel_semantic_conventions import (
     HOST_NAME_ATTRIBUTE,
     SERVICE_NAMESPACE,
     UNIT_ID_ATTRIBUTE,
     WORKER_MANAGER_ID_ATTRIBUTE,
 )
-from scaler.utility.telemetry_relay import TelemetryRelayBuffer, TelemetryRelaySender
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +51,11 @@ HEADER_TO_ENVIRONMENT = {
 }
 
 
-# the installed SDK (telemetry_sdk.InstalledSDK), set once per process; `None` while telemetry is off
+# the installed SDK (otel_sdk.InstalledSDK), set once per process; `None` while telemetry is off
 _installed_sdk: Optional[Any] = None
 
 # where a relaying process's exporters put their requests, for the process to send to its parent
-_relay_buffer: Optional[TelemetryRelayBuffer] = None
+_relay_buffer: Optional[OtelRelayBuffer] = None
 
 
 class ServiceName(enum.Enum):
@@ -67,21 +67,21 @@ class ServiceName(enum.Enum):
 
 
 @dataclasses.dataclass(frozen=True)
-class TelemetryService:
+class OtelService:
     """What a process reports itself as: the service name and the resource attributes that identify it."""
 
     name: ServiceName
     attributes: Dict[str, str] = dataclasses.field(default_factory=dict)
     relay: bool = False  # the parent forwards, so without an endpoint of its own the process relays to it
     # replaces OTEL_EXPORTER_OTLP_ENDPOINT for this process, and so for the processes it starts
-    otlp_endpoint: Optional[str] = None
+    otel_endpoint: Optional[str] = None
 
 
 # a process with no endpoint of its own, kept until its parent says whether it forwards: see relay_to_parent()
-_deferred_service: Optional[Tuple[TelemetryService, str]] = None
+_deferred_service: Optional[Tuple[OtelService, str]] = None
 
 
-def resource_attributes(service: TelemetryService) -> Dict[str, str]:
+def resource_attributes(service: OtelService) -> Dict[str, str]:
     """What every Scaler process reports itself as; the SDK adds the process ID."""
     return {
         "service.name": service.name.value,
@@ -93,55 +93,55 @@ def resource_attributes(service: TelemetryService) -> Dict[str, str]:
     }
 
 
-def object_storage_telemetry(otlp_endpoint: Optional[str]) -> Optional[Tuple[Dict[str, str], bool]]:
+def object_storage_otel(otel_endpoint: Optional[str]) -> Optional[Tuple[Dict[str, str], bool]]:
     """The object storage server's resource attributes, and whether it exports directly; `None` exports nothing.
 
     Without an endpoint, the server relays once the scheduler first pulls its telemetry, which only an exporting
     scheduler does. The server's C++ SDK reads every other setting from `OTEL_*` variables.
     """
-    if otlp_endpoint is not None:
-        os.environ[OTLP_ENDPOINT_ENV] = otlp_endpoint
+    if otel_endpoint is not None:
+        os.environ[OTLP_ENDPOINT_ENV] = otel_endpoint
     if os.environ.get(SDK_DISABLED_ENV, "").lower() == "true":
         return None
-    return resource_attributes(TelemetryService(ServiceName.OBJECT_STORAGE)), is_export_configured()
+    return resource_attributes(OtelService(ServiceName.OBJECT_STORAGE)), is_export_configured()
 
 
-def worker_manager_service(worker_manager_config: WorkerManagerConfig, unit_id: Optional[str]) -> TelemetryService:
+def worker_manager_service(worker_manager_config: WorkerManagerConfig, unit_id: Optional[str]) -> OtelService:
     attributes = {WORKER_MANAGER_ID_ATTRIBUTE: str(worker_manager_config.worker_manager_id)}
     if unit_id is not None:
         attributes[UNIT_ID_ATTRIBUTE] = unit_id
-    return TelemetryService(ServiceName.WORKER_MANAGER, attributes, otlp_endpoint=worker_manager_config.otlp_endpoint)
+    return OtelService(ServiceName.WORKER_MANAGER, attributes, otel_endpoint=worker_manager_config.otel_endpoint)
 
 
-def empty_trace_context() -> TraceContext:
+def empty_trace_context() -> OtelTraceContext:
     """A trace context with no span; a locally built message reads every field it sets, so all three are set."""
-    return TraceContext(traceparent="", tracestate="", baggage="")
+    return OtelTraceContext(traceparent="", tracestate="", baggage="")
 
 
-def _carrier_to_trace_context(carrier: Dict[str, str]) -> TraceContext:
-    return TraceContext(
+def _carrier_to_trace_context(carrier: Dict[str, str]) -> OtelTraceContext:
+    return OtelTraceContext(
         traceparent=carrier.get(TRACEPARENT_HEADER, ""),
         tracestate=carrier.get(TRACESTATE_HEADER, ""),
         baggage=carrier.get(BAGGAGE_HEADER, ""),
     )
 
 
-def inject_trace_context(context: Optional[Context] = None) -> TraceContext:
+def inject_trace_context(context: Optional[Context] = None) -> OtelTraceContext:
     """The W3C headers of `context`, or of the current context, all empty when there is nothing to carry."""
     carrier: Dict[str, str] = {}
     propagate.inject(carrier, context=context)
     return _carrier_to_trace_context(carrier)
 
 
-def trace_context_field(context: Optional[Context] = None) -> Dict[str, TraceContext]:
+def trace_context_field(context: Optional[Context] = None) -> Dict[str, OtelTraceContext]:
     """The `traceContext` field of an outgoing message: none when the context holds no span and no baggage."""
     carrier: Dict[str, str] = {}
     propagate.inject(carrier, context=context)
     return {"traceContext": _carrier_to_trace_context(carrier)} if carrier else {}
 
 
-def extract_trace_context(trace_context: TraceContext) -> Context:
-    """The context a `TraceContext` carries; a message sent without one decodes to all three headers empty."""
+def extract_trace_context(trace_context: OtelTraceContext) -> Context:
+    """The context a `OtelTraceContext` carries; a message sent without one decodes to all three headers empty."""
     headers = {
         TRACEPARENT_HEADER: trace_context.traceparent,
         TRACESTATE_HEADER: trace_context.tracestate,
@@ -187,7 +187,7 @@ def is_export_configured() -> bool:
     return bool(os.environ.get(OTLP_ENDPOINT_ENV))
 
 
-def configure_telemetry(service: TelemetryService, logging_level: str) -> None:
+def configure_otel(service: OtelService, logging_level: str) -> None:
     """Install the SDK for traces, metrics, and the `scaler` logger, when the process exports or relays.
 
     An endpoint of its own wins: the process exports over OTLP/HTTP. Without one, a process whose parent forwards
@@ -197,8 +197,8 @@ def configure_telemetry(service: TelemetryService, logging_level: str) -> None:
     """
     global _deferred_service
 
-    if service.otlp_endpoint is not None:
-        os.environ[OTLP_ENDPOINT_ENV] = service.otlp_endpoint
+    if service.otel_endpoint is not None:
+        os.environ[OTLP_ENDPOINT_ENV] = service.otel_endpoint
 
     if is_export_configured():
         _install(dataclasses.replace(service, relay=False), logging_level)
@@ -216,16 +216,16 @@ def relay_to_parent() -> None:
     _install(dataclasses.replace(service, relay=True), logging_level)
 
 
-def accepts_relayed_telemetry() -> bool:
+def accepts_relayed_otel_batches() -> bool:
     """True when this process exports, directly or by relaying, so the processes it supervises may relay to it."""
     return _installed_sdk is not None
 
 
-def _install(service: TelemetryService, logging_level: str) -> None:
+def _install(service: OtelService, logging_level: str) -> None:
     global _installed_sdk, _relay_buffer
 
     try:
-        from scaler.utility import telemetry_sdk
+        from scaler.utility import otel_sdk
     except ImportError as e:
         if service.relay:
             # relaying is the default, not something this process was told to do: carry on without telemetry
@@ -236,17 +236,17 @@ def _install(service: TelemetryService, logging_level: str) -> None:
         ) from e
 
     if _installed_sdk is None:
-        _relay_buffer = TelemetryRelayBuffer() if service.relay else None
-        _installed_sdk = telemetry_sdk.install_sdk(resource_attributes(service), _relay_buffer)
+        _relay_buffer = OtelRelayBuffer() if service.relay else None
+        _installed_sdk = otel_sdk.install_sdk(resource_attributes(service), _relay_buffer)
         if service.name == ServiceName.WORKER_MANAGER:
-            telemetry_sdk.instrument_aws_api_calls()
+            otel_sdk.instrument_aws_api_calls()
         destination = "its parent" if service.relay else repr(os.environ[OTLP_ENDPOINT_ENV])
         logger.info(f"exporting telemetry as {service.name.value!r} to {destination}")
 
-    telemetry_sdk.attach_log_handler(_installed_sdk.logger_provider, LoggingLevel[logging_level].value)
+    otel_sdk.attach_log_handler(_installed_sdk.logger_provider, LoggingLevel[logging_level].value)
 
 
-def relay_buffer() -> Optional[TelemetryRelayBuffer]:
+def relay_buffer() -> Optional[OtelRelayBuffer]:
     """The buffer this process relays to its parent through, `None` when it does not relay."""
     return _relay_buffer
 
@@ -255,20 +255,20 @@ def relay_routines(connector: AsyncConnector) -> List[Awaitable[None]]:
     """The loop that sends this process's buffered telemetry over `connector`, none when the process does not relay."""
     if _relay_buffer is None:
         return []
-    sender = TelemetryRelaySender(_relay_buffer, connector)
-    return [create_async_loop_routine(sender.routine, RELAY_SEND_INTERVAL_SECONDS)]
+    sender = OtelRelaySender(_relay_buffer, connector)
+    return [create_async_loop_routine(sender.routine, OTEL_RELAY_SEND_INTERVAL_SECONDS)]
 
 
-async def send_remaining_telemetry(connector: Optional[AsyncConnector]) -> None:
+async def send_remaining_otel_batches(connector: Optional[AsyncConnector]) -> None:
     """Flush and send what a relaying process still buffers, before its connector closes on exit."""
     if _relay_buffer is None or connector is None:
         return
-    flush_telemetry()
+    flush_otel()
     for batch in _relay_buffer.drain():
         await connector.send(batch, detached=True)
 
 
-def flush_telemetry() -> None:
+def flush_otel() -> None:
     """Hand every finished span, metric, and log record to the exporters, before a process may be killed."""
     if _installed_sdk is not None:
         _installed_sdk.flush()

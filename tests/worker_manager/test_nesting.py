@@ -21,7 +21,7 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.ymq_async_connector import YMQAsyncConnector
 from scaler.protocol.capnp import (
     BaseMessage,
-    TelemetryBatch,
+    OtelBatch,
     UnitAdmit,
     UnitDraining,
     UnitHello,
@@ -73,12 +73,12 @@ class _FakeParent:
     def __init__(self, address: AddressConfig, ready_file: Optional[str] = None) -> None:
         self.address = address
         self.task_concurrency = 0
-        self.forwards_telemetry = False
+        self.forwards_otel_batches = False
         self.shutdown_requested = False
         self.child_draining = asyncio.Event()
         self.child_gone = asyncio.Event()
         self.received: List[str] = []
-        self.relayed: List[TelemetryBatch] = []
+        self.relayed: List[OtelBatch] = []
         self._ready_file = ready_file
         self.ready_file_at_first_heartbeat: Optional[bool] = None
         self.ready_file_at_notification: Optional[bool] = None
@@ -100,7 +100,7 @@ class _FakeParent:
     async def _on_receive(self, source: bytes, message: BaseMessage) -> None:
         assert source == UNIT_ID.encode(), "the child dials with its unit id as identity"
         self.received.append(type(message).__name__)
-        if isinstance(message, TelemetryBatch):
+        if isinstance(message, OtelBatch):
             self.relayed.append(message)
             return
 
@@ -122,7 +122,7 @@ class _FakeParent:
         assert isinstance(message, WorkerManagerHeartbeat)
         if self._ready_file is not None and self.ready_file_at_first_heartbeat is None:
             self.ready_file_at_first_heartbeat = os.path.exists(self._ready_file)
-        echo = WorkerManagerHeartbeatEcho(forwardsTelemetry=self.forwards_telemetry)
+        echo = WorkerManagerHeartbeatEcho(forwardsOtelBatches=self.forwards_otel_batches)
         await self._binder.send(source, echo, detached=True)
         if self.shutdown_requested:
             await self._binder.send(source, UnitShutdown(), detached=True)

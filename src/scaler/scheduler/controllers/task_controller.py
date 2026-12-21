@@ -44,8 +44,8 @@ from scaler.scheduler.task.task_state_manager import TaskStateManager
 from scaler.utility.exceptions import SchedulerError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.otel import attached
 from scaler.utility.serialization import serialize_failure
-from scaler.utility.telemetry import attached
 
 logger = logging.getLogger(__name__)
 

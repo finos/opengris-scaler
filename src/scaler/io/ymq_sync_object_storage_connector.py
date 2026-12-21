@@ -10,7 +10,7 @@ from scaler.protocol.capnp import ObjectRequestHeader, ObjectResponseHeader
 from scaler.protocol.helpers import to_capnp_object_id
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ObjectID
-from scaler.utility.telemetry import trace_context_field
+from scaler.utility.otel import trace_context_field
 
 
 class YMQSyncObjectStorageConnector(SyncObjectStorageConnector):

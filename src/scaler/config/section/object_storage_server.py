@@ -17,7 +17,7 @@ class ObjectStorageServerConfig(ConfigClass):
     identity: str = dataclasses.field(default="ObjectStorageServer")
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
-    otlp_endpoint: Optional[str] = dataclasses.field(
+    otel_endpoint: Optional[str] = dataclasses.field(
         default=None,
         metadata=dict(
             short="-oe",

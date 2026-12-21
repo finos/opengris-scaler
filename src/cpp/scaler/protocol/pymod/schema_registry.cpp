@@ -52,8 +52,8 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModCommon, TaskState);
     REG_STRUCT(kModCommon, WorkerState);
     REG_STRUCT(kModCommon, TaskCapability);
-    REG_STRUCT(kModCommon, TraceContext);
-    REG_STRUCT(kModCommon, TelemetryBatch);
+    REG_STRUCT(kModCommon, OtelTraceContext);
+    REG_STRUCT(kModCommon, OtelBatch);
     REG_STRUCT(kModCommon, ObjectMetadata);
     REG_STRUCT(kModCommon, ObjectStorageAddress);
 
@@ -106,7 +106,7 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModObjectStorage, ObjectRequestHeader);
     REG_STRUCT(kModObjectStorage, ObjectID);
     REG_STRUCT(kModObjectStorage, ObjectResponseHeader);
-    REG_STRUCT(kModObjectStorage, TelemetryBatchList);
+    REG_STRUCT(kModObjectStorage, OtelBatchList);
 
     for (const auto& schema: _loader.getAllLoaded()) {
         _schemasById.emplace(schema.getProto().getId(), schema);

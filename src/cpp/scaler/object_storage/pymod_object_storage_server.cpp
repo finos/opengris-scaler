@@ -40,7 +40,7 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
     const char* tls_cert          = nullptr;
     const char* tls_key           = nullptr;
     PyObject* on_ready            = Py_None;
-    PyObject* telemetry           = Py_None;
+    PyObject* otel                = Py_None;
 
     if (!PyArg_ParseTuple(
             args,
@@ -54,25 +54,25 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
             &tls_cert,
             &tls_key,
             &on_ready,
-            &telemetry))
+            &otel))
         return nullptr;
 
-    // telemetry is None, or (resource attributes as a dict of str, whether the server exports directly)
-    std::optional<scaler::object_storage::TelemetryConfig> telemetryConfig;
-    if (telemetry != Py_None) {
+    // otel is None, or (resource attributes as a dict of str, whether the server exports directly)
+    std::optional<scaler::object_storage::OtelConfig> otelConfig;
+    if (otel != Py_None) {
         PyObject* attributes = nullptr;
         int exportsDirectly  = 0;
-        if (!PyArg_ParseTuple(telemetry, "O!p", &PyDict_Type, &attributes, &exportsDirectly)) {
+        if (!PyArg_ParseTuple(otel, "O!p", &PyDict_Type, &attributes, &exportsDirectly)) {
             return nullptr;
         }
-        telemetryConfig.emplace();
-        telemetryConfig->exportsDirectly = exportsDirectly;
-        PyObject* key                    = nullptr;
-        PyObject* value                  = nullptr;
-        Py_ssize_t position              = 0;
+        otelConfig.emplace();
+        otelConfig->exportsDirectly = exportsDirectly;
+        PyObject* key               = nullptr;
+        PyObject* value             = nullptr;
+        Py_ssize_t position         = 0;
         while (PyDict_Next(attributes, &position, &key, &value)) {
             if (!PyUnicode_Check(key) || !PyUnicode_Check(value)) {
-                PyErr_SetString(PyExc_TypeError, "telemetry resource attributes must map str to str");
+                PyErr_SetString(PyExc_TypeError, "otel resource attributes must map str to str");
                 return nullptr;
             }
             const char* attributeKey   = PyUnicode_AsUTF8(key);
@@ -80,7 +80,7 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
             if (attributeKey == nullptr || attributeValue == nullptr) {
                 return nullptr;  // PyUnicode_AsUTF8 set a UnicodeEncodeError
             }
-            telemetryConfig->resourceAttributes.emplace(attributeKey, attributeValue);
+            otelConfig->resourceAttributes.emplace(attributeKey, attributeValue);
         }
     }
 
@@ -161,7 +161,7 @@ static PyObject* PyObjectStorageServerRun(PyObject* self, PyObject* args)
             std::move(running),
             std::move(tlsConfig),
             std::move(onReady),
-            std::move(telemetryConfig));
+            std::move(otelConfig));
     Py_END_ALLOW_THREADS;
 
     if (!res && !onReadyFailed) {

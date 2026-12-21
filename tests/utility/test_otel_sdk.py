@@ -10,8 +10,8 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from scaler.utility import telemetry, telemetry_sdk
-from scaler.utility.telemetry import ServiceName, TelemetryService
+from scaler.utility import otel, otel_sdk
+from scaler.utility.otel import OtelService, ServiceName
 
 AWS_REGION = "us-east-1"
 
@@ -22,7 +22,7 @@ class TestAWSAPICallSpans(unittest.TestCase):
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
 
-        telemetry_sdk.instrument_aws_api_calls()
+        otel_sdk.instrument_aws_api_calls()
         self.addCleanup(BotocoreInstrumentor().uninstrument)
 
         client = boto3.client("ec2", region_name=AWS_REGION, aws_access_key_id="test", aws_secret_access_key="test")
@@ -44,26 +44,26 @@ class TestAWSAPICallSpans(unittest.TestCase):
         for service_name, expected_calls in [(ServiceName.WORKER_MANAGER, 1), (ServiceName.WORKER, 0)]:
             with (
                 mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}),
-                mock.patch.object(telemetry, "_installed_sdk", None),
-                mock.patch.object(telemetry_sdk, "install_sdk"),
-                mock.patch.object(telemetry_sdk, "attach_log_handler"),
-                mock.patch.object(telemetry_sdk, "instrument_aws_api_calls") as instrument,
+                mock.patch.object(otel, "_installed_sdk", None),
+                mock.patch.object(otel_sdk, "install_sdk"),
+                mock.patch.object(otel_sdk, "attach_log_handler"),
+                mock.patch.object(otel_sdk, "instrument_aws_api_calls") as instrument,
             ):
-                telemetry.configure_telemetry(TelemetryService(service_name), "INFO")
+                otel.configure_otel(OtelService(service_name), "INFO")
             self.assertEqual(instrument.call_count, expected_calls, service_name)
 
 
 class TestOTLPEndpointOverride(unittest.TestCase):
     def test_a_configured_endpoint_replaces_the_environment_for_the_process_and_its_children(self) -> None:
-        """otlp_endpoint turns export on without the variable, and sets it for the processes this one starts."""
+        """otel_endpoint turns export on without the variable, and sets it for the processes this one starts."""
         with (
             mock.patch.dict(os.environ),
-            mock.patch.object(telemetry, "_installed_sdk", None),
-            mock.patch.object(telemetry_sdk, "install_sdk") as install_sdk,
-            mock.patch.object(telemetry_sdk, "attach_log_handler"),
+            mock.patch.object(otel, "_installed_sdk", None),
+            mock.patch.object(otel_sdk, "install_sdk") as install_sdk,
+            mock.patch.object(otel_sdk, "attach_log_handler"),
         ):
             os.environ.pop("OTEL_EXPORTER_OTLP_ENDPOINT", None)
-            service = TelemetryService(ServiceName.SCHEDULER, otlp_endpoint="http://collector:4318")
-            telemetry.configure_telemetry(service, "INFO")
+            service = OtelService(ServiceName.SCHEDULER, otel_endpoint="http://collector:4318")
+            otel.configure_otel(service, "INFO")
             self.assertEqual(os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://collector:4318")
         install_sdk.assert_called_once()

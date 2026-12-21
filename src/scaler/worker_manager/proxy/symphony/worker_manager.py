@@ -2,7 +2,7 @@ import logging
 
 from scaler.config.section.symphony_worker_manager import SymphonyWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
-from scaler.utility.telemetry import accepts_relayed_telemetry
+from scaler.utility.otel import accepts_relayed_otel_batches
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
@@ -32,8 +32,8 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._event_loop = config.worker_config.event_loop
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
-        self._telemetry_relay = config.worker_manager_config.telemetry_relay
-        self._advertised_otlp_endpoint = config.worker_manager_config.advertised_otlp_endpoint
+        self._otel_relay = config.worker_manager_config.otel_relay
+        self._otel_advertised_endpoint = config.worker_manager_config.otel_advertised_endpoint
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         worker = create_symphony_worker(
@@ -50,8 +50,8 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
             worker_manager_id=self._worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,
-            telemetry_relay=self._telemetry_relay and accepts_relayed_telemetry(),
-            otlp_endpoint=self._advertised_otlp_endpoint,
+            otel_relay=self._otel_relay and accepts_relayed_otel_batches(),
+            otel_endpoint=self._otel_advertised_endpoint,
         )
         worker.start()
         logger.info(f"started Symphony worker {worker.identity!r}")
@@ -89,7 +89,7 @@ class SymphonyWorkerManager:
             create_provisioner=lambda children_address: SymphonyWorkerProvisioner(config, children_address),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_manager_config.telemetry_relay,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:

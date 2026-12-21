@@ -29,8 +29,8 @@ from scaler.config.types.address import AddressConfig
 from scaler.scheduler.scheduler import BoundSchedulerAddresses
 from scaler.utility.event_loop import register_event_loop
 from scaler.utility.network_util import OS_PICKED_PORT, resolve_port_zero
+from scaler.utility.otel import worker_manager_service
 from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.utility.telemetry import worker_manager_service
 
 
 @dataclasses.dataclass
@@ -62,7 +62,7 @@ def _run_worker_manager(config: WorkerManagerUnion) -> None:
         config.logging_config.config_file,
         config.logging_config.level,
         process_name=config._tag,
-        telemetry_service=worker_manager_service(
+        otel_service=worker_manager_service(
             config.worker_manager_config, config.unit_id if isinstance(config, NativeWorkerManagerConfig) else None
         ),
     )
@@ -265,7 +265,7 @@ def main() -> None:
                 logging_config_file=oss_logging.config_file,
                 logging_level=oss_logging.level,
                 security_config=config.object_storage.security,
-                otlp_endpoint=config.object_storage.otlp_endpoint,
+                otel_endpoint=config.object_storage.otel_endpoint,
             )
             processes.append(oss_process)
             oss_process.start()

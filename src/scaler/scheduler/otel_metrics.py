@@ -12,7 +12,7 @@ from scaler.config.constants import (
 )
 from scaler.protocol.capnp import Resource, StateScheduler, TaskState, WorkerState
 from scaler.utility.mixins import Looper
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel_semantic_conventions import (
     HOST_NAME_ATTRIBUTE,
     PROCESS_PID_ATTRIBUTE,
     PROCESSOR_CPU_UTILIZATION_METRIC,

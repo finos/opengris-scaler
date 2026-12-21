@@ -64,7 +64,7 @@ struct ObjectID {
 static_assert(ObjectStorageMessage<ObjectID>);
 
 // The W3C headers of the requester's span, all empty when the request is not traced.
-struct TraceContext {
+struct OtelTraceContext {
     std::string traceparent;
     std::string tracestate;
     std::string baggage;
@@ -75,7 +75,7 @@ struct ObjectRequestHeader {
     uint64_t payloadLength;
     uint64_t requestID;
     scaler::protocol::ObjectRequestHeader::ObjectRequestType requestType;
-    TraceContext traceContext {};
+    OtelTraceContext traceContext {};
 
     kj::Array<const capnp::word> toBuffer() const;
 

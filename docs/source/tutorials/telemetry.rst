@@ -12,7 +12,7 @@ Enable export
 
        pip install opengris-scaler[otel]
 
-2. Give the scheduler the collector endpoint, in its environment or as ``otlp_endpoint`` in its ``[scheduler]`` section:
+2. Give the scheduler the collector endpoint, in its environment or as ``otel_endpoint`` in its ``[scheduler]`` section:
 
    .. code-block:: bash
 
@@ -20,12 +20,12 @@ Enable export
 
 - Every other process relays to the scheduler by default (see below), so the scheduler's endpoint is enough; ``OTEL_SDK_DISABLED=true`` turns export off.
 - Workers and processors inherit the environment of the worker manager that starts them.
-- The object storage server exports with opentelemetry-cpp, built into Scaler, so it needs no extra; ``otlp_endpoint`` in its ``[object_storage_server]`` section (``--otlp-endpoint``) gives it an endpoint of its own.
+- The object storage server exports with opentelemetry-cpp, built into Scaler, so it needs no extra; ``otel_endpoint`` in its ``[object_storage_server]`` section (``--otel-endpoint``) gives it an endpoint of its own.
 - A cloud worker manager (ECS, ORB AWS EC2, OCI) passes some of its ``OTEL_*`` variables to the units it starts (see :ref:`telemetry-cloud-units`).
-- ``otlp_endpoint`` in the ``[scheduler]`` or a ``[[worker_manager]]`` section (``--otlp-endpoint``) sets the endpoint for that process in place of ``OTEL_EXPORTER_OTLP_ENDPOINT``, so one configuration file can send each component to the collector address it reaches.
-- Workers that reach the collector at another address, such as cloud units behind NAT, export to ``advertised_otlp_endpoint`` (``--advertised-otlp-endpoint``) of their worker manager instead; it applies to local workers and to units alike.
+- ``otel_endpoint`` in the ``[scheduler]`` or a ``[[worker_manager]]`` section (``--otel-endpoint``) sets the endpoint for that process in place of ``OTEL_EXPORTER_OTLP_ENDPOINT``, so one configuration file can send each component to the collector address it reaches.
+- Workers that reach the collector at another address, such as cloud units behind NAT, export to ``otel_advertised_endpoint`` (``--otel-advertised-endpoint``) of their worker manager instead; it applies to local workers and to units alike.
 - Both replace ``OTEL_EXPORTER_OTLP_ENDPOINT`` only, so for the scheduler, a worker manager, and its local workers, a signal-specific endpoint such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``, headers, and certificates still come from the environment.
-- A cloud worker manager whose units install from ``requirements_txt`` refuses to start when its units would export (``--advertised-otlp-endpoint``, or relay to a worker manager with an endpoint) but the requirements install ``opengris-scaler`` without the ``otel`` or ``all`` extra.
+- A cloud worker manager whose units install from ``requirements_txt`` refuses to start when its units would export (``--otel-advertised-endpoint``, or relay to a worker manager with an endpoint) but the requirements install ``opengris-scaler`` without the ``otel`` or ``all`` extra.
 - On Windows, a worker or processor that is stopped loses the telemetry it has not exported yet, up to ``OTEL_BSP_SCHEDULE_DELAY`` of spans: Windows stops them without letting them flush.
 - The SDK reads every other setting from the standard `OTEL_* variables <https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/>`_, for example ``OTEL_EXPORTER_OTLP_HEADERS`` and ``OTEL_METRIC_EXPORT_INTERVAL``.
 
@@ -37,11 +37,11 @@ Cloud unit environment
 A cloud worker manager (ECS, ORB AWS EC2, OCI) starts each unit with these of its ``OTEL_*`` variables:
 
 - Every ``OTEL_*`` variable outside ``OTEL_EXPORTER_OTLP_*``, such as ``OTEL_RESOURCE_ATTRIBUTES``, ``OTEL_TRACES_SAMPLER``, and ``OTEL_BSP_SCHEDULE_DELAY``, so a unit samples, batches, and describes its telemetry as its worker manager does.
-- Without ``advertised_otlp_endpoint``: no ``OTEL_EXPORTER_OTLP_*`` variable. The unit relays to its worker manager, so it needs no collector address or credentials.
-- With ``advertised_otlp_endpoint``: ``OTEL_EXPORTER_OTLP_ENDPOINT`` set to it, and the worker manager's ``OTEL_EXPORTER_OTLP_HEADERS``, ``OTEL_EXPORTER_OTLP_TIMEOUT``, ``OTEL_EXPORTER_OTLP_COMPRESSION``, and ``OTEL_EXPORTER_OTLP_PROTOCOL``. The unit reaches the same collector at another address, with the same credentials.
-- Never a signal-specific variable, such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_TRACES_HEADERS``: a signal-specific endpoint would override ``advertised_otlp_endpoint``.
+- Without ``otel_advertised_endpoint``: no ``OTEL_EXPORTER_OTLP_*`` variable. The unit relays to its worker manager, so it needs no collector address or credentials.
+- With ``otel_advertised_endpoint``: ``OTEL_EXPORTER_OTLP_ENDPOINT`` set to it, and the worker manager's ``OTEL_EXPORTER_OTLP_HEADERS``, ``OTEL_EXPORTER_OTLP_TIMEOUT``, ``OTEL_EXPORTER_OTLP_COMPRESSION``, and ``OTEL_EXPORTER_OTLP_PROTOCOL``. The unit reaches the same collector at another address, with the same credentials.
+- Never a signal-specific variable, such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_TRACES_HEADERS``: a signal-specific endpoint would override ``otel_advertised_endpoint``.
 - Never ``OTEL_EXPORTER_OTLP_CERTIFICATE``, ``OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE``, or ``OTEL_EXPORTER_OTLP_CLIENT_KEY``: they name files on the worker manager's host.
-- The cloud provider stores these variables with the unit (the ECS task overrides, the EC2 user data, the OCI container). With ``advertised_otlp_endpoint``, that includes an ``OTEL_EXPORTER_OTLP_HEADERS`` token, so set it only if those places may hold it.
+- The cloud provider stores these variables with the unit (the ECS task overrides, the EC2 user data, the OCI container). With ``otel_advertised_endpoint``, that includes an ``OTEL_EXPORTER_OTLP_HEADERS`` token, so set it only if those places may hold it.
 
 Configuration examples
 ----------------------
@@ -55,13 +55,13 @@ The scheduler's endpoint alone exports the whole cluster: relaying is on by defa
     [scheduler]
     bind_address = "tcp://127.0.0.1:6378"
     object_storage_address = "tcp://127.0.0.1:6379"
-    otlp_endpoint = "http://collector:4318"
+    otel_endpoint = "http://collector:4318"
 
     [[worker_manager]]
     type = "native"
     scheduler_address = "tcp://127.0.0.1:6378"
     worker_manager_id = "wm-native"
-    # no endpoint of its own, and telemetry_relay defaults to true: it relays up to the scheduler
+    # no endpoint of its own, and otel_relay defaults to true: it relays up to the scheduler
 
 A worker manager that reaches the collector exports directly, with its workers, and keeps their telemetry off the scheduler:
 
@@ -71,9 +71,9 @@ A worker manager that reaches the collector exports directly, with its workers, 
     type = "native"
     scheduler_address = "tcp://10.0.0.5:6378"
     worker_manager_id = "wm-rack-2"
-    otlp_endpoint = "http://10.0.0.9:4318"
+    otel_endpoint = "http://10.0.0.9:4318"
 
-Cloud units that reach the collector at another address than their worker manager does export to ``advertised_otlp_endpoint``:
+Cloud units that reach the collector at another address than their worker manager does export to ``otel_advertised_endpoint``:
 
 .. code-block:: toml
 
@@ -81,9 +81,9 @@ Cloud units that reach the collector at another address than their worker manage
     type = "orb_aws_ec2"
     worker_manager_id = "wm-orb"
     # ... the worker manager's other settings
-    otlp_endpoint = "http://10.0.0.9:4318"
+    otel_endpoint = "http://10.0.0.9:4318"
     # the collector as the units reach it through NAT
-    advertised_otlp_endpoint = "http://203.0.113.10:4318"
+    otel_advertised_endpoint = "http://203.0.113.10:4318"
 
 A worker manager whose telemetry must not leave it turns relaying off, and with no endpoint of its own exports nothing:
 
@@ -93,14 +93,14 @@ A worker manager whose telemetry must not leave it turns relaying off, and with 
     type = "native"
     scheduler_address = "tcp://127.0.0.1:6378"
     worker_manager_id = "wm-quiet"
-    telemetry_relay = false
+    otel_relay = false
 
 The same, from the command line:
 
 .. code-block:: bash
 
-    scaler_scheduler tcp://127.0.0.1:6378 --object-storage-address tcp://127.0.0.1:6379 --otlp-endpoint http://collector:4318
-    scaler_worker_manager native tcp://127.0.0.1:6378 --worker-manager-id wm-quiet --telemetry-relay false
+    scaler_scheduler tcp://127.0.0.1:6378 --object-storage-address tcp://127.0.0.1:6379 --otel-endpoint http://collector:4318
+    scaler_worker_manager native tcp://127.0.0.1:6378 --worker-manager-id wm-quiet --otel-relay false
 
 Relay
 -----
@@ -111,11 +111,11 @@ A process with no endpoint of its own sends its telemetry to the process that su
 
     processor -> worker -> worker manager -> (a cloud unit's manager -> its parent worker manager) -> scheduler
 
-- A process with an endpoint of its own (``otlp_endpoint``, ``advertised_otlp_endpoint``, or ``OTEL_EXPORTER_OTLP_ENDPOINT``) exports directly, and exports what the processes it supervises relay to it.
+- A process with an endpoint of its own (``otel_endpoint``, ``otel_advertised_endpoint``, or ``OTEL_EXPORTER_OTLP_ENDPOINT``) exports directly, and exports what the processes it supervises relay to it.
 - A worker manager relays when its parent forwards: the scheduler, or a parent worker manager, says so in its heartbeat echo, and the first one decides before the manager creates a unit.
 - A worker manager tells each worker it starts whether to relay.
 - So with only the scheduler's endpoint set, every worker manager, worker, and processor relays up to it; a worker manager with its own endpoint keeps its workers' telemetry off the scheduler.
-- ``telemetry_relay = false`` in a ``[[worker_manager]]`` section (``--telemetry-relay false``) makes that worker manager and its workers export nothing when they have no endpoint of their own.
+- ``otel_relay = false`` in a ``[[worker_manager]]`` section (``--otel-relay false``) makes that worker manager and its workers export nothing when they have no endpoint of their own.
 - A relaying process exports into a buffer, and sends it to its parent every second; a processor also sends after each task and as its worker stops it, and a worker manager keeps receiving while its units stop.
 - The top of the chain posts each batch unparsed to ``<OTEL_EXPORTER_OTLP_ENDPOINT>/v1/traces``, ``/v1/metrics``, or ``/v1/logs`` with ``OTEL_EXPORTER_OTLP_HEADERS``, from a thread.
 - A process that would relay but lacks the ``otel`` extra logs a warning and exports nothing.
@@ -267,7 +267,7 @@ The scheduler refreshes these values every ``status_report_interval_seconds``, s
 
 The object storage server exports, every ``OTEL_METRIC_EXPORT_INTERVAL``:
 
-- ``scaler.object_storage.requests`` and ``scaler.object_storage.request.bytes``: requests answered, and the object bytes they carried in or out, per ``scaler.object_storage.request`` (``setObject``, ``getObject``, ``deleteObject``, ``duplicateObjectID``, ``infoGetTotal``, ``telemetryGet``)
+- ``scaler.object_storage.requests`` and ``scaler.object_storage.request.bytes``: requests answered, and the object bytes they carried in or out, per ``scaler.object_storage.request`` (``setObject``, ``getObject``, ``deleteObject``, ``duplicateObjectID``, ``infoGetTotal``, ``otelGet``)
 - ``scaler.object_storage.request.duration``: from a request's arrival to its answer, a wait for an object not set yet included, as a histogram with bucket boundaries from 100 us to 300 s
 - ``scaler.object_storage.objects``, ``scaler.object_storage.unique_objects``, and ``scaler.object_storage.bytes``: object IDs the server holds, the distinct payloads behind them, and their bytes
 - ``scaler.object_storage.pending_requests`` and ``scaler.object_storage.pending_objects``: get and duplicate requests waiting for an object not set yet, and the distinct objects they wait for

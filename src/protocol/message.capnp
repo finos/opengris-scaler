@@ -13,7 +13,7 @@ struct Task {
     funcObjectId @3 :Data;
     functionArgs @4 :List(Argument);
     capabilities @5 :List(CommonType.TaskCapability);
-    traceContext @6 :CommonType.TraceContext;
+    traceContext @6 :CommonType.OtelTraceContext;
 
     struct Argument {
         type @0 :ArgumentType;
@@ -108,7 +108,7 @@ struct WorkerManagerHeartbeat {
 }
 
 struct WorkerManagerHeartbeatEcho {
-    forwardsTelemetry @0 :Bool;  # the sender exports what its worker managers relay to it, fixed for its lifetime
+    forwardsOtelBatches @0 :Bool;  # the sender exports what its worker managers relay to it, fixed for its lifetime
 }
 
 struct WorkerManagerCommand {
@@ -118,7 +118,7 @@ struct WorkerManagerCommand {
     }
 
     setDesiredTaskConcurrencyRequests @0 :List(DesiredTaskConcurrencyRequest);
-    traceContext @1 :CommonType.TraceContext;  # the scaling decision that changed the desired concurrency, if any
+    traceContext @1 :CommonType.OtelTraceContext;  # the scaling decision that changed the desired concurrency, if any
 }
 
 struct ObjectInstruction {
@@ -299,6 +299,6 @@ struct Message {
         unitAdmit @31 :UnitAdmit;
         unitDraining @32 :UnitDraining;
 
-        telemetryBatch @33 :CommonType.TelemetryBatch;
+        otelBatch @33 :CommonType.OtelBatch;
     }
 }

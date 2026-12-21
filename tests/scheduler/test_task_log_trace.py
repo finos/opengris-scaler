@@ -7,7 +7,7 @@ from typing_extensions import override
 
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.protocol.capnp import TraceContext
+from scaler.protocol.capnp import OtelTraceContext
 from scaler.scheduler.scheduler import Scheduler
 from scaler.scheduler.task.task_event import BalanceCancelRequested
 from scaler.utility.identifiers import TaskID
@@ -59,7 +59,7 @@ class TestTaskLogTrace(unittest.IsolatedAsyncioTestCase):
         task_id = TaskID.generate_task_id()
         traceparent = f"00-{CLIENT_TRACE_ID:032x}-{CLIENT_SPAN_ID:016x}-01"
         controller._task_state_manager.add_state_machine(
-            task_id, TraceContext(traceparent=traceparent, tracestate="", baggage=""), "work"
+            task_id, OtelTraceContext(traceparent=traceparent, tracestate="", baggage=""), "work"
         )
 
         await controller._VanillaTaskController__route(BalanceCancelRequested(task_id=task_id))  # type: ignore[attr-defined]

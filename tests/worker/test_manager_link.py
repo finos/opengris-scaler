@@ -25,7 +25,7 @@ from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
-    TelemetryBatch,
+    OtelBatch,
     UnitAdmit,
     UnitHello,
     UnitShutdown,
@@ -36,9 +36,9 @@ from scaler.protocol.capnp import (
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
-from scaler.utility.telemetry import empty_trace_context
+from scaler.utility.otel import empty_trace_context
 from scaler.worker.worker import Worker
-from tests.utility.test_telemetry import FAST_EXPORT_ENVIRONMENT, WINDOWS_STOP_LOSES_TELEMETRY
+from tests.utility.test_otel import FAST_EXPORT_ENVIRONMENT, WINDOWS_STOP_LOSES_OTEL_BATCHES
 from tests.utility.utility import logging_test_name
 
 UNIT_ID = "unit-under-test"
@@ -56,7 +56,7 @@ class _FakeManager:
         self.address = address
         self.refuse = refuse
         self.received: List[str] = []
-        self.relayed: List[TelemetryBatch] = []
+        self.relayed: List[OtelBatch] = []
         self.worker_pid: Optional[int] = None
         self.children_at_disconnect: Optional[List[psutil.Process]] = None
         self.heartbeat = asyncio.Event()
@@ -80,7 +80,7 @@ class _FakeManager:
         assert source == UNIT_ID.encode(), "the worker dials with its unit id as identity"
         self.received.append(type(message).__name__)
 
-        if isinstance(message, TelemetryBatch):
+        if isinstance(message, OtelBatch):
             self.relayed.append(message)
         elif isinstance(message, UnitHello):
             await self._binder.send(source, UnitShutdown() if self.refuse else UnitAdmit(), detached=True)
@@ -103,7 +103,7 @@ def noop_sleep(seconds: float) -> float:
 def _relayed_spans(manager: _FakeManager, name: str) -> List[Span]:
     spans: List[Span] = []
     for batch in manager.relayed:
-        if TelemetryBatch.Signal(batch.signal) != TelemetryBatch.Signal.traces:
+        if OtelBatch.Signal(batch.signal) != OtelBatch.Signal.traces:
             continue
         for resource_spans in ExportTraceServiceRequest.FromString(bytes(batch.payload)).resource_spans:
             for scope_spans in resource_spans.scope_spans:
@@ -136,7 +136,7 @@ def _is_live(process: psutil.Process) -> bool:
     return False
 
 
-def _worker(combo: SchedulerClusterCombo, manager: _FakeManager, telemetry_relay: bool = False) -> Worker:
+def _worker(combo: SchedulerClusterCombo, manager: _FakeManager, otel_relay: bool = False) -> Worker:
     return Worker(
         event_loop="builtin",
         name="manager_link",
@@ -151,8 +151,8 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager, telemetry_relay
         trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
         death_timeout_seconds=TIMEOUT_SECONDS,
         hard_processor_suspend=False,
-        telemetry_relay=telemetry_relay,
-        otlp_endpoint=None,
+        otel_relay=otel_relay,
+        otel_endpoint=None,
         logging_paths=DEFAULT_LOGGING_PATHS,
         logging_level=DEFAULT_LOGGING_LEVEL,
         worker_manager_id=WorkerManagerID(b"fake-manager"),
@@ -195,7 +195,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             manager.destroy()
             combo.shutdown()
 
-    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_OTEL_BATCHES)
     async def test_a_worker_that_stops_holding_a_task_ends_its_task_span_as_an_error(self) -> None:
         # A fake manager, because a real one loses the worker's last batch as it stops: see #1129.
         combo = SchedulerClusterCombo(n_workers=0)
@@ -203,7 +203,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
         await manager.bind()
         manager_task = asyncio.ensure_future(manager.run())
         with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
-            worker = _worker(combo, manager, telemetry_relay=True)
+            worker = _worker(combo, manager, otel_relay=True)
             worker.start()
         manager.worker_pid = worker.pid
         client = Client(address=combo.get_address())
@@ -234,7 +234,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
         await manager.bind()
         manager_task = asyncio.ensure_future(manager.run())
         with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
-            worker = _worker(combo, manager, telemetry_relay=True)
+            worker = _worker(combo, manager, otel_relay=True)
             worker.start()
         manager.worker_pid = worker.pid
         try:
@@ -249,7 +249,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             manager.destroy()
             combo.shutdown()
 
-    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_OTEL_BATCHES)
     async def test_a_refused_worker_ends_its_start_span_without_an_error(self) -> None:
         """A refusal is the manager's decision, not a fault: the start span carries a refused event and no error."""
         combo = SchedulerClusterCombo(n_workers=0)
@@ -257,7 +257,7 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
         await manager.bind()
         manager_task = asyncio.ensure_future(manager.run())
         with mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT):
-            worker = _worker(combo, manager, telemetry_relay=True)
+            worker = _worker(combo, manager, otel_relay=True)
             worker.start()
         manager.worker_pid = worker.pid
         try:

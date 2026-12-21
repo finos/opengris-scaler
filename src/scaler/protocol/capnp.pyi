@@ -55,7 +55,7 @@ class TaskCapability(CapnpStruct):
     @staticmethod
     def new_msg(name: str, value: int) -> "TaskCapability": ...
 
-class TraceContext(CapnpStruct):
+class OtelTraceContext(CapnpStruct):
     traceparent: str
     tracestate: str
     baggage: str
@@ -184,7 +184,7 @@ class Task(BaseMessage):
     funcObjectId: ScalerObjectID
     functionArgs: Any
     capabilities: Any
-    traceContext: TraceContext
+    traceContext: OtelTraceContext
 
     class Argument(CapnpStruct):
         type: Any
@@ -273,11 +273,11 @@ class WorkerManagerHeartbeat(BaseMessage):
     units: UnitCounts
 
 class WorkerManagerHeartbeatEcho(BaseMessage):
-    forwardsTelemetry: bool
+    forwardsOtelBatches: bool
 
 class WorkerManagerCommand(BaseMessage):
     setDesiredTaskConcurrencyRequests: Any
-    traceContext: TraceContext
+    traceContext: OtelTraceContext
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int
@@ -300,8 +300,8 @@ class UnitAdmit(BaseMessage): ...
 class UnitDraining(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
 
-class TelemetryBatch(BaseMessage):
-    signal: TelemetryBatch.Signal
+class OtelBatch(BaseMessage):
+    signal: OtelBatch.Signal
     payload: bytes
 
     class Signal(IntEnum):
@@ -416,7 +416,7 @@ class Message(CapnpUnionStruct):
     unitHello: UnitHello
     unitAdmit: UnitAdmit
     unitDraining: UnitDraining
-    telemetryBatch: TelemetryBatch
+    otelBatch: OtelBatch
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]
@@ -424,7 +424,7 @@ class ObjectRequestHeader(CapnpStruct):
     payloadLength: int
     requestID: int
     requestType: ObjectRequestHeader.ObjectRequestType
-    traceContext: TraceContext
+    traceContext: OtelTraceContext
 
     class ObjectRequestType(IntEnum):
         setObject = 0
@@ -432,7 +432,7 @@ class ObjectRequestHeader(CapnpStruct):
         deleteObject = 2
         duplicateObjectID = 3
         infoGetTotal = 4
-        telemetryGet = 5
+        otelGet = 5
 
 class ObjectID(CapnpStruct):
     field0: int
@@ -454,10 +454,10 @@ class ObjectResponseHeader(CapnpStruct):
         delNotExists = 3
         duplicateOK = 4
         infoGetTotalOK = 5
-        telemetryGetOK = 6
+        otelGetOK = 6
 
-class TelemetryBatchList(CapnpStruct):
-    batches: List[TelemetryBatch]
+class OtelBatchList(CapnpStruct):
+    batches: List[OtelBatch]
     relays: bool
 
 def get_module_descriptor(module_name: str) -> Any: ...

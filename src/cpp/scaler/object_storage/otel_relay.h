@@ -16,7 +16,7 @@ namespace object_storage {
 
 // One OTLP export request, protobuf-encoded, as the scheduler forwards it.
 struct RelayedBatch {
-    scaler::protocol::TelemetryBatch::Signal signal;
+    scaler::protocol::OtelBatch::Signal signal;
     std::string payload;
 };
 
@@ -28,7 +28,7 @@ public:
         uint64_t dropped;  // since the previous take
     };
 
-    void push(scaler::protocol::TelemetryBatch::Signal signal, std::string payload);
+    void push(scaler::protocol::OtelBatch::Signal signal, std::string payload);
 
     Taken take();
 
@@ -39,9 +39,9 @@ private:
 };
 
 // The exporters encode each export as an OTLP request into the relay buffer, from the SDK's export threads.
-class RelaySpanExporter: public opentelemetry::sdk::trace::SpanExporter {
+class OtelRelaySpanExporter: public opentelemetry::sdk::trace::SpanExporter {
 public:
-    explicit RelaySpanExporter(std::shared_ptr<RelayBuffer> buffer);
+    explicit OtelRelaySpanExporter(std::shared_ptr<RelayBuffer> buffer);
 
     std::unique_ptr<opentelemetry::sdk::trace::Recordable> MakeRecordable() noexcept override;
 
@@ -57,9 +57,9 @@ private:
     std::shared_ptr<RelayBuffer> _buffer;
 };
 
-class RelayMetricExporter: public opentelemetry::sdk::metrics::PushMetricExporter {
+class OtelRelayMetricExporter: public opentelemetry::sdk::metrics::PushMetricExporter {
 public:
-    explicit RelayMetricExporter(std::shared_ptr<RelayBuffer> buffer);
+    explicit OtelRelayMetricExporter(std::shared_ptr<RelayBuffer> buffer);
 
     opentelemetry::sdk::common::ExportResult Export(
         const opentelemetry::sdk::metrics::ResourceMetrics& data) noexcept override;
@@ -75,9 +75,9 @@ private:
     std::shared_ptr<RelayBuffer> _buffer;
 };
 
-class RelayLogExporter: public opentelemetry::sdk::logs::LogRecordExporter {
+class OtelRelayLogExporter: public opentelemetry::sdk::logs::LogRecordExporter {
 public:
-    explicit RelayLogExporter(std::shared_ptr<RelayBuffer> buffer);
+    explicit OtelRelayLogExporter(std::shared_ptr<RelayBuffer> buffer);
 
     std::unique_ptr<opentelemetry::sdk::logs::Recordable> MakeRecordable() noexcept override;
 

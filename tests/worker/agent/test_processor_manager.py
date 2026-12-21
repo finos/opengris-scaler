@@ -35,7 +35,7 @@ class TestDestroy(unittest.IsolatedAsyncioTestCase):
             hard_processor_suspend=False,
             logging_paths=(),
             logging_level="INFO",
-            telemetry_relay=False,
+            otel_relay=False,
         )
         manager.register(
             heartbeat_manager=MagicMock(),
@@ -75,7 +75,7 @@ class TestResume(unittest.IsolatedAsyncioTestCase):
             hard_processor_suspend=False,
             logging_paths=(),
             logging_level="INFO",
-            telemetry_relay=False,
+            otel_relay=False,
         )
         manager.register(
             heartbeat_manager=MagicMock(),
@@ -132,7 +132,7 @@ class TestCancel(unittest.IsolatedAsyncioTestCase):
             hard_processor_suspend=False,
             logging_paths=(),
             logging_level="INFO",
-            telemetry_relay=False,
+            otel_relay=False,
         )
         manager.register(
             heartbeat_manager=MagicMock(),

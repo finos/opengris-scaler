@@ -24,8 +24,8 @@ from scaler.utility.exitcode import describe_exitcode
 from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.metadata.worker_info import get_worker_info
+from scaler.utility.otel import attached, extract_trace_context
 from scaler.utility.serialization import serialize_failure
-from scaler.utility.telemetry import attached, extract_trace_context
 from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
 from scaler.worker.agent.processor_holder import ProcessorHolder
 
@@ -43,7 +43,7 @@ class VanillaProcessorManager(ProcessorManager):
         garbage_collect_interval_seconds: int,
         trim_memory_threshold_bytes: int,
         hard_processor_suspend: bool,
-        telemetry_relay: bool,
+        otel_relay: bool,
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
@@ -57,7 +57,7 @@ class VanillaProcessorManager(ProcessorManager):
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
         self._hard_processor_suspend = hard_processor_suspend
-        self._telemetry_relay = telemetry_relay
+        self._otel_relay = otel_relay
         self._logging_paths = logging_paths
         self._logging_level = logging_level
 
@@ -359,7 +359,7 @@ class VanillaProcessorManager(ProcessorManager):
             self._garbage_collect_interval_seconds,
             self._trim_memory_threshold_bytes,
             self._hard_processor_suspend,
-            self._telemetry_relay,
+            self._otel_relay,
             self._logging_paths,
             self._logging_level,
             self._security_config,

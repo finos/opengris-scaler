@@ -4,27 +4,27 @@ import logging
 import threading
 from typing import List
 
-from scaler.config.constants import RELAY_BUFFER_CAPACITY
+from scaler.config.constants import OTEL_RELAY_BUFFER_CAPACITY
 from scaler.io.mixins import AsyncConnector
-from scaler.protocol.capnp import TelemetryBatch
+from scaler.protocol.capnp import OtelBatch
 from scaler.utility.mixins import Looper
 
 logger = logging.getLogger(__name__)
 
 
-class TelemetryRelayBuffer:
+class OtelRelayBuffer:
     """A bounded, thread-safe queue of OTLP export requests; a full buffer drops new requests and counts them."""
 
-    def __init__(self, capacity: int = RELAY_BUFFER_CAPACITY) -> None:
+    def __init__(self, capacity: int = OTEL_RELAY_BUFFER_CAPACITY) -> None:
         self._capacity = capacity
         self._lock = threading.Lock()
-        self._batches: List[TelemetryBatch] = []
+        self._batches: List[OtelBatch] = []
         self._dropped = 0
 
-    def put(self, signal: TelemetryBatch.Signal, payload: bytes) -> None:
+    def put(self, signal: OtelBatch.Signal, payload: bytes) -> None:
         with self._lock:
             if len(self._batches) < self._capacity:
-                self._batches.append(TelemetryBatch(signal=signal, payload=payload))
+                self._batches.append(OtelBatch(signal=signal, payload=payload))
                 return
             self._dropped += 1
             dropped = self._dropped
@@ -33,7 +33,7 @@ class TelemetryRelayBuffer:
         if dropped == 1:
             logger.warning(f"telemetry relay buffer is full at {self._capacity} batches, dropping telemetry")
 
-    def drain(self) -> List[TelemetryBatch]:
+    def drain(self) -> List[OtelBatch]:
         """Take every buffered batch, and log how many were dropped since the last drain."""
         with self._lock:
             batches = self._batches
@@ -45,10 +45,10 @@ class TelemetryRelayBuffer:
         return batches
 
 
-class TelemetryRelaySender(Looper):
+class OtelRelaySender(Looper):
     """Sends the batches a relaying process's exporters buffered to the scheduler, from the process's event loop."""
 
-    def __init__(self, relay_buffer: TelemetryRelayBuffer, connector: AsyncConnector) -> None:
+    def __init__(self, relay_buffer: OtelRelayBuffer, connector: AsyncConnector) -> None:
         self._relay_buffer = relay_buffer
         self._connector = connector
 

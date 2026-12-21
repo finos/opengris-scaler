@@ -15,7 +15,7 @@
 #include "scaler/object_storage/defs.h"
 #include "scaler/object_storage/message.h"
 #include "scaler/object_storage/object_manager.h"
-#include "scaler/object_storage/telemetry.h"
+#include "scaler/object_storage/otel.h"
 #include "scaler/ymq/address.h"
 #include "scaler/ymq/buffered_bytes.h"
 #include "scaler/ymq/future/binder_socket.h"
@@ -44,7 +44,7 @@ public:
         // called on this thread with the bound address, which differs from `address` where that names port 0
         std::function<void(const scaler::ymq::Address&)> onReady = [](const scaler::ymq::Address&) {},
         // none exports nothing
-        std::optional<TelemetryConfig> telemetryConfig = std::nullopt);
+        std::optional<OtelConfig> otelConfig = std::nullopt);
 
 private:
     struct Client {
@@ -82,7 +82,7 @@ private:
     std::set<std::pair<std::chrono::steady_clock::time_point, ObjectID>> _pendingObjectsByAge;
 
     scaler::ymq::Logger _logger;
-    std::unique_ptr<ObjectStorageTelemetry> _telemetry;
+    std::unique_ptr<ObjectStorageOtel> _otel;
 
     std::vector<SendMessageFuture> _pendingSendMessageFuts;
 
@@ -98,7 +98,7 @@ private:
 
     void processInfoGetTotalRequest(std::shared_ptr<Client> client, FullRequest request);
 
-    void processTelemetryGetRequest(std::shared_ptr<Client> client, FullRequest request);
+    void processOtelGetRequest(std::shared_ptr<Client> client, FullRequest request);
 
     void addPendingRequest(
         const ObjectID& objectID,
@@ -107,14 +107,14 @@ private:
         RequestTiming timing);
 
     // Writes everything a request leaves the telemetry: its totals for the gauges.
-    void updateTelemetryTotals();
+    void updateOtelTotals();
 
     template <typename... Args>
     void log(scaler::ymq::Logger::LoggingLevel level, Args&&... args)
     {
         _logger.log(level, args...);
-        if (_telemetry) {
-            _telemetry->log(level, std::forward<Args>(args)...);
+        if (_otel) {
+            _otel->log(level, std::forward<Args>(args)...);
         }
     }
 

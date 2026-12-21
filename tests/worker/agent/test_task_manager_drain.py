@@ -8,7 +8,7 @@ from typing_extensions import override
 from scaler.protocol.capnp import Task, TaskCancel, TaskResultType
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.utility.telemetry import empty_trace_context
+from scaler.utility.otel import empty_trace_context
 from scaler.worker.agent.task_manager import VanillaTaskManager
 
 ROUTINE_TIMEOUT_SECONDS = 1

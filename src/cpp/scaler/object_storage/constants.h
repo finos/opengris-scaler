@@ -10,7 +10,7 @@ static constexpr const char* defaultAddr         = "127.0.0.1";
 static constexpr const char* defaultPort         = "55555";
 
 // export requests a server holds for the scheduler to take, as the Python processes' relay buffer holds
-static constexpr const size_t relayBufferCapacity = 1024;
+static constexpr const size_t otelRelayBufferCapacity = 1024;
 
 // request duration histogram bounds, in seconds: from a lookup to a get that waits minutes for its object
 static constexpr const double requestDurationBoundsSeconds[] = {

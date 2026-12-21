@@ -20,7 +20,7 @@ from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.protocol.capnp import TelemetryBatch
+from scaler.protocol.capnp import OtelBatch
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
@@ -29,7 +29,7 @@ from tests.utility.otlp_receiver import OTLPReceiver, ReceivedLog
 from tests.utility.utility import logging_test_name
 from tests.worker_manager.test_nesting import UNIT_ID, _FakeParent
 
-TELEMETRY_TIMEOUT_SECONDS = 30
+OTEL_TIMEOUT_SECONDS = 30
 POLL_SECONDS = 0.1
 
 CLIENT_TRACE_ID = 0x0123456789ABCDEF0123456789ABCDEF
@@ -46,7 +46,7 @@ PROCESSOR_FETCH = "scaler.processor.fetch_objects"
 RELAY_SETTLE_SECONDS = 3
 
 # Windows stops a worker or processor with TerminateProcess, which drops the telemetry it has not exported yet
-WINDOWS_STOP_LOSES_TELEMETRY = "Windows stops workers and processors without letting them flush"
+WINDOWS_STOP_LOSES_OTEL_BATCHES = "Windows stops workers and processors without letting them flush"
 
 # the parent's create_unit span, as a cloud worker manager passes it to a unit in TRACEPARENT
 PARENT_CREATE_UNIT_TRACE_ID = 0x00112233445566778899AABBCCDDEEFF
@@ -61,7 +61,7 @@ FAST_EXPORT_ENVIRONMENT = {
 
 
 def wait_for(condition: Callable[[], bool], description: str) -> None:
-    deadline = time.monotonic() + TELEMETRY_TIMEOUT_SECONDS
+    deadline = time.monotonic() + OTEL_TIMEOUT_SECONDS
     while not condition():
         if time.monotonic() > deadline:
             raise AssertionError(f"timed out waiting for {description}")
@@ -88,7 +88,7 @@ def kill_own_processor() -> None:
     os._exit(1)
 
 
-def assert_object_storage_telemetry(test: unittest.TestCase, receiver: OTLPReceiver, relayed: bool) -> None:
+def assert_object_storage_otel(test: unittest.TestCase, receiver: OTLPReceiver, relayed: bool) -> None:
     """The object storage server's get span nests under a processor's fetch span, and its metrics arrived.
 
     The scheduler's forwarder posts relayed telemetry with urllib, the server's own exporter with curl.
@@ -115,7 +115,7 @@ def client_parent_context() -> context.Context:
     return baggage.set_baggage("job", "backtest-42", trace.set_span_in_context(NonRecordingSpan(span_context)))
 
 
-class TestTelemetry(unittest.TestCase):
+class TestOtel(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -148,7 +148,7 @@ class TestTelemetry(unittest.TestCase):
         with Client(address=self.cluster.get_address()) as client:
             self.assertEqual(client.submit(len, b"x" * OBJECT_BYTES).result(), OBJECT_BYTES)
 
-        assert_object_storage_telemetry(self, self.receiver, relayed=False)
+        assert_object_storage_otel(self, self.receiver, relayed=False)
 
     def test_scheduler_logs_worker_connect_as_event(self) -> None:
         """A worker connecting is a log record with the worker and worker manager IDs as attributes."""
@@ -197,7 +197,7 @@ class TestTelemetry(unittest.TestCase):
         self.assertEqual(spans[0].attributes["scaler.task.function"], "traced_work")
         self.assertEqual(spans[0].attributes["scaler.task.state"], "success")
 
-    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_OTEL_BATCHES)
     def test_a_nested_clients_spans_carry_its_own_id_inside_the_parent_task(self) -> None:
         """A nested client's task spans carry the nested client's ID, in the parent task's trace under its execute."""
         with Client(address=self.cluster.get_address()) as client:
@@ -344,10 +344,7 @@ class TestTelemetry(unittest.TestCase):
 
 
 def start_native_worker_manager(
-    combo: SchedulerClusterCombo,
-    worker_manager_id: str,
-    otlp_endpoint: Optional[str] = None,
-    telemetry_relay: bool = True,
+    combo: SchedulerClusterCombo, worker_manager_id: str, otel_endpoint: Optional[str] = None, otel_relay: bool = True
 ) -> multiprocessing.process.BaseProcess:
     """A native worker manager for one worker, in its own process, with the environment the caller set."""
     manager = NativeWorkerManager(
@@ -356,8 +353,8 @@ def start_native_worker_manager(
                 scheduler_address=AddressConfig.from_string(combo.get_address()),
                 worker_manager_id=WorkerManagerID.from_string(worker_manager_id),
                 max_task_concurrency=1,
-                otlp_endpoint=otlp_endpoint,
-                telemetry_relay=telemetry_relay,
+                otel_endpoint=otel_endpoint,
+                otel_relay=otel_relay,
             ),
             worker_config=WorkerConfig(heartbeat_interval_seconds=1),
         )
@@ -367,10 +364,10 @@ def start_native_worker_manager(
     return process
 
 
-def relayed_span_names(batches: List[TelemetryBatch]) -> Set[str]:
+def relayed_span_names(batches: List[OtelBatch]) -> Set[str]:
     names: Set[str] = set()
     for batch in batches:
-        if TelemetryBatch.Signal(batch.signal) != TelemetryBatch.Signal.traces:
+        if OtelBatch.Signal(batch.signal) != OtelBatch.Signal.traces:
             continue
         for resource_spans in ExportTraceServiceRequest.FromString(bytes(batch.payload)).resource_spans:
             for scope_spans in resource_spans.scope_spans:
@@ -383,7 +380,7 @@ def stop(process: multiprocessing.process.BaseProcess) -> None:
     process.join()
 
 
-class TestTelemetryRelay(unittest.TestCase):
+class TestOtelRelay(unittest.TestCase):
     """Only the scheduler has an endpoint: a worker manager and its workers relay to it by default."""
 
     @override
@@ -438,7 +435,7 @@ class TestTelemetryRelay(unittest.TestCase):
         manager_receiver = OTLPReceiver()
         manager_receiver.start()
         self.addCleanup(manager_receiver.stop)
-        manager = start_native_worker_manager(self.cluster, "relay-test", otlp_endpoint=manager_receiver.endpoint)
+        manager = start_native_worker_manager(self.cluster, "relay-test", otel_endpoint=manager_receiver.endpoint)
         self.addCleanup(stop, manager)
 
         with Client(address=self.cluster.get_address()) as client:
@@ -451,7 +448,7 @@ class TestTelemetryRelay(unittest.TestCase):
         self.assertFalse(self.receiver.spans_named("scaler.worker_manager.create_unit"))
 
     def test_relay_off_exports_nothing_from_a_manager_without_an_endpoint(self) -> None:
-        manager = start_native_worker_manager(self.cluster, "relay-test", telemetry_relay=False)
+        manager = start_native_worker_manager(self.cluster, "relay-test", otel_relay=False)
         self.addCleanup(stop, manager)
 
         with Client(address=self.cluster.get_address()) as client:
@@ -462,7 +459,7 @@ class TestTelemetryRelay(unittest.TestCase):
         self.assertFalse(self.receiver.spans_named("scaler.worker.task"))
         self.assertFalse(self.receiver.spans_named("scaler.worker_manager.create_unit"))
 
-    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_TELEMETRY)
+    @unittest.skipIf(sys.platform == "win32", WINDOWS_STOP_LOSES_OTEL_BATCHES)
     def test_relayed_spans_still_buffered_when_the_manager_stops_reach_the_collector(self) -> None:
         """Worker and processor spans held in the SDK's batch pass up through the manager as it stops its workers."""
         # the default 5s batch delay holds the worker spans in its SDK until the worker exits
@@ -513,7 +510,7 @@ class TestConfiguredEndpoints(unittest.TestCase):
         self.addCleanup(self.worker_receiver.stop)
 
     def test_a_manager_and_its_workers_export_to_their_configured_endpoints(self) -> None:
-        """otlp_endpoint and advertised_otlp_endpoint route a manager and its workers apart, with no OTEL_* variable."""
+        """otel_endpoint and otel_advertised_endpoint route a manager and its workers apart, with no OTEL_* variable."""
         environment = mock.patch.dict(os.environ, FAST_EXPORT_ENVIRONMENT)
         environment.start()
         self.addCleanup(environment.stop)
@@ -527,8 +524,8 @@ class TestConfiguredEndpoints(unittest.TestCase):
                     scheduler_address=AddressConfig.from_string(combo.get_address()),
                     worker_manager_id=WorkerManagerID.from_string("endpoint-test"),
                     max_task_concurrency=1,
-                    otlp_endpoint=self.manager_receiver.endpoint,
-                    advertised_otlp_endpoint=self.worker_receiver.endpoint,
+                    otel_endpoint=self.manager_receiver.endpoint,
+                    otel_advertised_endpoint=self.worker_receiver.endpoint,
                 ),
                 worker_config=WorkerConfig(heartbeat_interval_seconds=1),
             )
@@ -553,7 +550,7 @@ class TestConfiguredEndpoints(unittest.TestCase):
         self.assertFalse(self.manager_receiver.spans_named("scaler.worker.task"))
 
 
-class TestObjectStorageTelemetryRelay(unittest.TestCase):
+class TestObjectStorageOtelRelay(unittest.TestCase):
     """Only the scheduler has an endpoint: it pulls the object storage server's telemetry and forwards it."""
 
     @override
@@ -587,10 +584,10 @@ class TestObjectStorageTelemetryRelay(unittest.TestCase):
         with Client(address=self.cluster.get_address()) as client:
             self.assertEqual(client.submit(len, b"x" * OBJECT_BYTES).result(), OBJECT_BYTES)
 
-        assert_object_storage_telemetry(self, self.receiver, relayed=True)
+        assert_object_storage_otel(self, self.receiver, relayed=True)
 
 
-class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
+class TestOtelOfAUnit(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -635,7 +632,7 @@ class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
                 child_process.start()  # spawn copies the environment at start
 
             span_names = ["scaler.worker_manager.create_unit", "scaler.worker.start"]
-            deadline = time.monotonic() + TELEMETRY_TIMEOUT_SECONDS
+            deadline = time.monotonic() + OTEL_TIMEOUT_SECONDS
             while not all(self.receiver.spans_named(name) for name in span_names):
                 self.assertLess(time.monotonic(), deadline, f"timed out waiting for spans {span_names}")
                 await asyncio.sleep(POLL_SECONDS)
@@ -662,7 +659,7 @@ class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
         parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
         await parent.bind()
         parent.task_concurrency = 1
-        parent.forwards_telemetry = True
+        parent.forwards_otel_batches = True
         parent_task = asyncio.ensure_future(parent.run())
         child_manager = NativeWorkerManager(
             NativeWorkerManagerConfig(
@@ -684,7 +681,7 @@ class TestTelemetryOfAUnit(unittest.IsolatedAsyncioTestCase):
                 os.environ.pop("OTEL_EXPORTER_OTLP_ENDPOINT", None)
                 child_process.start()
 
-            deadline = time.monotonic() + TELEMETRY_TIMEOUT_SECONDS
+            deadline = time.monotonic() + OTEL_TIMEOUT_SECONDS
             while "scaler.worker_manager.create_unit" not in relayed_span_names(parent.relayed):
                 self.assertLess(time.monotonic(), deadline, "timed out waiting for the relayed create_unit span")
                 await asyncio.sleep(POLL_SECONDS)

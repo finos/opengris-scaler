@@ -13,7 +13,7 @@ from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.cloud.child_command import (
-    check_unit_requirements_support_telemetry,
+    check_unit_requirements_support_otel,
     child_link_arguments,
     load_requirements_content,
     unit_environment,
@@ -135,7 +135,7 @@ class TestUnitEnvironment(unittest.TestCase):
 
     def test_a_worker_endpoint_replaces_the_managers_endpoint(self) -> None:
         """Units behind NAT export to the worker endpoint, not to the address this manager uses."""
-        worker_manager_config = _manager_config(advertised_otlp_endpoint="http://203.0.113.7:4318")
+        worker_manager_config = _manager_config(otel_advertised_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}, clear=True):
             self.assertEqual(
                 unit_environment(worker_manager_config)["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://203.0.113.7:4318"
@@ -151,8 +151,8 @@ class TestUnitEnvironment(unittest.TestCase):
     def test_an_exporting_unit_gets_the_collectors_credentials_and_transport_but_not_the_managers_addresses(
         self,
     ) -> None:
-        """advertised_otlp_endpoint is the manager's collector seen from the unit: same credentials, other address."""
-        worker_manager_config = _manager_config(advertised_otlp_endpoint="http://203.0.113.7:4318")
+        """otel_advertised_endpoint is the manager's collector seen from the unit: same credentials, other address."""
+        worker_manager_config = _manager_config(otel_advertised_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, MANAGER_EXPORTER_ENVIRONMENT, clear=True):
             environment = unit_environment(worker_manager_config)
 
@@ -173,32 +173,30 @@ class TestUnitEnvironment(unittest.TestCase):
             self.assertEqual(unit_environment(_manager_config()), {})
 
 
-class TestUnitRequirementsSupportTelemetry(unittest.TestCase):
+class TestUnitRequirementsSupportOtel(unittest.TestCase):
     def test_units_relaying_to_an_exporting_manager_without_the_otel_extra_fail_at_start(self) -> None:
         """A manager whose units would relay to it without the SDK refuses to start, rather than lose telemetry."""
         with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}):
             with self.assertRaisesRegex(ValueError, r"opengris-scaler\[otel\]"):
-                check_unit_requirements_support_telemetry("opengris-scaler[aws]==2.9.0\nnumpy\n", _manager_config())
+                check_unit_requirements_support_otel("opengris-scaler[aws]==2.9.0\nnumpy\n", _manager_config())
 
     def test_units_with_relay_off_need_no_extra_even_under_an_exporting_manager(self) -> None:
         with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}):
-            check_unit_requirements_support_telemetry(
-                "opengris-scaler==2.9.0\n", _manager_config(telemetry_relay=False)
-            )
+            check_unit_requirements_support_otel("opengris-scaler==2.9.0\n", _manager_config(otel_relay=False))
 
     def test_the_otel_or_all_extra_satisfies_the_check(self) -> None:
         with mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}):
-            check_unit_requirements_support_telemetry("opengris-scaler[aws, otel]>=2.9\n", _manager_config())
-            check_unit_requirements_support_telemetry(
-                "opengris_scaler[all] @ git+https://github.com/x/y.git\n", _manager_config(telemetry_relay=True)
+            check_unit_requirements_support_otel("opengris-scaler[aws, otel]>=2.9\n", _manager_config())
+            check_unit_requirements_support_otel(
+                "opengris_scaler[all] @ git+https://github.com/x/y.git\n", _manager_config(otel_relay=True)
             )
 
     def test_a_worker_endpoint_alone_makes_units_export(self) -> None:
-        worker_manager_config = _manager_config(advertised_otlp_endpoint="http://203.0.113.7:4318")
+        worker_manager_config = _manager_config(otel_advertised_endpoint="http://203.0.113.7:4318")
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
-                check_unit_requirements_support_telemetry("opengris-scaler==2.9.0\n", worker_manager_config)
+                check_unit_requirements_support_otel("opengris-scaler==2.9.0\n", worker_manager_config)
 
     def test_units_that_do_not_export_need_no_extra(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=True):
-            check_unit_requirements_support_telemetry("opengris-scaler==2.9.0\n", _manager_config())
+            check_unit_requirements_support_otel("opengris-scaler==2.9.0\n", _manager_config())

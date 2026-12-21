@@ -10,8 +10,8 @@ add_library(object_storage_server_objs OBJECT
     message.cpp
     object_storage_server.cpp
     object_manager.cpp
-    telemetry.cpp
-    telemetry_relay.cpp
+    otel.cpp
+    otel_relay.cpp
 )
 
 target_link_libraries(object_storage_server_objs

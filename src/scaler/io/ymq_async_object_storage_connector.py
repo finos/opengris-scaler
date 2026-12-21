@@ -7,11 +7,11 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncObjectStorageConnector, ObjectStorageTotals
 from scaler.io.ymq import Bytes, ConnectorSocket, IOContext, YMQException
 from scaler.io.ymq.utils import to_tls_config
-from scaler.protocol.capnp import ObjectRequestHeader, ObjectResponseHeader, TelemetryBatchList
+from scaler.protocol.capnp import ObjectRequestHeader, ObjectResponseHeader, OtelBatchList
 from scaler.protocol.helpers import from_capnp_object_id, to_capnp_object_id
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ObjectID
-from scaler.utility.telemetry import trace_context_field
+from scaler.utility.otel import trace_context_field
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         self._next_request_id = 0
         self._pending_get_requests: Dict[ObjectID, asyncio.Future[bytes]] = {}
         self._pending_info_request: Optional[asyncio.Future[ObjectStorageTotals]] = None
-        self._pending_telemetry_request: Optional[asyncio.Future[TelemetryBatchList]] = None
+        self._pending_otel_request: Optional[asyncio.Future[OtelBatchList]] = None
 
         self._lock = asyncio.Lock()
         self._socket: Optional[ConnectorSocket] = None
@@ -86,8 +86,8 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
             self.__answer_info_request(payload)
             return
 
-        if header.responseType == ObjectResponseHeader.ObjectResponseType.telemetryGetOK:
-            self.__answer_telemetry_request(payload)
+        if header.responseType == ObjectResponseHeader.ObjectResponseType.otelGetOK:
+            self.__answer_otel_request(payload)
             return
 
         if header.responseType != ObjectResponseHeader.ObjectResponseType.getOK:
@@ -144,30 +144,28 @@ class YMQAsyncObjectStorageConnector(AsyncObjectStorageConnector):
         finally:
             self._pending_info_request = None
 
-    async def take_telemetry(self) -> TelemetryBatchList:
+    async def take_otel_batches(self) -> OtelBatchList:
         """The telemetry the storage server buffered to relay, and whether it relays at all.
 
         One request may be in flight, as for info_get_total.
         """
-        if self._pending_telemetry_request is not None:
+        if self._pending_otel_request is not None:
             raise ObjectStorageException("a telemetry-get request is already in flight.")
 
-        self._pending_telemetry_request = asyncio.get_running_loop().create_future()
+        self._pending_otel_request = asyncio.get_running_loop().create_future()
         try:
-            await self.__send_request(
-                ObjectID(b"\x00" * 32), 0, ObjectRequestHeader.ObjectRequestType.telemetryGet, None
-            )
-            return await self._pending_telemetry_request
+            await self.__send_request(ObjectID(b"\x00" * 32), 0, ObjectRequestHeader.ObjectRequestType.otelGet, None)
+            return await self._pending_otel_request
         finally:
-            self._pending_telemetry_request = None
+            self._pending_otel_request = None
 
-    def __answer_telemetry_request(self, payload: bytes) -> None:
-        pending = self._pending_telemetry_request
+    def __answer_otel_request(self, payload: bytes) -> None:
+        pending = self._pending_otel_request
         if pending is None or pending.done():
             logger.warning("unrequested telemetry-get response.")
             return
 
-        pending.set_result(TelemetryBatchList.from_bytes(payload))
+        pending.set_result(OtelBatchList.from_bytes(payload))
 
     def __answer_info_request(self, payload: bytes) -> None:
         pending = self._pending_info_request

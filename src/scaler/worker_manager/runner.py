@@ -13,7 +13,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
     NO_LIMIT,
-    RELAY_SEND_INTERVAL_SECONDS,
+    OTEL_RELAY_SEND_INTERVAL_SECONDS,
     WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
     WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
@@ -26,7 +26,7 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
-    TelemetryBatch,
+    OtelBatch,
     UnitAdmit,
     UnitDraining,
     UnitHello,
@@ -41,16 +41,16 @@ from scaler.protocol.capnp import (
 )
 from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
-from scaler.utility.signal_handler import install_async_shutdown_handler
-from scaler.utility.telemetry import (
-    accepts_relayed_telemetry,
+from scaler.utility.otel import (
+    accepts_relayed_otel_batches,
     extract_trace_context,
     process_start_context,
     relay_buffer,
     relay_to_parent,
-    send_remaining_telemetry,
+    send_remaining_otel_batches,
 )
-from scaler.utility.telemetry_forwarder import TelemetryForwarder
+from scaler.utility.otel_forwarder import OtelForwarder
+from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count
 from scaler.worker_manager.mixins import UnitProvisioner
@@ -78,7 +78,7 @@ class WorkerManagerRunner:
         capabilities: Dict[str, int],
         create_provisioner: Callable[[AddressConfig], UnitProvisioner],
         children_address: AddressConfig,
-        telemetry_relay: bool,
+        otel_relay: bool,
         io_threads: int = 1,
         security_config: Optional[SecurityConfig] = None,
         parent_address: Optional[AddressConfig] = None,
@@ -107,10 +107,10 @@ class WorkerManagerRunner:
         self._sigterm_drain_task: Optional[asyncio.Task[None]] = None  # set on SIGTERM; the loop holds tasks weakly
 
         # relay to the parent when it forwards and this manager has no endpoint of its own, decided on its first echo
-        self._telemetry_relay = telemetry_relay
+        self._otel_relay = otel_relay
         self._parent_echoed = False
         # exports what the units relay, when this manager has an endpoint of its own
-        self._telemetry_forwarder = TelemetryForwarder()
+        self._otel_forwarder = OtelForwarder()
 
         self._backend: Optional[NetworkBackend] = None
         self._connector_parent: Optional[AsyncConnector] = None
@@ -221,7 +221,7 @@ class WorkerManagerRunner:
             create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True),
             create_async_loop_routine(self._send_heartbeat, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._parent_timeout_manager.routine, 1),
-            create_async_loop_routine(self._relay_telemetry, RELAY_SEND_INTERVAL_SECONDS),
+            create_async_loop_routine(self._relay_otel_batches, OTEL_RELAY_SEND_INTERVAL_SECONDS),
             create_async_loop_routine(
                 self._unit_controller.routine,
                 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
@@ -255,10 +255,10 @@ class WorkerManagerRunner:
             await self._unit_controller.terminate()
         finally:
             receiving.cancel()
-        await send_remaining_telemetry(self._connector_parent)
-        self._telemetry_forwarder.stop()
+        await send_remaining_otel_batches(self._connector_parent)
+        self._otel_forwarder.stop()
 
-    async def _relay_telemetry(self) -> None:
+    async def _relay_otel_batches(self) -> None:
         buffer = relay_buffer()
         if buffer is None:
             return
@@ -346,7 +346,7 @@ class WorkerManagerRunner:
         if self._parent_echoed:
             return
         self._parent_echoed = True
-        if echo.forwardsTelemetry and self._telemetry_relay:
+        if echo.forwardsOtelBatches and self._otel_relay:
             relay_to_parent()
 
     async def _handle_command(self, command: WorkerManagerCommand) -> None:
@@ -417,7 +417,7 @@ class WorkerManagerRunner:
         if isinstance(message, WorkerManagerHeartbeat):
             assert self._binder_children is not None
             self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
-            echo = WorkerManagerHeartbeatEcho(forwardsTelemetry=accepts_relayed_telemetry())
+            echo = WorkerManagerHeartbeatEcho(forwardsOtelBatches=accepts_relayed_otel_batches())
             await self._binder_children.send(source, echo, detached=True)
             instruction = self._instruction_for(unit_id)
             if instruction is not None:
@@ -428,8 +428,8 @@ class WorkerManagerRunner:
             self._unit_controller.on_unit_draining(unit_id)
             return
 
-        if isinstance(message, TelemetryBatch):
-            self._on_relayed_telemetry(message)
+        if isinstance(message, OtelBatch):
+            self._on_relayed_otel_batch(message)
             return
 
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):
@@ -439,13 +439,13 @@ class WorkerManagerRunner:
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
 
-    def _on_relayed_telemetry(self, batch: TelemetryBatch) -> None:
+    def _on_relayed_otel_batch(self, batch: OtelBatch) -> None:
         """Pass a unit's telemetry up when this manager relays, or export it when it has an endpoint of its own."""
         buffer = relay_buffer()
         if buffer is None:
-            self._telemetry_forwarder.forward(batch)
+            self._otel_forwarder.forward(batch)
             return
-        buffer.put(TelemetryBatch.Signal(batch.signal), bytes(batch.payload))
+        buffer.put(OtelBatch.Signal(batch.signal), bytes(batch.payload))
 
     def _instruction_for(self, unit_id: str) -> Optional[BaseMessage]:
         """What a child manager runs: nothing until it is admitted, so it starts no worker."""

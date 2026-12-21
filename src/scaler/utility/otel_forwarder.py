@@ -13,28 +13,28 @@ from typing import Dict, List, Optional, Tuple
 from opentelemetry.util.re import parse_env_headers
 
 from scaler.config.constants import (
-    FORWARD_MERGE_BYTES,
-    FORWARD_QUEUE_CAPACITY,
-    FORWARD_TIMEOUT_SECONDS,
+    OTEL_FORWARD_MERGE_BYTES,
+    OTEL_FORWARD_QUEUE_CAPACITY,
+    OTEL_FORWARD_TIMEOUT_SECONDS,
     OTLP_ENDPOINT_ENV,
     OTLP_HEADERS_ENV,
 )
-from scaler.protocol.capnp import TelemetryBatch
-from scaler.utility.telemetry import is_export_configured
+from scaler.protocol.capnp import OtelBatch
+from scaler.utility.otel import is_export_configured
 
 logger = logging.getLogger(__name__)
 
 
 OTLP_HTTP_SCHEMES = frozenset({"http", "https"})
 
-SIGNAL_PATHS: Dict[TelemetryBatch.Signal, str] = {
-    TelemetryBatch.Signal.traces: "/v1/traces",
-    TelemetryBatch.Signal.metrics: "/v1/metrics",
-    TelemetryBatch.Signal.logs: "/v1/logs",
+SIGNAL_PATHS: Dict[OtelBatch.Signal, str] = {
+    OtelBatch.Signal.traces: "/v1/traces",
+    OtelBatch.Signal.metrics: "/v1/metrics",
+    OtelBatch.Signal.logs: "/v1/logs",
 }
 
 
-class TelemetryForwarder:
+class OtelForwarder:
     """POSTs each relayed batch unparsed to the collector's OTLP/HTTP endpoint; a full queue drops and counts."""
 
     def __init__(self) -> None:
@@ -47,7 +47,7 @@ class TelemetryForwarder:
         }
 
         # a None entry stops the thread
-        self._queue: queue.Queue[Optional[Tuple[str, bytes]]] = queue.Queue(maxsize=FORWARD_QUEUE_CAPACITY)
+        self._queue: queue.Queue[Optional[Tuple[str, bytes]]] = queue.Queue(maxsize=OTEL_FORWARD_QUEUE_CAPACITY)
         self._thread: Optional[threading.Thread] = None
 
         self._dropped = 0
@@ -55,7 +55,7 @@ class TelemetryForwarder:
         self._failing = False
         self._warned_no_endpoint = False
 
-    def forward(self, batch: TelemetryBatch) -> None:
+    def forward(self, batch: OtelBatch) -> None:
         if not self._endpoint:
             if not self._warned_no_endpoint:
                 logger.warning(f"received relayed telemetry, but {OTLP_ENDPOINT_ENV} is not set: dropping it")
@@ -63,17 +63,17 @@ class TelemetryForwarder:
             return
 
         if self._thread is None:
-            self._thread = threading.Thread(target=self.__run, name="TelemetryForwarder", daemon=True)
+            self._thread = threading.Thread(target=self.__run, name="OtelForwarder", daemon=True)
             self._thread.start()
 
         # copied here, on the event loop: the thread never reads the message the binder received
-        url = self._endpoint + SIGNAL_PATHS[TelemetryBatch.Signal(batch.signal)]
+        url = self._endpoint + SIGNAL_PATHS[OtelBatch.Signal(batch.signal)]
         try:
             self._queue.put_nowait((url, bytes(batch.payload)))
         except queue.Full:
             self._dropped += 1
             if self._dropped == 1:
-                logger.warning(f"telemetry forward queue is full at {FORWARD_QUEUE_CAPACITY} batches, dropping")
+                logger.warning(f"telemetry forward queue is full at {OTEL_FORWARD_QUEUE_CAPACITY} batches, dropping")
 
     def stop(self) -> None:
         if self._thread is None:
@@ -83,7 +83,7 @@ class TelemetryForwarder:
             stop_queued = True
         except queue.Full:
             stop_queued = False  # the thread is a daemon that dies at exit, and the join below still bounds the wait
-        self._thread.join(FORWARD_TIMEOUT_SECONDS)
+        self._thread.join(OTEL_FORWARD_TIMEOUT_SECONDS)
 
         # a thread still running has not reached the queued stop, which is no batch
         unsent = self._queue.qsize() + self._taken - (1 if stop_queued and self._thread.is_alive() else 0)
@@ -103,7 +103,7 @@ class TelemetryForwarder:
                 self._taken -= len(payloads)
 
     def __take_queued(self) -> Tuple[Dict[str, List[bytes]], bool]:
-        """Wait for a batch, then take what else is queued up to FORWARD_MERGE_BYTES; True once the stop is taken."""
+        """Wait for a batch, then take what else is queued, up to OTEL_FORWARD_MERGE_BYTES; True once stop is taken."""
         payloads_by_url: Dict[str, List[bytes]] = {}
         taken_bytes = 0
         entry = self._queue.get()
@@ -111,7 +111,7 @@ class TelemetryForwarder:
             url, payload = entry
             payloads_by_url.setdefault(url, []).append(payload)
             taken_bytes += len(payload)
-            if taken_bytes >= FORWARD_MERGE_BYTES:
+            if taken_bytes >= OTEL_FORWARD_MERGE_BYTES:
                 return payloads_by_url, False
             try:
                 entry = self._queue.get_nowait()
@@ -122,7 +122,7 @@ class TelemetryForwarder:
     def __post(self, url: str, payload: bytes) -> None:
         request = urllib.request.Request(url, data=payload, headers=self._headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=FORWARD_TIMEOUT_SECONDS):
+            with urllib.request.urlopen(request, timeout=OTEL_FORWARD_TIMEOUT_SECONDS):
                 pass
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             if not self._failing:

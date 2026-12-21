@@ -1,4 +1,4 @@
-#include "scaler/object_storage/telemetry.h"
+#include "scaler/object_storage/otel.h"
 
 #include <uv.h>
 
@@ -33,7 +33,7 @@
 #include "opentelemetry/sdk/trace/tracer_provider_factory.h"
 #include "opentelemetry/trace/propagation/http_trace_context.h"
 #include "scaler/object_storage/constants.h"
-#include "scaler/object_storage/semantic_conventions.h"
+#include "scaler/object_storage/otel_semantic_conventions.h"
 
 namespace scaler {
 namespace object_storage {
@@ -45,7 +45,7 @@ using RequestType = scaler::protocol::ObjectRequestHeader::ObjectRequestType;
 // The W3C headers of a request, read by the trace context and baggage propagators.
 class TraceContextCarrier: public opentelemetry::context::propagation::TextMapCarrier {
 public:
-    explicit TraceContextCarrier(const TraceContext& traceContext): _traceContext {traceContext}
+    explicit TraceContextCarrier(const OtelTraceContext& traceContext): _traceContext {traceContext}
     {
     }
 
@@ -68,7 +68,7 @@ public:
     }
 
 private:
-    const TraceContext& _traceContext;
+    const OtelTraceContext& _traceContext;
 };
 
 std::string_view requestTypeName(RequestType requestType)
@@ -79,7 +79,7 @@ std::string_view requestTypeName(RequestType requestType)
         case RequestType::DELETE_OBJECT: return "deleteObject";
         case RequestType::DUPLICATE_OBJECT_I_D: return "duplicateObjectID";
         case RequestType::INFO_GET_TOTAL: return "infoGetTotal";
-        case RequestType::TELEMETRY_GET: return "telemetryGet";
+        case RequestType::OTEL_GET: return "otelGet";
     }
     return "unknown";
 }
@@ -149,8 +149,7 @@ RequestTiming RequestTiming::now()
     return timing;
 }
 
-ObjectStorageTelemetry::ObjectStorageTelemetry(
-    std::optional<TelemetryConfig> config, scaler::ymq::Logger::LoggingLevel logLevel)
+ObjectStorageOtel::ObjectStorageOtel(std::optional<OtelConfig> config, scaler::ymq::Logger::LoggingLevel logLevel)
     : _config {std::move(config)}, _logLevel {logLevel}
 {
     if (_config && _config->exportsDirectly) {
@@ -158,13 +157,13 @@ ObjectStorageTelemetry::ObjectStorageTelemetry(
     }
 }
 
-ObjectStorageTelemetry::~ObjectStorageTelemetry()
+ObjectStorageOtel::~ObjectStorageOtel()
 {
     // a relaying server's last batches stay in its buffer, as nobody pulls them anymore
     flush();
 }
 
-void ObjectStorageTelemetry::flush()
+void ObjectStorageOtel::flush()
 {
     if (_tracerProvider) {
         _tracerProvider->ForceFlush();
@@ -177,7 +176,7 @@ void ObjectStorageTelemetry::flush()
     }
 }
 
-void ObjectStorageTelemetry::startRequest(const ObjectRequestHeader& header, RequestTiming& timing)
+void ObjectStorageOtel::startRequest(const ObjectRequestHeader& header, RequestTiming& timing)
 {
     auto name = spanName(header.requestType);
     if (!_tracer || !name || header.traceContext.traceparent.empty()) {
@@ -197,7 +196,7 @@ void ObjectStorageTelemetry::startRequest(const ObjectRequestHeader& header, Req
 
     timing.span = _tracer->StartSpan(*name, {{objectIDAttribute, objectIDHex(header.objectID)}}, options);
 
-    // every span of a task carries its baggage, as the Python processes' BaggageSpanProcessor copies it
+    // every span of a task carries its baggage, as the Python processes' OtelBaggageSpanProcessor copies it
     opentelemetry::baggage::GetBaggage(context)->GetAllEntries(
         [&timing](opentelemetry::nostd::string_view key, opentelemetry::nostd::string_view value) {
             timing.span->SetAttribute(key, value);
@@ -205,12 +204,12 @@ void ObjectStorageTelemetry::startRequest(const ObjectRequestHeader& header, Req
         });
 }
 
-void ObjectStorageTelemetry::setCurrentRequest(const RequestTiming& timing)
+void ObjectStorageOtel::setCurrentRequest(const RequestTiming& timing)
 {
     _currentRequest = timing.span ? timing.span->GetContext() : opentelemetry::trace::SpanContext::GetInvalid();
 }
 
-void ObjectStorageTelemetry::endRequest(const ObjectRequestHeader& header, RequestTiming& timing, uint64_t payloadBytes)
+void ObjectStorageOtel::endRequest(const ObjectRequestHeader& header, RequestTiming& timing, uint64_t payloadBytes)
 {
     if (timing.span) {
         timing.span->SetAttribute(payloadBytesAttribute, payloadBytes);
@@ -232,7 +231,7 @@ void ObjectStorageTelemetry::endRequest(const ObjectRequestHeader& header, Reque
         opentelemetry::context::Context {});
 }
 
-void ObjectStorageTelemetry::setTotals(const StorageTotals& totals)
+void ObjectStorageOtel::setTotals(const StorageTotals& totals)
 {
     _objects.store(totals.objects);
     _uniqueObjects.store(totals.uniqueObjects);
@@ -243,7 +242,7 @@ void ObjectStorageTelemetry::setTotals(const StorageTotals& totals)
         totals.oldestPendingSince ? totals.oldestPendingSince->time_since_epoch().count() : 0);
 }
 
-RelayBuffer::Taken ObjectStorageTelemetry::takeRelayed()
+RelayBuffer::Taken ObjectStorageOtel::takeRelayed()
 {
     if (!_config || _config->exportsDirectly) {
         return {};
@@ -255,7 +254,7 @@ RelayBuffer::Taken ObjectStorageTelemetry::takeRelayed()
     return _relayBuffer->take();
 }
 
-void ObjectStorageTelemetry::install(std::shared_ptr<RelayBuffer> relayBuffer)
+void ObjectStorageOtel::install(std::shared_ptr<RelayBuffer> relayBuffer)
 {
     opentelemetry::sdk::resource::ResourceAttributes attributes;
     for (const auto& [key, value]: _config->resourceAttributes) {
@@ -268,9 +267,9 @@ void ObjectStorageTelemetry::install(std::shared_ptr<RelayBuffer> relayBuffer)
     std::unique_ptr<opentelemetry::sdk::metrics::PushMetricExporter> metricExporter;
     std::unique_ptr<opentelemetry::sdk::logs::LogRecordExporter> logExporter;
     if (relayBuffer) {
-        spanExporter   = std::make_unique<RelaySpanExporter>(relayBuffer);
-        metricExporter = std::make_unique<RelayMetricExporter>(relayBuffer);
-        logExporter    = std::make_unique<RelayLogExporter>(relayBuffer);
+        spanExporter   = std::make_unique<OtelRelaySpanExporter>(relayBuffer);
+        metricExporter = std::make_unique<OtelRelayMetricExporter>(relayBuffer);
+        logExporter    = std::make_unique<OtelRelayLogExporter>(relayBuffer);
     } else {
         // the OTLP/HTTP exporters read OTEL_EXPORTER_OTLP_* themselves
         spanExporter   = opentelemetry::exporter::otlp::OtlpHttpExporterFactory::Create();
@@ -326,22 +325,22 @@ void ObjectStorageTelemetry::install(std::shared_ptr<RelayBuffer> relayBuffer)
     _logger = _loggerProvider->GetLogger(loggerName, loggerName);
 }
 
-bool ObjectStorageTelemetry::relays() const
+bool ObjectStorageOtel::relays() const
 {
     return _config && !_config->exportsDirectly;
 }
 
-bool ObjectStorageTelemetry::isRecording() const
+bool ObjectStorageOtel::isRecording() const
 {
     return _tracer != nullptr;
 }
 
-void ObjectStorageTelemetry::emitLog(scaler::ymq::Logger::LoggingLevel level, const std::string& message)
+void ObjectStorageOtel::emitLog(scaler::ymq::Logger::LoggingLevel level, const std::string& message)
 {
     _logger->EmitLogRecord(severity(level), message, _currentRequest);
 }
 
-void ObjectStorageTelemetry::addGauge(
+void ObjectStorageOtel::addGauge(
     const char* name, const char* description, const char* unit, std::atomic<uint64_t>& value)
 {
     auto gauge = _meterProvider->GetMeter(meterName)->CreateInt64ObservableGauge(name, description, unit);
@@ -349,7 +348,7 @@ void ObjectStorageTelemetry::addGauge(
     _gauges.push_back(std::move(gauge));
 }
 
-void ObjectStorageTelemetry::addOldestPendingGauge()
+void ObjectStorageOtel::addOldestPendingGauge()
 {
     auto gauge = _meterProvider->GetMeter(meterName)->CreateDoubleObservableGauge(
         oldestPendingMetric, "how long the oldest of those requests has waited", "s");

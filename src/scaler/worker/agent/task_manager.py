@@ -12,8 +12,8 @@ from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCance
 from scaler.utility.identifiers import TaskID
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.mixins import Looper
-from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel import extract_trace_context, inject_trace_context
+from scaler.utility.otel_semantic_conventions import (
     TASK_ID_ATTRIBUTE,
     WORKER_EXITED_EVENT,
     WORKER_QUEUED_SPAN,
@@ -22,7 +22,7 @@ from scaler.utility.semantic_conventions import (
     WORKER_TASK_SPAN,
     WORKER_TASK_SUSPENDED_EVENT,
 )
-from scaler.utility.telemetry import extract_trace_context, inject_trace_context
+from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
 from scaler.worker.agent.mixins import ProcessorManager, TaskManager
 
 tracer = trace.get_tracer(__name__)

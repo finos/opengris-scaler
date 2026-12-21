@@ -12,7 +12,7 @@ from scaler.scheduler.controllers.mixins import (
     WorkerController,
 )
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
-from scaler.scheduler.metrics import SchedulerMetrics
+from scaler.scheduler.otel_metrics import SchedulerMetrics
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper
 

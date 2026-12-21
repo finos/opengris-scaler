@@ -20,13 +20,13 @@
 #include "opentelemetry/trace/tracer.h"
 #include "scaler/logging/logging.h"
 #include "scaler/object_storage/message.h"
-#include "scaler/object_storage/telemetry_relay.h"
+#include "scaler/object_storage/otel_relay.h"
 
 namespace scaler {
 namespace object_storage {
 
 // How the server exports, decided by the Python process that starts it.
-struct TelemetryConfig {
+struct OtelConfig {
     // service.name and the attributes every Scaler process sets on its resource
     std::map<std::string, std::string> resourceAttributes;
     // OTEL_EXPORTER_OTLP_ENDPOINT is set: export over OTLP/HTTP; otherwise relay, from the scheduler's first pull
@@ -53,15 +53,15 @@ struct RequestTiming {
 };
 
 // The server's spans, metrics, and logs, no-ops until the SDK is installed; only gauge callbacks leave its thread.
-class ObjectStorageTelemetry {
+class ObjectStorageOtel {
 public:
     using RequestType = scaler::protocol::ObjectRequestHeader::ObjectRequestType;
 
-    ObjectStorageTelemetry(std::optional<TelemetryConfig> config, scaler::ymq::Logger::LoggingLevel logLevel);
-    ~ObjectStorageTelemetry();
+    ObjectStorageOtel(std::optional<OtelConfig> config, scaler::ymq::Logger::LoggingLevel logLevel);
+    ~ObjectStorageOtel();
 
-    ObjectStorageTelemetry(const ObjectStorageTelemetry&)            = delete;
-    ObjectStorageTelemetry& operator=(const ObjectStorageTelemetry&) = delete;
+    ObjectStorageOtel(const ObjectStorageOtel&)            = delete;
+    ObjectStorageOtel& operator=(const ObjectStorageOtel&) = delete;
 
     // Starts the span of a request that carries a trace context, from when it arrived.
     void startRequest(const ObjectRequestHeader& header, RequestTiming& timing);
@@ -97,7 +97,7 @@ public:
     bool relays() const;
 
 private:
-    std::optional<TelemetryConfig> _config;
+    std::optional<OtelConfig> _config;
     scaler::ymq::Logger::LoggingLevel _logLevel;
     std::shared_ptr<RelayBuffer> _relayBuffer;
 

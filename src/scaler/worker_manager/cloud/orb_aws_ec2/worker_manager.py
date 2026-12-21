@@ -19,11 +19,11 @@ except ModuleNotFoundError as exc:
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.utility.event_loop import register_event_loop, run_task_forever
+from scaler.utility.otel import worker_manager_service
 from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.utility.telemetry import worker_manager_service
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
-    check_unit_requirements_support_telemetry,
+    check_unit_requirements_support_otel,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -183,7 +183,7 @@ class ORBAWSEC2WorkerManager:
             assert requirements_txt is not None
             requirements_content = load_requirements_content(requirements_txt)
             self._validate_requirements(requirements_content)
-            check_unit_requirements_support_telemetry(requirements_content, config.worker_manager_config)
+            check_unit_requirements_support_otel(requirements_content, config.worker_manager_config)
 
     def _build_app_config(self) -> Dict[str, Any]:
         region = self._config.aws_region
@@ -270,7 +270,7 @@ class ORBAWSEC2WorkerManager:
             create_provisioner=create_provisioner,
             children_address=children_address,
             io_threads=self._config.worker_config.io_threads,
-            telemetry_relay=self._config.worker_manager_config.telemetry_relay,
+            otel_relay=self._config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:
@@ -306,7 +306,7 @@ class ORBAWSEC2WorkerManager:
                 self._logging_paths,
                 self._logging_config_file,
                 self._logging_level,
-                telemetry_service=worker_manager_service(self._config.worker_manager_config, None),
+                otel_service=worker_manager_service(self._config.worker_manager_config, None),
             )
             await self._setup(sdk)
             assert self._runner is not None
@@ -460,8 +460,8 @@ set +e
         if worker_config.hard_processor_suspend:
             script += " \\\n    --hard-processor-suspend"
 
-        if not worker_manager_config.telemetry_relay:
-            script += " \\\n    --telemetry-relay false"
+        if not worker_manager_config.otel_relay:
+            script += " \\\n    --otel-relay false"
 
         if worker_manager_config.object_storage_address:
             script += f" \\\n    --object-storage-address {worker_manager_config.object_storage_address!r}"

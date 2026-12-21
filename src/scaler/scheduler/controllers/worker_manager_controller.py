@@ -11,8 +11,8 @@ from opentelemetry.util.types import AttributeValue
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
+    OtelTraceContext,
     ScalingManagerStatus,
-    TraceContext,
     UnitCounts,
     UnitShutdown,
     WorkerHeartbeat,
@@ -31,13 +31,13 @@ from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel import empty_trace_context, inject_trace_context, is_export_configured
+from scaler.utility.otel_semantic_conventions import (
     DESIRED_TASK_CONCURRENCY_ATTRIBUTE,
     PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE,
     SCHEDULER_SCALING_DECISION_SPAN,
     WORKER_MANAGER_ID_ATTRIBUTE,
 )
-from scaler.utility.telemetry import empty_trace_context, inject_trace_context, is_export_configured
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ class WorkerManagerController(Looper, Reporter):
             holder.units = heartbeat.units
 
         await self._binder.send(
-            source, WorkerManagerHeartbeatEcho(forwardsTelemetry=is_export_configured()), detached=True
+            source, WorkerManagerHeartbeatEcho(forwardsOtelBatches=is_export_configured()), detached=True
         )
 
         if self._shutting_down:
@@ -160,7 +160,7 @@ class WorkerManagerController(Looper, Reporter):
 
     def __trace_scaling_decision(
         self, worker_manager_id: WorkerManagerID, previous_total: int, desired_total: int
-    ) -> TraceContext:
+    ) -> OtelTraceContext:
         """A span for a change of a manager's desired concurrency; the manager's unit creates and destroys link to it.
 
         Commands repeat on every manager heartbeat, so an unchanged desired concurrency starts no span.

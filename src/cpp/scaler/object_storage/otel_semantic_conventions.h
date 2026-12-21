@@ -1,6 +1,6 @@
 #pragma once
 
-// The object storage server's span, metric, and attribute names; Python's: scaler/utility/semantic_conventions.py.
+// The object storage server's span, metric, and attribute names; Python's: scaler/utility/otel_semantic_conventions.py.
 
 namespace scaler {
 namespace object_storage {

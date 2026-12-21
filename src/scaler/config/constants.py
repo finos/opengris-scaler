@@ -64,13 +64,13 @@ EVENT_LOOP_LAG_SAMPLE_SECONDS = 1
 EVENT_LOOP_LAG_BUCKET_BOUNDARIES_SECONDS = (0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
 # OTLP export requests a relaying process holds while its connector is slow; the SDK batches up to 512 spans per request
-RELAY_BUFFER_CAPACITY = 1024
+OTEL_RELAY_BUFFER_CAPACITY = 1024
 
 # how often a relaying worker sends its buffered batches; the SDK's own export delays are 5s for spans and logs
-RELAY_SEND_INTERVAL_SECONDS = 1
+OTEL_RELAY_SEND_INTERVAL_SECONDS = 1
 
 # relayed export requests the scheduler holds for the collector, and how long it waits on one POST
-FORWARD_QUEUE_CAPACITY = 1024
-FORWARD_TIMEOUT_SECONDS = 10
+OTEL_FORWARD_QUEUE_CAPACITY = 1024
+OTEL_FORWARD_TIMEOUT_SECONDS = 10
 # queued batches of one signal go out as one POST up to this size, well under the collector's 20 MiB default limit
-FORWARD_MERGE_BYTES = 4 * 1024 * 1024
+OTEL_FORWARD_MERGE_BYTES = 4 * 1024 * 1024

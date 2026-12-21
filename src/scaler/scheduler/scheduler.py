@@ -3,7 +3,7 @@ import dataclasses
 import logging
 from typing import Callable, Optional
 
-from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET, RELAY_SEND_INTERVAL_SECONDS
+from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET, OTEL_RELAY_SEND_INTERVAL_SECONDS
 from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig
@@ -18,12 +18,12 @@ from scaler.protocol.capnp import (
     GraphTask,
     InformationRequest,
     ObjectInstruction,
+    OtelBatch,
     Task,
     TaskCancel,
     TaskCancelConfirm,
     TaskLog,
     TaskResult,
-    TelemetryBatch,
     UnitShutdown,
     WorkerDisconnectNotification,
     WorkerHeartbeat,
@@ -39,14 +39,14 @@ from scaler.scheduler.controllers.object_controller import VanillaObjectControll
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
-from scaler.scheduler.metrics import EventLoopLagMonitor
+from scaler.scheduler.otel_metrics import EventLoopLagMonitor
 from scaler.scheduler.policies.utility import create_policies
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.exceptions import ClientShutdownException, ObjectStorageException
 from scaler.utility.identifiers import ClientID, WorkerID
 from scaler.utility.network_util import OS_PICKED_PORT, resolve_port_zero
-from scaler.utility.telemetry import is_export_configured
-from scaler.utility.telemetry_forwarder import TelemetryForwarder
+from scaler.utility.otel import is_export_configured
+from scaler.utility.otel_forwarder import OtelForwarder
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ class Scheduler:
         )
         self._information_controller = VanillaInformationController(config_controller=self._config_controller)
         self._event_loop_lag_monitor = EventLoopLagMonitor()
-        self._telemetry_forwarder = TelemetryForwarder()
+        self._otel_forwarder = OtelForwarder()
         # until the object storage server answers that it exports by itself, or not at all
         self._object_storage_relays = True
         self._worker_manager_controller = WorkerManagerController(
@@ -248,8 +248,8 @@ class Scheduler:
             await self._task_controller.on_task_result(WorkerID(source), message)
             return
 
-        if isinstance(message, TelemetryBatch):
-            self._telemetry_forwarder.forward(message)
+        if isinstance(message, OtelBatch):
+            self._otel_forwarder.forward(message)
             return
 
         if isinstance(message, TaskLog):
@@ -291,19 +291,19 @@ class Scheduler:
 
         logger.error(f"{self.__class__.__name__}: unknown message from {source=}: {message}")
 
-    async def __relay_object_storage_telemetry(self) -> None:
+    async def __relay_object_storage_otel_batches(self) -> None:
         """Forward the telemetry the object storage server buffered; the first pull makes it start recording."""
         if not self._object_storage_relays:
             return
 
         # no timeout: the server empties its buffer when it handles the pull, so a late reply is the only copy
         try:
-            answer = await self._connector_storage.take_telemetry()
+            answer = await self._connector_storage.take_otel_batches()
         except ObjectStorageException:
             return
 
         for batch in answer.batches:
-            self._telemetry_forwarder.forward(batch)
+            self._otel_forwarder.forward(batch)
 
         if not answer.relays:
             self._object_storage_relays = False
@@ -353,7 +353,9 @@ class Scheduler:
         if is_export_configured():
             loops.append(
                 create_async_loop_routine(
-                    self.__relay_object_storage_telemetry, RELAY_SEND_INTERVAL_SECONDS, swallow_routine_errors=True
+                    self.__relay_object_storage_otel_batches,
+                    OTEL_RELAY_SEND_INTERVAL_SECONDS,
+                    swallow_routine_errors=True,
                 )
             )
 
@@ -377,7 +379,7 @@ class Scheduler:
         await asyncio.gather(*loop_tasks, return_exceptions=True)
 
         self._task_controller.end_task_spans()
-        self._telemetry_forwarder.stop()
+        self._otel_forwarder.stop()
         self._binder.destroy()
         self._binder_monitor.destroy()
         self._connector_storage.destroy()

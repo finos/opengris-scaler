@@ -12,14 +12,14 @@ from scaler.config.constants import (
 )
 from scaler.config.types.address import AddressConfig
 from scaler.utility.network_util import resolve_port_zero
-from scaler.utility.telemetry import is_export_configured, otel_environment, trace_context_environment
+from scaler.utility.otel import is_export_configured, otel_environment, trace_context_environment
 from scaler.worker_manager.local_process import LOCAL_PROCESS_STOP_TIMEOUT_SECONDS
 
 # a requirement line that installs opengris-scaler with extras, e.g. "opengris-scaler[otel,aws]>=2.9"
 SCALER_REQUIREMENT_EXTRAS = re.compile(r"^\s*opengris[-_.]scaler\s*\[([^\]]*)\]", re.IGNORECASE)
-TELEMETRY_EXTRAS = frozenset({"otel", "all"})
+OTEL_EXTRAS = frozenset({"otel", "all"})
 
-# kept by a unit exporting to advertised_otlp_endpoint: per-signal endpoints override it, certificates are local files
+# kept by a unit exporting to otel_advertised_endpoint: per-signal endpoints override it, certificates are local files
 UNIT_EXPORTER_SETTINGS = frozenset(
     {OTLP_HEADERS_ENV, "OTEL_EXPORTER_OTLP_TIMEOUT", "OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_PROTOCOL"}
 )
@@ -80,28 +80,28 @@ def unit_environment(worker_manager_config: WorkerManagerConfig) -> Dict[str, st
     """The environment a unit starts with: this manager's OpenTelemetry settings, and the trace of the unit create
     starting it, so the unit's manager and workers sample, batch, and describe telemetry the same way.
 
-    A unit relays to this manager and gets none of its OTEL_EXPORTER_OTLP_ settings, unless advertised_otlp_endpoint
+    A unit relays to this manager and gets none of its OTEL_EXPORTER_OTLP_ settings, unless otel_advertised_endpoint
     makes it export: then it exports there with UNIT_EXPORTER_SETTINGS."""
     environment = {**otel_environment(), **trace_context_environment()}
     exporter_names = [name for name in environment if name.startswith(OTLP_EXPORTER_ENV_PREFIX)]
     exporter_settings = {name: environment.pop(name) for name in exporter_names}
-    if worker_manager_config.advertised_otlp_endpoint is None:
+    if worker_manager_config.otel_advertised_endpoint is None:
         return environment
 
     environment.update({name: value for name, value in exporter_settings.items() if name in UNIT_EXPORTER_SETTINGS})
-    environment[OTLP_ENDPOINT_ENV] = worker_manager_config.advertised_otlp_endpoint
+    environment[OTLP_ENDPOINT_ENV] = worker_manager_config.otel_advertised_endpoint
     return environment
 
 
-def check_unit_requirements_support_telemetry(
+def check_unit_requirements_support_otel(
     requirements_content: Optional[str], worker_manager_config: WorkerManagerConfig
 ) -> None:
     """Fail at start when units would export telemetry but their requirements leave out the OpenTelemetry SDK.
 
     A unit given an endpoint without the SDK exits at start, and one that relays loses its telemetry."""
     # a unit relays to this manager, which forwards when it exports; whether the scheduler forwards is not known yet
-    units_export = worker_manager_config.advertised_otlp_endpoint is not None or (
-        worker_manager_config.telemetry_relay and is_export_configured()
+    units_export = worker_manager_config.otel_advertised_endpoint is not None or (
+        worker_manager_config.otel_relay and is_export_configured()
     )
     if requirements_content is None or not units_export:
         return
@@ -111,11 +111,11 @@ def check_unit_requirements_support_telemetry(
         if match is None:
             continue
         extras = {extra.strip().lower() for extra in match.group(1).split(",")}
-        if extras & TELEMETRY_EXTRAS:
+        if extras & OTEL_EXTRAS:
             return
 
     raise ValueError(
-        "units export telemetry (--advertised-otlp-endpoint is set, "
+        "units export telemetry (--otel-advertised-endpoint is set, "
         "or they relay to this worker manager, which exports), "
         "but their requirements install opengris-scaler without the otel extra: "
         "require opengris-scaler[otel]"

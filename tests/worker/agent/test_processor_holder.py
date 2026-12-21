@@ -16,7 +16,7 @@ from scaler.config.defaults import (
 from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder
 from scaler.io.network_backends import get_network_backend_from_env
-from scaler.protocol.capnp import BaseMessage, ProcessorInitialized, ProcessorStop, TelemetryBatch
+from scaler.protocol.capnp import BaseMessage, OtelBatch, ProcessorInitialized, ProcessorStop
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor_holder import ProcessorHolder
 from tests.utility.utility import logging_test_name
@@ -47,12 +47,12 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
     @override
     async def asyncSetUp(self) -> None:
         self.initialized: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
-        self.relayed: List[TelemetryBatch] = []
+        self.relayed: List[OtelBatch] = []
 
         async def on_receive(source: bytes, message: BaseMessage) -> None:
             if isinstance(message, ProcessorInitialized):
                 self.initialized.set_result(source)
-            elif isinstance(message, TelemetryBatch):
+            elif isinstance(message, OtelBatch):
                 self.relayed.append(message)
 
         backend = get_network_backend_from_env(io_threads=1)
@@ -77,7 +77,7 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_stopped_processor_relays_the_telemetry_it_holds(self) -> None:
         """A processor sent ProcessorStop before any task relays what it logged since it started."""
-        holder = self.__start_processor(telemetry_relay=True)
+        holder = self.__start_processor(otel_relay=True)
         processor_id = await asyncio.wait_for(self.initialized, START_TIMEOUT_SECONDS)
 
         await self.agent.send(processor_id, ProcessorStop(), detached=False)
@@ -101,14 +101,14 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
     def __relayed_log_bodies(self) -> List[str]:
         bodies: List[str] = []
         for batch in self.relayed:
-            if TelemetryBatch.Signal(batch.signal) != TelemetryBatch.Signal.logs:
+            if OtelBatch.Signal(batch.signal) != OtelBatch.Signal.logs:
                 continue
             for resource_logs in ExportLogsServiceRequest.FromString(bytes(batch.payload)).resource_logs:
                 for scope_logs in resource_logs.scope_logs:
                     bodies.extend(record.body.string_value for record in scope_logs.log_records)
         return bodies
 
-    def __start_processor(self, telemetry_relay: bool = False) -> ProcessorHolder:
+    def __start_processor(self, otel_relay: bool = False) -> ProcessorHolder:
         assert self.agent.address is not None
         holder = ProcessorHolder(
             event_loop="builtin",
@@ -121,7 +121,7 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
             hard_suspend=False,
             logging_paths=("/dev/stdout",),
             logging_level="INFO",
-            telemetry_relay=telemetry_relay,
+            otel_relay=otel_relay,
         )
         self.addCleanup(self.__kill_if_alive, holder.process())
         return holder

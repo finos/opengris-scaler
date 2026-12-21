@@ -36,14 +36,14 @@ from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.metadata.task_flags import TaskFlags, retrieve_task_flags_from_task
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel import trace_context_field
+from scaler.utility.otel_semantic_conventions import (
     CLIENT_GRAPH_SPAN,
     CLIENT_ID_ATTRIBUTE,
     CLIENT_TASK_SPAN,
     RESERVED_ATTRIBUTE_PREFIX,
     TASK_ID_ATTRIBUTE,
 )
-from scaler.utility.telemetry import trace_context_field
 
 if sys.platform != "emscripten":
     from scaler.worker.agent.processor.processor import Processor

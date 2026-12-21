@@ -6,8 +6,8 @@ from scaler.config.section import OBJECT_STORAGE_SERVER_SECTION
 from scaler.config.section.object_storage_server import ObjectStorageServerConfig
 from scaler.object_storage.object_storage_server import ObjectStorageServer
 from scaler.utility.logging.utility import get_logger_info
+from scaler.utility.otel import object_storage_otel
 from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.utility.telemetry import object_storage_telemetry
 
 
 def main() -> None:
@@ -32,7 +32,7 @@ def main() -> None:
             oss_config.security.tls_cert,
             oss_config.security.tls_key,
             None,
-            object_storage_telemetry(oss_config.otlp_endpoint),
+            object_storage_otel(oss_config.otel_endpoint),
         )
     except KeyboardInterrupt:
         sys.exit(0)

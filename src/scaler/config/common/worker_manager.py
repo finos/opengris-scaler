@@ -88,21 +88,21 @@ class WorkerManagerConfig(ConfigClass):
         ),
     )
 
-    otlp_endpoint: Optional[str] = dataclasses.field(
+    otel_endpoint: Optional[str] = dataclasses.field(
         default=None,
         metadata=dict(
             short="-oe",
             help=(
                 "OTLP/HTTP endpoint this worker manager exports telemetry to, in place of OTEL_EXPORTER_OTLP_ENDPOINT; "
-                "its workers use it too, unless advertised_otlp_endpoint is set"
+                "its workers use it too, unless otel_advertised_endpoint is set"
             ),
         ),
     )
 
-    telemetry_relay: bool = dataclasses.field(
+    otel_relay: bool = dataclasses.field(
         default=True,
         metadata=dict(
-            short="-tr",
+            short="-or",
             help=(
                 "relay the telemetry of this worker manager, its workers, and their processors up to the scheduler, "
                 "when they have no OTLP endpoint of their own and the scheduler has one; false exports nothing instead"
@@ -110,10 +110,10 @@ class WorkerManagerConfig(ConfigClass):
         ),
     )
 
-    advertised_otlp_endpoint: Optional[str] = dataclasses.field(
+    otel_advertised_endpoint: Optional[str] = dataclasses.field(
         default=None,
         metadata=dict(
-            short="-aoe",
+            short="-oae",
             help=(
                 "OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local "
                 "or in cloud units, in place of the worker manager's own; e.g. the collector's address seen through NAT"

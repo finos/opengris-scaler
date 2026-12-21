@@ -13,7 +13,7 @@ from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
-    check_unit_requirements_support_telemetry,
+    check_unit_requirements_support_otel,
     child_link_arguments,
     format_capabilities,
     load_requirements_content,
@@ -35,7 +35,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         self._max_instances = max_instances
         self._children_address = children_address
         requirements_txt = config.python_worker_environment.requirements_txt
-        check_unit_requirements_support_telemetry(
+        check_unit_requirements_support_otel(
             load_requirements_content(requirements_txt) if requirements_txt is not None else None,
             config.worker_manager_config,
         )
@@ -114,8 +114,8 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         if worker_config.hard_processor_suspend:
             command += " --hard-processor-suspend"
 
-        if not config.worker_manager_config.telemetry_relay:
-            command += " --telemetry-relay false"
+        if not config.worker_manager_config.otel_relay:
+            command += " --otel-relay false"
 
         object_storage_address = config.worker_manager_config.object_storage_address
         if object_storage_address is not None:
@@ -219,7 +219,7 @@ class OCIInstanceWorkerManager:
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
-            telemetry_relay=config.worker_manager_config.telemetry_relay,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:

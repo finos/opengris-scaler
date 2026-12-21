@@ -6,23 +6,23 @@
 #include "opentelemetry/proto/collector/logs/v1/logs_service.pb.h"
 #include "scaler/object_storage/constants.h"
 #include "scaler/object_storage/message.h"
-#include "scaler/object_storage/telemetry.h"
-#include "scaler/object_storage/telemetry_relay.h"
+#include "scaler/object_storage/otel.h"
+#include "scaler/object_storage/otel_relay.h"
 
 using scaler::object_storage::ObjectRequestHeader;
 using scaler::object_storage::RelayBuffer;
-using Signal      = scaler::protocol::TelemetryBatch::Signal;
+using Signal      = scaler::protocol::OtelBatch::Signal;
 using RequestType = scaler::protocol::ObjectRequestHeader::ObjectRequestType;
 
-TEST(TelemetryRelayTest, AFullBufferDropsNewBatchesAndCountsThem)
+TEST(OtelRelayTest, AFullBufferDropsNewBatchesAndCountsThem)
 {
     RelayBuffer buffer;
-    for (size_t batch_i = 0; batch_i < scaler::object_storage::relayBufferCapacity + 2; ++batch_i) {
+    for (size_t batch_i = 0; batch_i < scaler::object_storage::otelRelayBufferCapacity + 2; ++batch_i) {
         buffer.push(Signal::TRACES, std::to_string(batch_i));
     }
 
     auto taken = buffer.take();
-    EXPECT_EQ(taken.batches.size(), scaler::object_storage::relayBufferCapacity);
+    EXPECT_EQ(taken.batches.size(), scaler::object_storage::otelRelayBufferCapacity);
     EXPECT_EQ(taken.batches.front().payload, "0");
     EXPECT_EQ(taken.dropped, 2);
 
@@ -31,7 +31,7 @@ TEST(TelemetryRelayTest, AFullBufferDropsNewBatchesAndCountsThem)
     EXPECT_EQ(empty.dropped, 0);
 }
 
-TEST(TelemetryRelayTest, ARequestHeaderCarriesItsTraceContextAtAnyLength)
+TEST(OtelRelayTest, ARequestHeaderCarriesItsTraceContextAtAnyLength)
 {
     ObjectRequestHeader header {
         .objectID      = {0, 1, 2, 3},
@@ -57,12 +57,12 @@ TEST(TelemetryRelayTest, ARequestHeaderCarriesItsTraceContextAtAnyLength)
     EXPECT_EQ(read.traceContext.baggage, header.traceContext.baggage);
 }
 
-TEST(TelemetryRelayTest, ARecordLoggedWhileAnsweringATracedRequestCarriesItsSpan)
+TEST(OtelRelayTest, ARecordLoggedWhileAnsweringATracedRequestCarriesItsSpan)
 {
-    scaler::object_storage::ObjectStorageTelemetry telemetry {
-        scaler::object_storage::TelemetryConfig {.resourceAttributes = {}, .exportsDirectly = false},
+    scaler::object_storage::ObjectStorageOtel otel {
+        scaler::object_storage::OtelConfig {.resourceAttributes = {}, .exportsDirectly = false},
         scaler::ymq::Logger::LoggingLevel::info};
-    telemetry.takeRelayed();  // the scheduler's first pull starts recording
+    otel.takeRelayed();  // the scheduler's first pull starts recording
 
     ObjectRequestHeader header {
         .objectID      = {0, 1, 2, 3},
@@ -72,16 +72,16 @@ TEST(TelemetryRelayTest, ARecordLoggedWhileAnsweringATracedRequestCarriesItsSpan
         .traceContext  = {.traceparent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"},
     };
     auto timing = scaler::object_storage::RequestTiming::now();
-    telemetry.startRequest(header, timing);
-    telemetry.setCurrentRequest(timing);
-    telemetry.log(scaler::ymq::Logger::LoggingLevel::error, "inside the request");
-    telemetry.setCurrentRequest({});
-    telemetry.log(scaler::ymq::Logger::LoggingLevel::error, "after the request");
-    telemetry.endRequest(header, timing, 0);
-    telemetry.flush();
+    otel.startRequest(header, timing);
+    otel.setCurrentRequest(timing);
+    otel.log(scaler::ymq::Logger::LoggingLevel::error, "inside the request");
+    otel.setCurrentRequest({});
+    otel.log(scaler::ymq::Logger::LoggingLevel::error, "after the request");
+    otel.endRequest(header, timing, 0);
+    otel.flush();
 
     std::vector<opentelemetry::proto::logs::v1::LogRecord> records;
-    for (const auto& batch: telemetry.takeRelayed().batches) {
+    for (const auto& batch: otel.takeRelayed().batches) {
         if (batch.signal != Signal::LOGS) {
             continue;
         }

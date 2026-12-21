@@ -12,10 +12,10 @@ from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
+    OtelBatch,
     ProcessorStatus,
     Task,
     TaskCancel,
-    TelemetryBatch,
     UnitAdmit,
     UnitHello,
     WorkerDisconnectNotification,
@@ -28,7 +28,7 @@ from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, ProcessorStatusProvider, TaskDeserializer
 from scaler.worker_manager.proxy.task_manager import TaskManager
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
-from tests.utility.test_telemetry import FAST_EXPORT_ENVIRONMENT
+from tests.utility.test_otel import FAST_EXPORT_ENVIRONMENT
 from tests.utility.utility import logging_test_name
 
 UNIT_ID = "proxy-unit-under-test"
@@ -66,7 +66,7 @@ class _FakeManager:
 
     def __init__(self, address: AddressConfig) -> None:
         self.address = address
-        self.relayed: List[TelemetryBatch] = []
+        self.relayed: List[OtelBatch] = []
         self.heartbeat = asyncio.Event()
         self.disconnected = asyncio.Event()
         self._backend = get_network_backend_from_env(io_threads=1)
@@ -85,7 +85,7 @@ class _FakeManager:
         self._binder.destroy()
 
     async def _on_receive(self, source: bytes, message: BaseMessage) -> None:
-        if isinstance(message, TelemetryBatch):
+        if isinstance(message, OtelBatch):
             self.relayed.append(message)
         elif isinstance(message, UnitHello):
             await self._binder.send(source, UnitAdmit(), detached=True)
@@ -111,14 +111,14 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> WorkerProces
         worker_manager_id=WorkerManagerID(b"fake-manager"),
         worker_manager_address=manager.address,
         unit_id=UNIT_ID,
-        telemetry_relay=True,
-        otlp_endpoint=None,
+        otel_relay=True,
+        otel_endpoint=None,
         processor_status_provider_factory=_IdleStatusProvider,
         execution_backend_factory=_IdleExecutionBackend,
     )
 
 
-class TestProxyWorkerTelemetryRelay(unittest.IsolatedAsyncioTestCase):
+class TestProxyWorkerOtelRelay(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()

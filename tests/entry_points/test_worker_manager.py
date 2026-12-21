@@ -850,7 +850,7 @@ class TestECSWorkerManagerConfig(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "--python-version"):
             ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
-    def test_telemetry_check_accepts_otel_extra_after_other_requirements(self) -> None:
+    def test_otel_check_accepts_otel_extra_after_other_requirements(self) -> None:
         from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
         from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
 
@@ -863,7 +863,7 @@ class TestECSWorkerManagerConfig(unittest.TestCase):
         ):
             ECSWorkerProvisioner(config, children_address)
 
-    def test_telemetry_check_rejects_requirements_without_otel_extra(self) -> None:
+    def test_otel_check_rejects_requirements_without_otel_extra(self) -> None:
         from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
         from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
 

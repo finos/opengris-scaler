@@ -16,7 +16,7 @@ from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.scheduler.policies.utility import create_policies
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.telemetry import empty_trace_context
+from scaler.utility.otel import empty_trace_context
 from tests.utility.utility import logging_test_name
 
 _WORKER_ID = WorkerID(b"worker_aaa")

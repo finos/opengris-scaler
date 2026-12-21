@@ -38,7 +38,7 @@ from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.utility.telemetry import empty_trace_context
+from scaler.utility.otel import empty_trace_context
 from scaler.worker_manager.mixins import UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -79,7 +79,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
             capabilities={},
             create_provisioner=lambda _children_address: provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
-            telemetry_relay=True,
+            otel_relay=True,
         )
         # _get_loops creates the controller after the bind, which never runs here
         self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
@@ -153,7 +153,7 @@ class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             parent_address=AddressConfig.from_string("tcp://127.0.0.1:3"),
             unit_id="child-unit",
-            telemetry_relay=False,
+            otel_relay=False,
         )
         # _get_loops creates the controller after the bind, which never runs here
         self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
@@ -305,7 +305,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
             capabilities={"cpu": 4},
             create_provisioner=lambda _children_address: self.provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
-            telemetry_relay=True,
+            otel_relay=True,
         )
         connector = AsyncMock()
         connector.send = self.send_mock
@@ -463,7 +463,7 @@ class TestWorkerManagerShutdown(unittest.IsolatedAsyncioTestCase):
             capabilities={},
             create_provisioner=lambda _children_address: provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
-            telemetry_relay=True,
+            otel_relay=True,
         )
 
         self.binder = _ReceiveCountingBinder()
@@ -516,7 +516,7 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
             capabilities={},
             create_provisioner=lambda _children_address: MagicMock(spec=UnitProvisioner),
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
-            telemetry_relay=False,
+            otel_relay=False,
             ready_file=self.ready_file,
         )
         # _get_loops creates the controller after the bind, which never runs here
@@ -592,8 +592,8 @@ class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
             worker_manager_id=WorkerManagerID(b"mgr"),
             worker_manager_address=MagicMock(),
             unit_id="unit",
-            telemetry_relay=False,
-            otlp_endpoint=None,
+            otel_relay=False,
+            otel_endpoint=None,
             processor_status_provider_factory=MagicMock(),
             execution_backend_factory=MagicMock(),
         )

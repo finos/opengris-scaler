@@ -40,16 +40,16 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import LogType, detect_log_type
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.metadata.worker_info import get_worker_info
-from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel import OtelService, ServiceName, extract_trace_context, flush_otel, relay_buffer
+from scaler.utility.otel_semantic_conventions import (
     PROCESSOR_DESERIALIZE_ARGUMENTS_SPAN,
     PROCESSOR_EXECUTE_SPAN,
     PROCESSOR_FETCH_OBJECTS_SPAN,
     PROCESSOR_STORE_RESULT_SPAN,
     TASK_ID_ATTRIBUTE,
 )
+from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.serialization import serialize_failure
-from scaler.utility.telemetry import ServiceName, TelemetryService, extract_trace_context, flush_telemetry, relay_buffer
 from scaler.worker.agent.processor.object_cache import ObjectCache
 from scaler.worker.agent.processor.streaming_buffer import StreamingBuffer
 from scaler.worker.preload import execute_preload
@@ -84,7 +84,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         suspend_trigger: Optional[EventType],
         garbage_collect_interval_seconds: int,
         trim_memory_threshold_bytes: int,
-        telemetry_relay: bool,
+        otel_relay: bool,
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
@@ -112,7 +112,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
-        self._telemetry_relay = telemetry_relay
+        self._otel_relay = otel_relay
         self._logging_paths = logging_paths
         self._logging_level = logging_level
 
@@ -155,7 +155,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         bootstrap_process(
             log_paths=tuple(logging_paths),
             logging_level=self._logging_level,
-            telemetry_service=TelemetryService(ServiceName.PROCESSOR, relay=self._telemetry_relay),
+            otel_service=OtelService(ServiceName.PROCESSOR, relay=self._otel_relay),
         )
         tblib.pickling_support.install()
 
@@ -250,7 +250,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
                 if isinstance(message, ProcessorStop):
                     self.__log_exit("stopped on agent request")
-                    self.__relay_telemetry()  # what it holds since its last task, before the connectors go
+                    self.__relay_otel_batches()  # what it holds since its last task, before the connectors go
                     return
 
                 self.__on_connector_receive(message)
@@ -352,7 +352,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         finally:
             detach(token)
 
-        self.__relay_telemetry()
+        self.__relay_otel_batches()
 
     def __cache_required_object_ids(self, task: Task) -> None:
         shared_object_ids = [
@@ -418,12 +418,12 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self.__send_result(task.source, task.taskId, task_result_type, result_bytes)
 
-    def __relay_telemetry(self) -> None:
+    def __relay_otel_batches(self) -> None:
         """Send this task's telemetry to the agent now: an idle processor may be killed before its next export."""
         buffer = relay_buffer()
         if buffer is None:
             return
-        flush_telemetry()
+        flush_otel()
         for batch in buffer.drain():
             self._connector_agent.send(batch)
 

@@ -25,13 +25,13 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
     ObjectInstruction,
+    OtelBatch,
+    OtelTraceContext,
     ProcessorInitialized,
     Task,
     TaskCancel,
     TaskLog,
     TaskResult,
-    TelemetryBatch,
-    TraceContext,
     UnitAdmit,
     UnitShutdown,
     WorkerDisconnectNotification,
@@ -40,8 +40,14 @@ from scaler.protocol.capnp import (
 from scaler.utility.event_loop import create_async_loop_routine, register_event_loop, run_task_forever
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ProcessorID, WorkerID, WorkerManagerID
-from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel import (
+    OtelService,
+    ServiceName,
+    extract_trace_context,
+    relay_routines,
+    send_remaining_otel_batches,
+)
+from scaler.utility.otel_semantic_conventions import (
     UNIT_ID_ATTRIBUTE,
     WORKER_ADMITTED_EVENT,
     WORKER_ID_ATTRIBUTE,
@@ -49,14 +55,8 @@ from scaler.utility.semantic_conventions import (
     WORKER_REFUSED_EVENT,
     WORKER_START_SPAN,
 )
+from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.signal_handler import install_async_shutdown_handler
-from scaler.utility.telemetry import (
-    ServiceName,
-    TelemetryService,
-    extract_trace_context,
-    relay_routines,
-    send_remaining_telemetry,
-)
 from scaler.worker.agent.heartbeat_manager import VanillaHeartbeatManager
 from scaler.worker.agent.processor_manager import VanillaProcessorManager
 from scaler.worker.agent.profiling_manager import VanillaProfilingManager
@@ -90,14 +90,14 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         trim_memory_threshold_bytes: int,
         death_timeout_seconds: int,
         hard_processor_suspend: bool,
-        telemetry_relay: bool,
-        otlp_endpoint: Optional[str],
+        otel_relay: bool,
+        otel_endpoint: Optional[str],
         logging_paths: Tuple[str, ...],
         logging_level: str,
         worker_manager_id: WorkerManagerID,
         worker_manager_address: AddressConfig,
         unit_id: str,
-        trace_context: TraceContext,
+        trace_context: OtelTraceContext,
         deterministic_worker_ids: bool = False,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
@@ -126,8 +126,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
         self._death_timeout_seconds = death_timeout_seconds
         self._hard_processor_suspend = hard_processor_suspend
-        self._telemetry_relay = telemetry_relay
-        self._otlp_endpoint = otlp_endpoint
+        self._otel_relay = otel_relay
+        self._otel_endpoint = otel_endpoint
 
         self._logging_paths = logging_paths
         self._logging_level = logging_level
@@ -234,15 +234,15 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
     def __initialize(self) -> None:
         bootstrap_process(
-            telemetry_service=TelemetryService(
+            otel_service=OtelService(
                 ServiceName.WORKER,
                 {
                     WORKER_ID_ATTRIBUTE: self._ident.decode(),
                     WORKER_MANAGER_ID_ATTRIBUTE: self._worker_manager_id.decode(),
                     UNIT_ID_ATTRIBUTE: self._unit_id,
                 },
-                relay=self._telemetry_relay,
-                otlp_endpoint=self._otlp_endpoint,
+                relay=self._otel_relay,
+                otel_endpoint=self._otel_endpoint,
             )
         )
         register_event_loop(self._event_loop)
@@ -298,7 +298,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             garbage_collect_interval_seconds=self._garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=self._trim_memory_threshold_bytes,
             hard_processor_suspend=self._hard_processor_suspend,
-            telemetry_relay=self._telemetry_relay,
+            otel_relay=self._otel_relay,
             logging_paths=self._logging_paths,
             logging_level=self._logging_level,
             security_config=self._security_config,
@@ -407,7 +407,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             await self._connector_external.send(message, detached=True)
             return
 
-        if isinstance(message, TelemetryBatch):
+        if isinstance(message, OtelBatch):
             assert self._connector_manager is not None
             await self._connector_manager.send(message, detached=True)  # a processor's telemetry, relayed up
             return
@@ -495,7 +495,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             destroyables.append(("connector_storage", self._connector_storage.destroy))
         failed_to_destroy += self.__destroy_each(destroyables)
 
-        await send_remaining_telemetry(self._connector_manager)  # ahead of the exit notification, on the same socket
+        await send_remaining_otel_batches(self._connector_manager)  # ahead of the exit notification, on the same socket
 
         # The manager reaps this process on this notification, so it goes last: on Windows the reap is
         # TerminateProcess, which would orphan processors still running.

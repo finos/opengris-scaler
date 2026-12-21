@@ -16,7 +16,7 @@ from scaler.protocol.capnp import (
 from scaler.scheduler.controllers.client_controller import VanillaClientController
 from scaler.scheduler.controllers.graph_controller import VanillaGraphTaskController
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
-from scaler.utility.telemetry import empty_trace_context
+from scaler.utility.otel import empty_trace_context
 from tests.scheduler.controllers.task_state_graph_harness import (
     CLIENT_ID,
     FUNCTION_OBJECT_ID,

@@ -1,4 +1,4 @@
-#include "scaler/object_storage/telemetry_relay.h"
+#include "scaler/object_storage/otel_relay.h"
 
 #include <utility>
 
@@ -14,12 +14,12 @@
 namespace scaler {
 namespace object_storage {
 
-using Signal = scaler::protocol::TelemetryBatch::Signal;
+using Signal = scaler::protocol::OtelBatch::Signal;
 
 void RelayBuffer::push(Signal signal, std::string payload)
 {
     std::lock_guard lock {_mutex};
-    if (_batches.size() >= relayBufferCapacity) {
+    if (_batches.size() >= otelRelayBufferCapacity) {
         ++_dropped;
         return;
     }
@@ -35,16 +35,16 @@ RelayBuffer::Taken RelayBuffer::take()
     return taken;
 }
 
-RelaySpanExporter::RelaySpanExporter(std::shared_ptr<RelayBuffer> buffer): _buffer {std::move(buffer)}
+OtelRelaySpanExporter::OtelRelaySpanExporter(std::shared_ptr<RelayBuffer> buffer): _buffer {std::move(buffer)}
 {
 }
 
-std::unique_ptr<opentelemetry::sdk::trace::Recordable> RelaySpanExporter::MakeRecordable() noexcept
+std::unique_ptr<opentelemetry::sdk::trace::Recordable> OtelRelaySpanExporter::MakeRecordable() noexcept
 {
     return std::make_unique<opentelemetry::exporter::otlp::OtlpRecordable>();
 }
 
-opentelemetry::sdk::common::ExportResult RelaySpanExporter::Export(
+opentelemetry::sdk::common::ExportResult OtelRelaySpanExporter::Export(
     const opentelemetry::nostd::span<std::unique_ptr<opentelemetry::sdk::trace::Recordable>>& spans) noexcept
 {
     opentelemetry::proto::collector::trace::v1::ExportTraceServiceRequest request;
@@ -53,21 +53,21 @@ opentelemetry::sdk::common::ExportResult RelaySpanExporter::Export(
     return opentelemetry::sdk::common::ExportResult::kSuccess;
 }
 
-bool RelaySpanExporter::ForceFlush(std::chrono::microseconds) noexcept
+bool OtelRelaySpanExporter::ForceFlush(std::chrono::microseconds) noexcept
 {
     return true;
 }
 
-bool RelaySpanExporter::Shutdown(std::chrono::microseconds) noexcept
+bool OtelRelaySpanExporter::Shutdown(std::chrono::microseconds) noexcept
 {
     return true;
 }
 
-RelayMetricExporter::RelayMetricExporter(std::shared_ptr<RelayBuffer> buffer): _buffer {std::move(buffer)}
+OtelRelayMetricExporter::OtelRelayMetricExporter(std::shared_ptr<RelayBuffer> buffer): _buffer {std::move(buffer)}
 {
 }
 
-opentelemetry::sdk::common::ExportResult RelayMetricExporter::Export(
+opentelemetry::sdk::common::ExportResult OtelRelayMetricExporter::Export(
     const opentelemetry::sdk::metrics::ResourceMetrics& data) noexcept
 {
     opentelemetry::proto::collector::metrics::v1::ExportMetricsServiceRequest request;
@@ -77,32 +77,32 @@ opentelemetry::sdk::common::ExportResult RelayMetricExporter::Export(
 }
 
 // cumulative, as the Python SDK and the OTLP exporter default to
-opentelemetry::sdk::metrics::AggregationTemporality RelayMetricExporter::GetAggregationTemporality(
+opentelemetry::sdk::metrics::AggregationTemporality OtelRelayMetricExporter::GetAggregationTemporality(
     opentelemetry::sdk::metrics::InstrumentType) const noexcept
 {
     return opentelemetry::sdk::metrics::AggregationTemporality::kCumulative;
 }
 
-bool RelayMetricExporter::ForceFlush(std::chrono::microseconds) noexcept
+bool OtelRelayMetricExporter::ForceFlush(std::chrono::microseconds) noexcept
 {
     return true;
 }
 
-bool RelayMetricExporter::Shutdown(std::chrono::microseconds) noexcept
+bool OtelRelayMetricExporter::Shutdown(std::chrono::microseconds) noexcept
 {
     return true;
 }
 
-RelayLogExporter::RelayLogExporter(std::shared_ptr<RelayBuffer> buffer): _buffer {std::move(buffer)}
+OtelRelayLogExporter::OtelRelayLogExporter(std::shared_ptr<RelayBuffer> buffer): _buffer {std::move(buffer)}
 {
 }
 
-std::unique_ptr<opentelemetry::sdk::logs::Recordable> RelayLogExporter::MakeRecordable() noexcept
+std::unique_ptr<opentelemetry::sdk::logs::Recordable> OtelRelayLogExporter::MakeRecordable() noexcept
 {
     return std::make_unique<opentelemetry::exporter::otlp::OtlpLogRecordable>();
 }
 
-opentelemetry::sdk::common::ExportResult RelayLogExporter::Export(
+opentelemetry::sdk::common::ExportResult OtelRelayLogExporter::Export(
     const opentelemetry::nostd::span<std::unique_ptr<opentelemetry::sdk::logs::Recordable>>& records) noexcept
 {
     opentelemetry::proto::collector::logs::v1::ExportLogsServiceRequest request;
@@ -111,12 +111,12 @@ opentelemetry::sdk::common::ExportResult RelayLogExporter::Export(
     return opentelemetry::sdk::common::ExportResult::kSuccess;
 }
 
-bool RelayLogExporter::ForceFlush(std::chrono::microseconds) noexcept
+bool OtelRelayLogExporter::ForceFlush(std::chrono::microseconds) noexcept
 {
     return true;
 }
 
-bool RelayLogExporter::Shutdown(std::chrono::microseconds) noexcept
+bool OtelRelayLogExporter::Shutdown(std::chrono::microseconds) noexcept
 {
     return true;
 }

@@ -6,11 +6,12 @@ from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 
-from scaler.protocol.capnp import TaskState, TraceContext
+from scaler.protocol.capnp import OtelTraceContext, TaskState
 from scaler.scheduler.task.task_event import TaskEvent
 from scaler.scheduler.task.task_state_machine import TaskStateMachine
 from scaler.utility.identifiers import TaskID
-from scaler.utility.semantic_conventions import (
+from scaler.utility.otel import extract_trace_context, trace_context_field
+from scaler.utility.otel_semantic_conventions import (
     FUNCTION_NAME_ATTRIBUTE,
     SCHEDULER_EXITED_EVENT,
     SCHEDULER_QUEUED_SPAN,
@@ -18,7 +19,6 @@ from scaler.utility.semantic_conventions import (
     TASK_ID_ATTRIBUTE,
     TASK_STATE_ATTRIBUTE,
 )
-from scaler.utility.telemetry import extract_trace_context, trace_context_field
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,9 @@ class TaskStateManager:
         self._task_id_to_record: Dict[TaskID, _TaskRecord] = dict()
         self._statistics: Dict[TaskState, int] = {state: 0 for state in self.TASK_STATES}
 
-    def add_state_machine(self, task_id: TaskID, trace_context: TraceContext, function_name: str) -> TaskStateMachine:
+    def add_state_machine(
+        self, task_id: TaskID, trace_context: OtelTraceContext, function_name: str
+    ) -> TaskStateMachine:
         """Create new task state machine, the machine starts in the inactive state.
 
         The task span lives as long as the machine, as a child of the client's span in `trace_context`.
@@ -111,7 +113,7 @@ class TaskStateManager:
         record = self._task_id_to_record.get(task_id)
         return Context() if record is None else record.context
 
-    def trace_context_field(self, task_id: TaskID) -> Dict[str, TraceContext]:
+    def trace_context_field(self, task_id: TaskID) -> Dict[str, OtelTraceContext]:
         """The `traceContext` field a worker receives with the task, so its spans nest under the task span."""
         record = self._task_id_to_record.get(task_id)
         return {} if record is None else trace_context_field(record.context)
