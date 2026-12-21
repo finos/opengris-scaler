@@ -5,16 +5,18 @@
 #include <functional>
 #include <utility>
 
+#include "scaler/wrapper/uv/error.h"
 #include "scaler/ymq/buffered_bytes.h"
 #include "scaler/ymq/configuration.h"
 
 namespace scaler {
 namespace ymq {
 
-BinderSocket::BinderSocket(IOContext& context, Identity identity) noexcept
+BinderSocket::BinderSocket(
+    IOContext& context, Identity identity, std::chrono::milliseconds abortedIdentityGracePeriod) noexcept
 {
     internal::EventLoopThread& thread = context.nextThread();
-    _state                            = std::make_shared<State>(thread, std::move(identity));
+    _state = std::make_shared<State>(thread, std::move(identity), abortedIdentityGracePeriod);
 }
 
 BinderSocket::~BinderSocket() noexcept
@@ -36,6 +38,7 @@ void BinderSocket::shutdown(ShutdownCallback onShutdownCallback) noexcept
         // Disconnect all connections
         state->_connections.clear();
         state->_identityToConnectionID.clear();
+        state->_abortedIdentities.clear();
 
         // Fail all pending receive callbacks
         while (!state->_pendingRecvCallbacks.empty()) {
@@ -195,6 +198,7 @@ void BinderSocket::onRemoteIdentity(
 
     state->_identityToConnectionID[remoteIdentity] = connectionId;
     state->_disconnectedIdentities.erase(remoteIdentity);  // peer is back; allow sends to queue again
+    state->_abortedIdentities.erase(remoteIdentity);       // peer is back; stop waiting for it
 
     // Send any pending messages previously queued for this identity
     auto pendingIt = state->_pendingSendMessages.find(remoteIdentity);
@@ -224,32 +228,61 @@ void BinderSocket::onRemoteDisconnect(
     state->_identityToConnectionID.erase(remoteIdentity);
 
     // For an aborted disconnect we expect the remote to reconnect, so keep _pendingSendMessages
-    // intact - onRemoteIdentity will drain them onto the new MessageConnection. Only graceful
-    // (Disconnected) disconnects are terminal.
+    // intact - onRemoteIdentity will drain them onto the new MessageConnection. A peer that died
+    // never reconnects, so it is treated as gone once _abortedIdentityGracePeriod passes.
     if (reason != internal::MessageConnection::DisconnectReason::Disconnected) {
+        auto timer = UV_EXIT_ON_ERROR(scaler::wrapper::uv::Timer::init(state->_thread.loop()));
+        UV_EXIT_ON_ERROR(timer.start(
+            state->_abortedIdentityGracePeriod,
+            std::nullopt,
+            std::bind_front(
+                &BinderSocket::onAbortedIdentityGracePeriodEnd, std::weak_ptr<State>(state), remoteIdentity)));
+        state->_abortedIdentities.insert_or_assign(remoteIdentity, std::move(timer));
         return;
     }
 
+    markIdentityDisconnected(*state, remoteIdentity);
+}
+
+void BinderSocket::onAbortedIdentityGracePeriodEnd(std::weak_ptr<State> weakState, Identity remoteIdentity) noexcept
+{
+    // A weak reference, as the State owns the timer.
+    std::shared_ptr<State> state = weakState.lock();
+    if (state == nullptr) {
+        return;
+    }
+
+    // Closes this timer: libuv frees this callback only in uv_close()'s callback, after this call returns.
+    state->_abortedIdentities.erase(remoteIdentity);
+
+    markIdentityDisconnected(*state, remoteIdentity);
+}
+
+void BinderSocket::markIdentityDisconnected(State& state, const Identity& remoteIdentity) noexcept
+{
     // Remember the identity so any sendMessage call that lands *after* this disconnect (because
     // Python is just catching up on messages libuv already buffered) fails fast instead of
     // queueing forever in _pendingSendMessages and hanging the asyncio loop. The set is
     // bounded by a TTL purge driven from here (insert-time) so it cannot grow without bound
     // even under workloads that churn many short-lived peers (e.g. nested-task clients).
     const auto now = std::chrono::steady_clock::now();
-    purgeExpiredDisconnectedIdentities(*state, now);
-    state->_disconnectedIdentities[remoteIdentity] = now;
-    state->_disconnectedIdentityInsertions.emplace_back(now, remoteIdentity);
+    purgeExpiredDisconnectedIdentities(state, now);
+    state._disconnectedIdentities[remoteIdentity] = now;
+    state._disconnectedIdentityInsertions.emplace_back(now, remoteIdentity);
 
-    // Drain any sends already queued for this identity (rare: covers the case where Python
-    // raced ahead of the disconnect).
-    auto pendingIt = state->_pendingSendMessages.find(remoteIdentity);
-    if (pendingIt != state->_pendingSendMessages.end()) {
-        for (auto& pending: pendingIt->second) {
-            pending.onMessageSent(
-                std::unexpected {Error {Error::ErrorCode::ConnectorSocketClosedByRemoteEnd}},
-                std::move(pending.messagePayload));
-        }
-        state->_pendingSendMessages.erase(pendingIt);
+    // Drain any sends already queued for this identity (Python raced ahead of a graceful
+    // disconnect, or the peer of an aborted connection never came back).
+    auto pendingIt = state._pendingSendMessages.find(remoteIdentity);
+    if (pendingIt == state._pendingSendMessages.end()) {
+        return;
+    }
+
+    std::vector<PendingSendMessage> pendingMessages = std::move(pendingIt->second);
+    state._pendingSendMessages.erase(pendingIt);
+    for (auto& pending: pendingMessages) {
+        pending.onMessageSent(
+            std::unexpected {Error {Error::ErrorCode::ConnectorSocketClosedByRemoteEnd}},
+            std::move(pending.messagePayload));
     }
 }
 
