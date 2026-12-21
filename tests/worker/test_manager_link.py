@@ -35,6 +35,9 @@ from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.worker.worker import Worker
 from tests.utility.utility import logging_test_name
 
+if sys.platform == "win32":
+    import _winapi
+
 UNIT_ID = "unit-under-test"
 TIMEOUT_SECONDS = 60
 POLL_INTERVAL_SECONDS = 0.01
@@ -88,15 +91,20 @@ def _live_children(pid: int) -> List[psutil.Process]:
 
 
 def _is_live(process: psutil.Process) -> bool:
-    try:
-        if process.status() == psutil.STATUS_ZOMBIE:  # before wait(), which would reap a child of this process
+    if sys.platform == "win32":  # psutil takes a process for running while Windows lists it, a moment past its exit
+        try:
+            handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, process.pid)
+        except OSError:  # Windows no longer lists it
             return False
-        process.wait(timeout=0)  # returns once exited: Windows can list an exited process, and status() has no zombie
-    except psutil.TimeoutExpired:
-        return True
+        try:
+            return _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT
+        finally:
+            _winapi.CloseHandle(handle)
+
+    try:
+        return process.status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
-        pass
-    return False
+        return False
 
 
 def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
@@ -186,6 +194,14 @@ class TestLiveChildren(unittest.TestCase):
         self.addCleanup(child.communicate, b"\n")
 
         self.assertIn(child.pid, [process.pid for process in _live_children(os.getpid())])
+
+    def test_an_exited_child_is_not_live(self) -> None:
+        """A child stops counting as live the moment it exits, though Windows can list it a moment longer."""
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        process = psutil.Process(child.pid)
+        child.communicate(b"\n")
+
+        self.assertFalse(_is_live(process))
 
     @unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
     def test_an_exited_child_still_listed_is_not_live(self) -> None:
