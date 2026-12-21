@@ -14,7 +14,7 @@ from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvision
 from scaler.worker_manager.proxy.oci.worker import create_oci_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
-from scaler.worker_manager.unit_controller import UnitController
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ class OCIJobWorkerManager:
             name="worker_manager_oci_job",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            create_fleet_controller=lambda children_address: UnitController(
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
                 OCIJobWorkerProvisioner(config, max_units, children_address),
                 config.worker_config.per_worker_capabilities.capabilities,
                 config.worker_manager_config,

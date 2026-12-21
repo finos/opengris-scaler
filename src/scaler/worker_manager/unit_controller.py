@@ -21,9 +21,9 @@ from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
 from scaler.utility.cooldown import Cooldown
 from scaler.worker_manager.desired_concurrency import extract_desired_count
 from scaler.worker_manager.mixins import (
-    FleetController,
-    FleetStatus,
     HelloAnswer,
+    UnitController,
+    UnitControllerStatus,
     UnitHandle,
     UnitLiveness,
     UnitProvisioner,
@@ -54,7 +54,7 @@ class Unit:
     last_heartbeat: Optional[float] = None  # time.monotonic(); None until the first heartbeat
 
 
-class UnitController(FleetController):
+class ProvisionerUnitController(UnitController):
     """The only owner of the fleet of a worker manager: creates, supervises, drains, and destroys its units.
 
     Every unit has the capabilities and the size of the provisioner's.
@@ -211,14 +211,14 @@ class UnitController(FleetController):
         ]
 
     @override
-    def get_status(self) -> FleetStatus:
+    def get_status(self) -> UnitControllerStatus:
         max_units = self._provisioner.max_units()
         max_task_concurrency = (
             NO_LIMIT if max_units == NO_LIMIT else max_units * self._provisioner.task_concurrency_per_unit()
         )
 
         active = self._units_in(UnitState.active)
-        return FleetStatus(
+        return UnitControllerStatus(
             max_task_concurrency=max_task_concurrency,
             capabilities=self._capabilities,
             active_task_concurrency=sum(unit.active_task_concurrency for unit in active),

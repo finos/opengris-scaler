@@ -16,7 +16,7 @@ class HelloAnswer(enum.Enum):
 
 
 @dataclasses.dataclass(frozen=True)
-class FleetStatus:
+class UnitControllerStatus:
     """What a worker manager reports to its parent in each heartbeat."""
 
     max_task_concurrency: int  # NO_LIMIT = unlimited
@@ -26,7 +26,7 @@ class FleetStatus:
     units: UnitCounts
 
 
-class FleetController(Looper, Reporter):
+class UnitController(Looper, Reporter):
     """The units of a worker manager: the runner passes it every message about them, and asks it what each unit does.
 
     It sends no message itself: the runner answers each unit heartbeat from the state the controller keeps.
@@ -77,7 +77,7 @@ class FleetController(Looper, Reporter):
         raise NotImplementedError()
 
     @abstractmethod
-    def get_status(self) -> FleetStatus:
+    def get_status(self) -> UnitControllerStatus:
         raise NotImplementedError()
 
     @abstractmethod
