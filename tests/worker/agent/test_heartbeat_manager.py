@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 from typing_extensions import override
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import WorkerHeartbeat, WorkerHeartbeatEcho
 from scaler.utility.identifiers import WorkerManagerID
@@ -21,7 +22,7 @@ class TestVanillaHeartbeatManager(unittest.IsolatedAsyncioTestCase):
         logging_test_name(self)
         self.heartbeat_manager = VanillaHeartbeatManager(
             object_storage_address=AddressConfig.from_string("tcp://127.0.0.1:2346"),
-            capabilities={},
+            capabilities=WorkerCapabilities.from_set({"gpu", "cpu"}),
             task_queue_size=10,
             worker_manager_id=WorkerManagerID(b"test_manager"),
         )
@@ -41,6 +42,11 @@ class TestVanillaHeartbeatManager(unittest.IsolatedAsyncioTestCase):
             MagicMock(spec=TimeoutManager),
             self.processor_manager,
         )
+
+    async def test_heartbeat_sends_sorted_capabilities(self) -> None:
+        await self.heartbeat_manager.routine()
+        heartbeat = self.connector_external.send.call_args[0][0]
+        self.assertEqual(list(heartbeat.capabilities), ["cpu", "gpu"])
 
     async def test_the_manager_gets_a_heartbeat_while_the_scheduler_has_not_echoed(self) -> None:
         """The manager judges liveness by these heartbeats, so a silent scheduler must not silence them."""

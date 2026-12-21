@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import ProcessorStatus, WorkerHeartbeat
 from scaler.utility.identifiers import WorkerManagerID
@@ -19,7 +20,7 @@ def _make_heartbeat_manager() -> HeartbeatManager:
     provider.get_processor_statuses.return_value = list[ProcessorStatus]()
     return HeartbeatManager(
         object_storage_address=None,
-        capabilities={},
+        capabilities=WorkerCapabilities.from_set({"gpu", "cpu"}),
         task_queue_size=10,
         worker_manager_id=WorkerManagerID(b"test_manager"),
         processor_status_provider=provider,
@@ -57,6 +58,7 @@ class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
         sent: WorkerHeartbeat = self.connector_external.send.call_args[0][0]
         self.assertIsInstance(sent, WorkerHeartbeat)
         self.assertFalse(sent.taskLock)
+        self.assertEqual(list(sent.capabilities), ["cpu", "gpu"])
 
     async def test_task_lock_true_when_semaphore_locked(self) -> None:
         self.task_manager.can_accept_task.return_value = False

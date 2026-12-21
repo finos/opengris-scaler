@@ -4,7 +4,6 @@ from typing import Dict, List, Optional
 from typing_extensions import override
 
 from scaler.protocol.capnp import Task, WorkerHeartbeat, WorkerManagerCommand
-from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import WorkerManagerInfo
@@ -27,7 +26,7 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
         manager_id: WorkerManagerID,
         managed: List[WorkerID],
         max_task_concurrency: int = 10,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[set[str]] = None,
     ) -> WorkerManagerCommand:
         info = _create_worker_manager_info(manager_id, max_task_concurrency, capabilities, worker_count=len(managed))
         commands = self.policy.get_scaling_commands(
@@ -53,34 +52,34 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
         """A single capset with one task targets one worker for that capset."""
         task_id = TaskID.generate_task_id()
         command = self._commands(
-            {task_id: _create_mock_task(task_id, {"gpu": 1})}, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu": -1}
+            {task_id: _create_mock_task(task_id, {"gpu"})}, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu"}
         )
 
         requests = list(command.setDesiredTaskConcurrencyRequests)
         self.assertEqual(len(requests), 1)
-        self.assertEqual(capabilities_to_dict(requests[0].capabilities), {"gpu": 1})
+        self.assertEqual(list(requests[0].capabilities), ["gpu"])
         self.assertEqual(requests[0].taskConcurrency, 1)
 
     def test_two_capsets_get_separate_requests(self) -> None:
         """Two capsets with tasks each: declarative has one request per capset."""
         gpu_id = TaskID.generate_task_id()
         tpu_id = TaskID.generate_task_id()
-        tasks = {gpu_id: _create_mock_task(gpu_id, {"gpu": 1}), tpu_id: _create_mock_task(tpu_id, {"tpu": 1})}
-        command = self._commands(tasks, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu": -1, "tpu": -1})
+        tasks = {gpu_id: _create_mock_task(gpu_id, {"gpu"}), tpu_id: _create_mock_task(tpu_id, {"tpu"})}
+        command = self._commands(tasks, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu", "tpu"})
 
         requests = list(command.setDesiredTaskConcurrencyRequests)
-        caps_in_requests = {frozenset(capabilities_to_dict(r.capabilities).keys()) for r in requests}
-        self.assertEqual(len(requests), 2)
-        self.assertIn(frozenset({"gpu"}), caps_in_requests)
-        self.assertIn(frozenset({"tpu"}), caps_in_requests)
+        self.assertCountEqual(
+            [(frozenset(r.capabilities), r.taskConcurrency) for r in requests],
+            [(frozenset({"gpu"}), 1), (frozenset({"tpu"}), 1)],
+        )
 
     def test_high_task_count_scales_per_capset(self) -> None:
         """Many tasks for one capset: desired = ceil(task_count / upper_task_ratio)."""
         tasks = {}
         for _ in range(20):
             tid = TaskID.generate_task_id()
-            tasks[tid] = _create_mock_task(tid, {"gpu": 1})
-        command = self._commands(tasks, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu": -1})
+            tasks[tid] = _create_mock_task(tid, {"gpu"})
+        command = self._commands(tasks, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu"})
 
         requests = list(command.setDesiredTaskConcurrencyRequests)
         self.assertEqual(len(requests), 1)
@@ -92,10 +91,8 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
         tasks = {}
         for _ in range(50):
             tid = TaskID.generate_task_id()
-            tasks[tid] = _create_mock_task(tid, {"gpu": 1})
-        command = self._commands(
-            tasks, {}, WorkerManagerID(b"mgr"), [], max_task_concurrency=3, capabilities={"gpu": -1}
-        )
+            tasks[tid] = _create_mock_task(tid, {"gpu"})
+        command = self._commands(tasks, {}, WorkerManagerID(b"mgr"), [], max_task_concurrency=3, capabilities={"gpu"})
 
         requests = list(command.setDesiredTaskConcurrencyRequests)
         self.assertEqual(requests[0].taskConcurrency, 3)
@@ -105,17 +102,11 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
         # 1 gpu task; tpu capset has no tasks even if the manager advertises tpu.
         task_id = TaskID.generate_task_id()
         command = self._commands(
-            {task_id: _create_mock_task(task_id, {"gpu": 1})},
-            {},
-            WorkerManagerID(b"mgr"),
-            [],
-            capabilities={"gpu": -1, "tpu": -1},
+            {task_id: _create_mock_task(task_id, {"gpu"})}, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu", "tpu"}
         )
 
         requests = list(command.setDesiredTaskConcurrencyRequests)
-        capsets = [set(capabilities_to_dict(r.capabilities).keys()) for r in requests]
-        self.assertIn({"gpu"}, capsets)
-        self.assertNotIn({"tpu"}, capsets)
+        self.assertEqual([list(r.capabilities) for r in requests], [["gpu"]])
 
     def test_starts_worker_request_when_no_capable_workers_yet(self) -> None:
         """A task requiring a capability that no manager-side worker yet provides
@@ -124,12 +115,12 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
         # Manager advertises gpu so the request is serviceable; no managed workers yet.
 
         command = self._commands(
-            {task_id: _create_mock_task(task_id, {"gpu": 1})}, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu": -1}
+            {task_id: _create_mock_task(task_id, {"gpu"})}, {}, WorkerManagerID(b"mgr"), [], capabilities={"gpu"}
         )
 
         requests = list(command.setDesiredTaskConcurrencyRequests)
         self.assertEqual(len(requests), 1)
-        self.assertEqual(set(capabilities_to_dict(requests[0].capabilities).keys()), {"gpu"})
+        self.assertEqual(list(requests[0].capabilities), ["gpu"])
         self.assertEqual(requests[0].taskConcurrency, 1)
 
 
@@ -147,7 +138,7 @@ class TestCapabilityDeclarativeEquivalents(unittest.TestCase):
         is told to drain (via extract_desired_count returning 0 for the empty list)."""
         managed = [WorkerID(f"w{i}".encode()) for i in range(3)]
         manager_id = WorkerManagerID(b"mgr")
-        info = _create_worker_manager_info(manager_id, capabilities={"gpu": -1}, worker_count=len(managed))
+        info = _create_worker_manager_info(manager_id, capabilities={"gpu"}, worker_count=len(managed))
 
         commands = self.policy.get_scaling_commands(
             worker_manager_id=manager_id, cluster_state=build_cluster_state({}, {}, {manager_id: info})
@@ -159,7 +150,7 @@ class TestCapabilityDeclarativeEquivalents(unittest.TestCase):
         self.assertEqual(list(commands[0].setDesiredTaskConcurrencyRequests), [])
 
 
-def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
+def _create_mock_task(task_id: TaskID, capabilities: set[str]) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,
@@ -167,19 +158,19 @@ def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities=capabilities,
+        capabilities=list(capabilities),
     )
 
 
 def _create_worker_manager_info(
     worker_manager_id: WorkerManagerID,
     max_task_concurrency: int = 10,
-    capabilities: Optional[Dict[str, int]] = None,
+    capabilities: Optional[set[str]] = None,
     worker_count: int = 0,
 ) -> WorkerManagerInfo:
     return WorkerManagerInfo(
         manager_id=worker_manager_id,
         max_task_concurrency=max_task_concurrency,
         worker_count=worker_count,
-        capabilities=capabilities or {},
+        capabilities=frozenset(capabilities or ()),
     )

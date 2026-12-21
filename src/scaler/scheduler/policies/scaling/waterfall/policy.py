@@ -1,6 +1,6 @@
 import logging
 from math import ceil
-from typing import Dict, FrozenSet, List, Mapping, Tuple
+from typing import Dict, FrozenSet, List, Tuple
 
 from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
@@ -45,7 +45,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
 
     def _compute_desired_per_capset(
         self, current_rule: WaterfallRule, cluster_state: ClusterState
-    ) -> List[Tuple[Mapping[str, int], int]]:
+    ) -> List[Tuple[FrozenSet[str], int]]:
         """Compute desired worker count per capability set for this manager only.
 
         Generic (empty-cap) tasks fill higher-priority managers first; this manager's share is
@@ -54,17 +54,17 @@ class WaterfallScalingPolicy(ScalingPolicy):
         Capability-specific requests are emitted only for capsets this manager owns: the
         highest-priority manager whose advertised capabilities are a superset of the capset.
         """
-        result: List[Tuple[Mapping[str, int], int]] = []
+        result: List[Tuple[FrozenSet[str], int]] = []
 
         generic_desired = self._allocate_generic_desired(current_rule, cluster_state)
-        result.append(({}, generic_desired))
+        result.append((frozenset(), generic_desired))
 
         for capset in cluster_state.n_tasks_by_capset:
             if not capset:
                 continue  # the generic capset is allocated above
             cap_desired = self._allocate_capset_desired(current_rule, capset, cluster_state)
             if cap_desired > 0:
-                result.append((cluster_state.capset_representatives[capset], cap_desired))
+                result.append((capset, cap_desired))
 
         return result
 
@@ -97,17 +97,16 @@ class WaterfallScalingPolicy(ScalingPolicy):
         return tiers
 
     def _allocate_capset_desired(
-        self, current_rule: WaterfallRule, required_keys: FrozenSet[str], cluster_state: ClusterState
+        self, current_rule: WaterfallRule, capset: FrozenSet[str], cluster_state: ClusterState
     ) -> int:
         """Allocate this manager's share of the target for one capability set."""
-        task_count = cluster_state.n_tasks_by_capset.get(required_keys, 0)
+        task_count = cluster_state.n_tasks_by_capset.get(capset, 0)
         remaining = target_worker_count(task_count)
         for rule in self._rules:
             info = cluster_state.managers.get(rule.worker_manager_id)
             if info is None:
                 continue
-            manager_capabilities = frozenset(info.capabilities.keys())
-            if not required_keys <= manager_capabilities:
+            if not capset <= info.capabilities:
                 continue
 
             cap = self._effective_capacity(rule, info)

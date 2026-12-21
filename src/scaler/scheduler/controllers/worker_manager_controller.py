@@ -1,8 +1,7 @@
 import dataclasses
 import logging
 import time
-from types import MappingProxyType
-from typing import Dict, List, Mapping
+from typing import Dict, FrozenSet, List, Mapping
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
@@ -16,7 +15,6 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeatEcho,
     WorkerState,
 )
-from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import TaskController, WorkerController
 from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_manager_status
@@ -37,7 +35,7 @@ class _WorkerManagerHolder:
     manager_id: WorkerManagerID
     source: bytes  # network identity (ZMQ/YMQ socket address)
     last_seen_at: float  # time.monotonic() of last heartbeat
-    capabilities: Dict[str, int]
+    capabilities: FrozenSet[str]
     max_task_concurrency: int  # NO_LIMIT = unlimited
     units: UnitCounts
 
@@ -79,7 +77,7 @@ class WorkerManagerController(Looper, Reporter):
             del self._source_to_manager[source]
             logger.info(f"{previous_holder.manager_id!r} replaced by {manager_id!r} from source {source!r}")
 
-        capabilities = capabilities_to_dict(heartbeat.capabilities)
+        capabilities = frozenset(heartbeat.capabilities)
 
         if holder is None:
             holder = _WorkerManagerHolder(
@@ -142,7 +140,7 @@ class WorkerManagerController(Looper, Reporter):
         now = time.monotonic()
         details = []
         for manager_id, holder in self._managers.items():
-            caps_str = " ".join(sorted(holder.capabilities.keys())) if holder.capabilities else ""
+            caps_str = " ".join(sorted(holder.capabilities))
             details.append(
                 {
                     "worker_manager_id": manager_id,
@@ -169,7 +167,7 @@ class WorkerManagerController(Looper, Reporter):
     def _build_worker_manager_infos(
         self, workers: Mapping[WorkerID, WorkerHeartbeat]
     ) -> Dict[WorkerManagerID, WorkerManagerInfo]:
-        """Build frozen manager summaries with read-only views of the holders' shared capability dictionaries."""
+        """Build frozen manager summaries."""
         return {
             manager_id: WorkerManagerInfo(
                 manager_id=manager_id,
@@ -179,7 +177,7 @@ class WorkerManagerController(Looper, Reporter):
                     for worker_id in self._worker_controller.get_workers_by_manager_id(manager_id)
                     if workers[worker_id].state != WorkerState.draining
                 ),
-                capabilities=MappingProxyType(holder.capabilities),
+                capabilities=holder.capabilities,
             )
             for manager_id, holder in self._managers.items()
         }

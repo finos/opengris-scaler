@@ -19,6 +19,7 @@ from scaler.config.defaults import (
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig, SocketType
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
@@ -106,7 +107,7 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
         address=AddressConfig.from_string(combo.scheduler_address),
         object_storage_address=None,
         preload=None,
-        capabilities={},
+        capabilities=WorkerCapabilities(),
         io_threads=DEFAULT_IO_THREADS,
         task_queue_size=DEFAULT_PER_WORKER_QUEUE_SIZE,
         heartbeat_interval_seconds=1,

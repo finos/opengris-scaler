@@ -141,12 +141,12 @@ class TestClient(unittest.TestCase):
                     self.assertEqual(str(error), "boom")
 
     def test_a_value_that_cannot_be_sent_raises_at_the_call(self) -> None:
-        """A capability or keyword name that the protocol cannot carry raises in the call, and the client goes on."""
+        """Invalid capabilities or keyword names fail at submission and leave the client usable."""
         unsendable = (
-            ({"memory": 4e9}, TypeError),
-            ({"gpu": "1"}, TypeError),
-            ({1: 1}, TypeError),
-            ({"gpu": 2**64}, OverflowError),
+            (dict[str, int](), TypeError),
+            ({"gpu": 1}, TypeError),
+            ("gpu", TypeError),
+            ({"gpu=1"}, ValueError),
         )
         with Client(self.address) as client:
             for capabilities, error in unsendable:
@@ -630,7 +630,7 @@ class TestClientPreload(unittest.TestCase):
                     max_task_concurrency=1,
                 ),
                 worker_config=WorkerConfig(
-                    per_worker_capabilities=WorkerCapabilities({}),
+                    per_worker_capabilities=WorkerCapabilities(),
                     per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                     heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
                     death_timeout_seconds=base_worker_config.death_timeout_seconds,

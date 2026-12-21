@@ -1,5 +1,6 @@
 import dataclasses
-from typing import Dict, List, Self
+import re
+from typing import AbstractSet, List, Self
 
 from scaler.config.mixins import ConfigType
 
@@ -26,41 +27,46 @@ class WorkerNames(ConfigType):
         return len(self.names)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class WorkerCapabilities(ConfigType):
-    """Parses a string of worker capabilities."""
+    """An immutable snapshot of a worker's capability names."""
 
-    capabilities: Dict[str, int] = dataclasses.field(default_factory=dict)
+    capabilities: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.capabilities, frozenset):
+            raise TypeError("Capabilities must be a frozenset of names")
+        self._validate_names(self.capabilities)
+
+    @classmethod
+    def from_set(cls, capabilities: set[str]) -> Self:
+        cls._require_set(capabilities)
+        return cls(frozenset(capabilities))
+
+    @classmethod
+    def validate_capabilities(cls, capabilities: set[str]) -> None:
+        cls._require_set(capabilities)
+        cls._validate_names(capabilities)
+
+    @staticmethod
+    def _require_set(capabilities: set[str]) -> None:
+        if not isinstance(capabilities, set):
+            raise TypeError("Capabilities must be a set of names")
+
+    @staticmethod
+    def _validate_names(capabilities: AbstractSet[str]) -> None:
+        for name in capabilities:
+            if not isinstance(name, str):
+                raise TypeError("Capability names must be strings")
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                raise ValueError(
+                    f"Invalid capability name {name!r}. "
+                    "Use one or more letters, digits, dots, underscores or hyphens only."
+                )
 
     @classmethod
     def from_string(cls, value: str) -> Self:
-        capabilities: Dict[str, int] = {}
-        if not value:
-            return cls(capabilities)
-        for item in value.split(","):
-            name, separator, capability_value = item.partition("=")
-            name = name.strip()
-            if name == "":
-                raise ValueError(f"Invalid capability '{item}': capability name cannot be an empty string.")
-            if separator == "":
-                capabilities[name] = -1
-            else:
-                try:
-                    capabilities[name] = int(capability_value)
-                except ValueError:
-                    raise ValueError(
-                        f"Invalid capability value for '{name}'. Expected an integer, but got '{capability_value}'."
-                    )
-        return cls(capabilities)
+        return cls.from_set({name.strip() for name in value.split(",")}) if value else cls()
 
     def __str__(self) -> str:
-        if not self.capabilities:
-            return "<empty>"
-
-        items = []
-        for name, cap in self.capabilities.items():
-            if cap == -1:
-                items.append(name)
-            else:
-                items.append(f"{name}={cap}")
-        return ",".join(items)
+        return ",".join(sorted(self.capabilities))

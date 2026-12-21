@@ -10,7 +10,7 @@ What the example does:
 
 * Starts a scheduler with capability-aware allocation policy.
 * Adds a worker manager that advertises ``gpu`` capability.
-* Submits one task with ``capabilities={"gpu": 1}`` and another with no capability requirement.
+* Submits one task with ``capabilities={"gpu"}`` and another with no capability requirement.
 
 Why this matters:
 
@@ -20,19 +20,20 @@ Why this matters:
 How tasks and workers are matched:
 
 * The scheduler only looks at capabilities if its allocation policy does, such as ``allocate=capability``. See :doc:`../policy_engine`.
-* Only the names count: a worker with ``gpu=1`` also runs tasks that ask for ``{"gpu": 2}``.
+* A worker must offer every capability the task requires.
 
 .. _client-capabilities:
 
 Client capabilities
 -------------------
 
-Pass ``capabilities`` to ``Client`` to apply them to every task it submits.
-A submission's own ``capabilities``, ``{}`` included, replaces the client's.
+Pass a set of capability names to ``Client`` to apply them to every task it submits.
+Each name must contain one or more letters, digits, dots, underscores or hyphens.
+A submission's own ``capabilities`` overrides the client's set. Pass ``set()`` to require none.
 A client serialized into a task keeps its capabilities.
 
 .. code:: python
 
-    with Client(scheduler_address="tcp://127.0.0.1:2345", capabilities={"gpu": 1}) as client:
+    with Client(scheduler_address="tcp://127.0.0.1:2345", capabilities={"gpu"}) as client:
         client.submit(gpu_task, 16.0)  # requires gpu
-        client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities={})  # requires nothing
+        client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities=set())  # requires nothing

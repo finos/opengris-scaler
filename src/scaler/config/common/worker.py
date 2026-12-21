@@ -12,7 +12,9 @@ class WorkerConfig(ConfigClass):
     per_worker_capabilities: WorkerCapabilities = dataclasses.field(
         default_factory=WorkerCapabilities,
         metadata=dict(
-            short="-pwc", help='a comma-separated list of capabilities provided by the workers (e.g. "linux,cpu=4")'
+            short="-pwc",
+            help='comma-separated worker capability names (e.g. "linux,gpu"). '
+            "Use only letters, digits, dots, underscores or hyphens.",
         ),
     )
     per_worker_task_queue_size: int = dataclasses.field(

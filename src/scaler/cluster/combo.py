@@ -2,7 +2,7 @@ import logging
 import multiprocessing
 import sys
 import warnings
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import psutil
 
@@ -63,7 +63,7 @@ class SchedulerClusterCombo:
         scheduler_address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
-        per_worker_capabilities: Optional[Dict[str, int]] = None,
+        per_worker_capabilities: Optional[set[str]] = None,
         worker_io_threads: int = DEFAULT_IO_THREADS,
         scheduler_io_threads: int = DEFAULT_IO_THREADS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
@@ -95,6 +95,11 @@ class SchedulerClusterCombo:
             )
             scheduler_address = address
 
+        worker_capabilities = (
+            WorkerCapabilities()
+            if per_worker_capabilities is None
+            else WorkerCapabilities.from_set(per_worker_capabilities)
+        )
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
 
@@ -181,7 +186,7 @@ class SchedulerClusterCombo:
                         drain_timeout_seconds=drain_timeout_seconds,
                     ),
                     worker_config=WorkerConfig(
-                        per_worker_capabilities=WorkerCapabilities(per_worker_capabilities or {}),
+                        per_worker_capabilities=worker_capabilities,
                         per_worker_task_queue_size=per_worker_task_queue_size,
                         heartbeat_interval_seconds=heartbeat_interval_seconds,
                         death_timeout_seconds=death_timeout_seconds,

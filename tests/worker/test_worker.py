@@ -16,6 +16,7 @@ from unittest import mock
 
 import scaler.worker.worker as worker_module
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.io import ymq
 from scaler.io.ymq import (
     ConnectionLostError,
@@ -80,7 +81,7 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             address=AddressConfig.from_string("tcp://127.0.0.1:2345"),
             object_storage_address=None,
             preload=None,
-            capabilities={},
+            capabilities=WorkerCapabilities(),
             io_threads=1,
             task_queue_size=10,
             heartbeat_interval_seconds=1,

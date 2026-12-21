@@ -40,7 +40,7 @@ def main() -> None:
                 max_task_concurrency=1,
             ),
             worker_config=WorkerConfig(
-                per_worker_capabilities=WorkerCapabilities({"gpu": -1}),
+                per_worker_capabilities=WorkerCapabilities.from_set({"gpu"}),
                 per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                 heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
                 death_timeout_seconds=base_worker_config.death_timeout_seconds,
@@ -61,8 +61,8 @@ def main() -> None:
     gpu_manager_process.start()
 
     with Client(scheduler_address=cluster.scheduler_address) as client:
-        gpu_future = client.submit_verbose(gpu_task, args=(16.0,), kwargs={}, capabilities={"gpu": 1})
-        cpu_future = client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities={})
+        gpu_future = client.submit_verbose(gpu_task, args=(16.0,), kwargs={}, capabilities={"gpu"})
+        cpu_future = client.submit_verbose(cpu_task, args=(16.0,), kwargs={}, capabilities=set())
         gpu_future.result()
         cpu_future.result()
 

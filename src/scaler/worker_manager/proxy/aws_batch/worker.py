@@ -6,9 +6,10 @@ Creates a WorkerProcess configured to submit tasks to AWS Batch for execution.
 
 import uuid
 from functools import partial
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.aws_batch.execution_backend import AWSBatchExecutionBackend
 from scaler.worker_manager.proxy.aws_batch.processor_status import AWSBatchProcessorStatusProvider
@@ -27,7 +28,7 @@ def create_aws_batch_worker(
     unit_id: str,
     name: Optional[str] = None,
     s3_prefix: str = "scaler-tasks",
-    capabilities: Optional[Dict[str, int]] = None,
+    capabilities: WorkerCapabilities = WorkerCapabilities(),
     base_concurrency: int = 100,
     heartbeat_interval_seconds: int = 1,
     death_timeout_seconds: int = 30,
@@ -40,7 +41,7 @@ def create_aws_batch_worker(
         name=name or f"AWS|{uuid.uuid4().hex}",
         address=address,
         object_storage_address=object_storage_address,
-        capabilities=capabilities or {},
+        capabilities=capabilities,
         base_concurrency=base_concurrency,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
         death_timeout_seconds=death_timeout_seconds,

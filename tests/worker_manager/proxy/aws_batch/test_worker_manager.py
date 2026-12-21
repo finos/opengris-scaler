@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.worker_manager.proxy.aws_batch.worker_manager import AWSBatchWorkerManager, AWSBatchWorkerProvisioner
 
 
@@ -19,15 +20,23 @@ class TestAWSBatchWorkerProvisioner(unittest.TestCase):
         self.assertEqual(provisioner.max_units(), -1)
 
 
-class TestAWSBatchWorkerManagerMaxTaskConcurrency(unittest.TestCase):
+class TestAWSBatchWorkerManagerMaxTaskConcurrency(unittest.IsolatedAsyncioTestCase):
     def _run(self, max_task_concurrency: int) -> MagicMock:
         config = MagicMock()
         config.max_concurrent_jobs = 100
-        config.worker_config.per_worker_capabilities.capabilities = dict[str, int]()
+        config.worker_config.per_worker_capabilities = WorkerCapabilities.from_set({"gpu"})
         config.worker_manager_config.max_task_concurrency = max_task_concurrency
         with patch("scaler.worker_manager.proxy.aws_batch.worker_manager.WorkerManagerRunner") as runner:
             AWSBatchWorkerManager(config).run()
         return runner
+
+    async def test_runner_and_worker_process_share_capabilities(self) -> None:
+        runner = self._run(max_task_concurrency=100)
+        capabilities = runner.call_args.kwargs["capabilities"]
+        self.assertEqual(capabilities, WorkerCapabilities.from_set({"gpu"}))
+        with patch("scaler.worker_manager.proxy.aws_batch.worker.WorkerProcess") as process:
+            await _provisioner(runner).create_unit("unit-1")
+        self.assertIs(process.call_args.kwargs["capabilities"], capabilities)
 
     def test_max_task_concurrency_caps_units(self) -> None:
         """max_task_concurrency=250 with 100 jobs per unit caps the manager at ceil(250 / 100) = 3 units."""

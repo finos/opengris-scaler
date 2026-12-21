@@ -11,7 +11,7 @@ class WorkerManagerInfo:
     manager_id: WorkerManagerID
     max_task_concurrency: int  # NO_LIMIT = unlimited
     worker_count: int
-    capabilities: Mapping[str, int]
+    capabilities: FrozenSet[str]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -22,5 +22,4 @@ class ClusterState:
     n_workers: int
     n_draining_workers: int
     n_tasks_by_capset: Mapping[FrozenSet[str], int] = dataclasses.field(default_factory=dict)
-    capset_representatives: Mapping[FrozenSet[str], Mapping[str, int]] = dataclasses.field(default_factory=dict)
     managers: Mapping[WorkerManagerID, WorkerManagerInfo] = dataclasses.field(default_factory=dict)

@@ -1,9 +1,9 @@
 import unittest
 from typing import Any
 
-from scaler.protocol.capnp import ScalingManagerStatus, StateTask, StateWorker, TaskCapability, TaskState, WorkerState
-from scaler.protocol.helpers import capabilities_to_dict
+from scaler.protocol.capnp import ScalingManagerStatus, StateTask, StateWorker, TaskState, WorkerState
 from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_manager_status
+from scaler.ui.app import _display_capabilities
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 
 
@@ -82,29 +82,24 @@ class TestEnumNameCamelCase(unittest.TestCase):
             self.assertEqual(sw.state.name, expected_str)
 
 
-class TestCapabilitiesToDict(unittest.TestCase):
-    """capabilities_to_dict must handle Cap'n Proto list-of-struct capabilities after round-trip."""
-
+class TestCapabilityDisplay(unittest.TestCase):
     def test_state_task_capabilities(self) -> None:
-        caps = [TaskCapability(name="gpu", value=2), TaskCapability(name="cpu", value=8)]
+        caps = ["gpu", "cpu", "gpu"]
         st = _roundtrip_state_task(
             state=TaskState.running, taskId=b"t1", functionName=b"fn", worker=b"w1", capabilities=caps
         )
-        result = capabilities_to_dict(st.capabilities)
-        self.assertEqual(result, {"gpu": 2, "cpu": 8})
+        self.assertEqual(_display_capabilities(set(st.capabilities)), "cpu gpu")
 
     def test_state_worker_capabilities(self) -> None:
-        caps = [TaskCapability(name="gpu", value=4)]
+        caps = ["gpu"]
         sw = _roundtrip_state_worker(state=WorkerState.active, workerId=b"w1", capabilities=caps)
-        result = capabilities_to_dict(sw.capabilities)
-        self.assertEqual(result, {"gpu": 4})
+        self.assertEqual(_display_capabilities(set(sw.capabilities)), "gpu")
 
     def test_empty_capabilities(self) -> None:
         st = _roundtrip_state_task(
             state=TaskState.running, taskId=b"t1", functionName=b"fn", worker=b"w1", capabilities=[]
         )
-        result = capabilities_to_dict(st.capabilities)
-        self.assertEqual(result, {})
+        self.assertEqual(_display_capabilities(set(st.capabilities)), "<no capabilities>")
 
 
 class TestScalingManagerStatusRoundTrip(unittest.TestCase):

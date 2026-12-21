@@ -4,13 +4,14 @@ import multiprocessing
 import signal
 import sys
 from collections import deque
-from typing import Callable, Deque, Dict, Optional
+from typing import Callable, Deque, Optional
 
 from typing_extensions import override
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.worker import WorkerCapabilities
 from scaler.io import ymq
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector, ConnectorRemoteType, NetworkBackend
 from scaler.io.network_backends import get_network_backend_from_env
@@ -50,7 +51,7 @@ class WorkerProcess(_SpawnProcess):
         name: str,
         address: AddressConfig,
         object_storage_address: Optional[AddressConfig],
-        capabilities: Dict[str, int],
+        capabilities: WorkerCapabilities,
         base_concurrency: int,
         heartbeat_interval_seconds: int,
         death_timeout_seconds: int,
