@@ -37,6 +37,8 @@ SecureSocket::~SecureSocket() noexcept
         return;
     }
 
+    // As closeReset(): libuv calls no read callback for a closing stream, and its owner may be resetting itself.
+    readStop();
     failWithError(_state, uv::Error {UV_ECANCELED});
 }
 
