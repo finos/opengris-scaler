@@ -2,12 +2,12 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.worker_manager.native.worker_manager import NativeWorkerProvisioner
 
 
 def _make_provisioner(
-    max_task_concurrency: int = -1, capabilities: WorkerCapabilities = WorkerCapabilities()
+    max_task_concurrency: int = -1, capabilities: CapabilitiesConfig = CapabilitiesConfig()
 ) -> NativeWorkerProvisioner:
     config = MagicMock()
     config.worker_config.per_worker_capabilities = capabilities
@@ -24,7 +24,7 @@ class TestNativeWorkerProvisioner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provisioner.max_units(), 4)
 
     async def test_create_unit_names_the_worker_after_the_unit(self) -> None:
-        capabilities = WorkerCapabilities.from_set({"gpu"})
+        capabilities = CapabilitiesConfig.from_set({"gpu"})
         provisioner = _make_provisioner(capabilities=capabilities)
         with patch("scaler.worker_manager.native.worker_manager.Worker") as worker_class:
             handle = await provisioner.create_unit("unit-1")

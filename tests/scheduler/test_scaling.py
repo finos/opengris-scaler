@@ -32,7 +32,7 @@ from scaler.config.defaults import (
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.protocol.capnp import (
     Resource,
     ScalingManagerStatus,
@@ -602,7 +602,7 @@ def _run_native_worker_manager(
                 max_task_concurrency=max_task_concurrency,
             ),
             worker_config=WorkerConfig(
-                per_worker_capabilities=WorkerCapabilities(),
+                per_worker_capabilities=CapabilitiesConfig(),
                 per_worker_task_queue_size=10,
                 heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
                 death_timeout_seconds=DEFAULT_WORKER_DEATH_TIMEOUT,

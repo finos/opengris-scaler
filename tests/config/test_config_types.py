@@ -3,8 +3,9 @@ import pickle
 import unittest
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.config.types.http import HTTPConfig
-from scaler.config.types.worker import WorkerCapabilities, WorkerNames
+from scaler.config.types.worker import WorkerNames
 
 
 class TestConfigTypes(unittest.TestCase):
@@ -66,17 +67,17 @@ class TestConfigTypes(unittest.TestCase):
         wn_empty = WorkerNames.from_string("")
         self.assertEqual(wn_empty.names, [])
 
-    def test_worker_capabilities_round_trip(self) -> None:
-        parsed = WorkerCapabilities.from_string(" linux, GPU_1-v2.0,linux ")
+    def test_capabilities_config_round_trip(self) -> None:
+        parsed = CapabilitiesConfig.from_string(" linux, GPU_1-v2.0,linux ")
         self.assertEqual(parsed.capabilities, {"GPU_1-v2.0", "linux"})
         self.assertEqual(str(parsed), "GPU_1-v2.0,linux")
-        self.assertEqual(WorkerCapabilities.from_string(str(parsed)), parsed)
-        self.assertEqual(str(WorkerCapabilities()), "")
-        self.assertEqual(WorkerCapabilities.from_string("").capabilities, set())
+        self.assertEqual(CapabilitiesConfig.from_string(str(parsed)), parsed)
+        self.assertEqual(str(CapabilitiesConfig()), "")
+        self.assertEqual(CapabilitiesConfig.from_string("").capabilities, set())
 
-    def test_worker_capabilities_are_immutable_across_pickling(self) -> None:
+    def test_capabilities_config_is_immutable_across_pickling(self) -> None:
         names = {"gpu"}
-        config = WorkerCapabilities.from_set(names)
+        config = CapabilitiesConfig.from_set(names)
         names.clear()
         for value in (config, pickle.loads(pickle.dumps(config))):
             self.assertEqual(value.capabilities, {"gpu"})
@@ -84,28 +85,28 @@ class TestConfigTypes(unittest.TestCase):
             with self.assertRaises(dataclasses.FrozenInstanceError):
                 setattr(value, "capabilities", frozenset())
 
-    def test_worker_capabilities_require_a_set_of_strings(self) -> None:
+    def test_capabilities_config_requires_a_set_of_strings(self) -> None:
         empty_mapping: dict[str, int] = {}
         for value in (empty_mapping, {"gpu": 1}, "", "gpu", ["gpu"], frozenset({"gpu"}), {1}):
             with self.subTest(value=value), self.assertRaises(TypeError):
-                WorkerCapabilities.from_set(value)  # type: ignore[arg-type]
+                CapabilitiesConfig.from_set(value)  # type: ignore[arg-type]
 
-    def test_worker_capabilities_constructor_requires_valid_frozen_names(self) -> None:
-        self.assertEqual(WorkerCapabilities(frozenset({"gpu"})), WorkerCapabilities.from_set({"gpu"}))
+    def test_capabilities_config_constructor_requires_valid_frozen_names(self) -> None:
+        self.assertEqual(CapabilitiesConfig(frozenset({"gpu"})), CapabilitiesConfig.from_set({"gpu"}))
         for value in ({"gpu"}, {"gpu": 1}, "gpu", ["gpu"], frozenset({1})):
             with self.subTest(value=value), self.assertRaises(TypeError):
-                WorkerCapabilities(value)  # type: ignore[arg-type]
+                CapabilitiesConfig(value)  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
-            WorkerCapabilities(frozenset({"gpu=1"}))
+            CapabilitiesConfig(frozenset({"gpu=1"}))
 
-    def test_worker_capabilities_reject_invalid_names(self) -> None:
+    def test_capabilities_config_rejects_invalid_names(self) -> None:
         for name in ("", " gpu", "gpu,linux", "gpu=1", "a b", "gπu", "a/b", "gpu\n"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Invalid capability name"):
-                WorkerCapabilities.from_set({name})
+                CapabilitiesConfig.from_set({name})
 
         for text in (" ", ",gpu", "gpu,", "a,,b", "gpu=1", "linux,=", "a b", "gπu"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Invalid capability name"):
-                WorkerCapabilities.from_string(text)
+                CapabilitiesConfig.from_string(text)
 
 
 if __name__ == "__main__":

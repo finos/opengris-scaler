@@ -21,7 +21,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.constants import CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS
 from scaler.config.defaults import DEFAULT_CLIENT_TIMEOUT_SECONDS, DEFAULT_HEARTBEAT_INTERVAL_SECONDS
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import validate_capabilities
 from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
@@ -736,7 +736,7 @@ class Client:
     def __task_capabilities(self, capabilities: Optional[set[str]]) -> list[str]:
         if capabilities is None:
             return sorted(self._capabilities)
-        WorkerCapabilities.validate_capabilities(capabilities)
+        validate_capabilities(capabilities)
         return sorted(capabilities)
 
     def __get_task_flags(self) -> TaskFlags:
@@ -783,7 +783,7 @@ class Client:
     def __resolve_capabilities(capabilities: Optional[set[str]]) -> set[str]:
         """The capabilities of the client's tasks: a client inside a worker given none takes its task's."""
         if capabilities is not None:
-            WorkerCapabilities.validate_capabilities(capabilities)
+            validate_capabilities(capabilities)
             return capabilities.copy()
 
         current_processor = Processor.get_current_processor() if Processor is not None else None

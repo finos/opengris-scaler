@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
 
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import ProcessorStatus, WorkerHeartbeat
 from scaler.utility.identifiers import WorkerManagerID
@@ -20,7 +20,7 @@ def _make_heartbeat_manager() -> HeartbeatManager:
     provider.get_processor_statuses.return_value = list[ProcessorStatus]()
     return HeartbeatManager(
         object_storage_address=None,
-        capabilities=WorkerCapabilities.from_set({"gpu", "cpu"}),
+        capabilities=CapabilitiesConfig.from_set({"gpu", "cpu"}),
         task_queue_size=10,
         worker_manager_id=WorkerManagerID(b"test_manager"),
         processor_status_provider=provider,

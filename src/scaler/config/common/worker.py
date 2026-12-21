@@ -3,14 +3,14 @@ from typing import Optional
 
 from scaler.config import defaults
 from scaler.config.config_class import ConfigClass
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.event_loop import EventLoopType
 
 
 @dataclasses.dataclass
 class WorkerConfig(ConfigClass):
-    per_worker_capabilities: WorkerCapabilities = dataclasses.field(
-        default_factory=WorkerCapabilities,
+    per_worker_capabilities: CapabilitiesConfig = dataclasses.field(
+        default_factory=CapabilitiesConfig,
         metadata=dict(
             short="-pwc",
             help='comma-separated worker capability names (e.g. "linux,gpu"). '

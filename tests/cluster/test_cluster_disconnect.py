@@ -15,7 +15,7 @@ from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.defaults import DEFAULT_LOGGING_PATHS
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.exceptions import DisconnectedError
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -51,7 +51,7 @@ def _build_worker_manager(combo: SchedulerClusterCombo, manager_id: str) -> Nati
                 max_task_concurrency=1,
             ),
             worker_config=WorkerConfig(
-                per_worker_capabilities=WorkerCapabilities(),
+                per_worker_capabilities=CapabilitiesConfig(),
                 per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                 heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
                 death_timeout_seconds=base_worker_config.death_timeout_seconds,

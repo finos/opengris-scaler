@@ -13,7 +13,7 @@ from typing_extensions import override
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
     BaseMessage,
@@ -72,7 +72,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
                 scale_down_cooldown_seconds=60,
             ),
             heartbeat_interval_seconds=5,
-            capabilities=WorkerCapabilities(),
+            capabilities=CapabilitiesConfig(),
             create_provisioner=lambda _children_address: provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
@@ -143,7 +143,7 @@ class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
                 worker_manager_id=WorkerManagerID(b"mgr"),
             ),
             heartbeat_interval_seconds=5,
-            capabilities=WorkerCapabilities(),
+            capabilities=CapabilitiesConfig(),
             create_provisioner=lambda _children_address: self.provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             parent_address=AddressConfig.from_string("tcp://127.0.0.1:3"),
@@ -296,7 +296,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
                 worker_manager_id=WorkerManagerID(b"mgr"),
             ),
             heartbeat_interval_seconds=5,
-            capabilities=WorkerCapabilities.from_set({"linux", "cpu"}),
+            capabilities=CapabilitiesConfig.from_set({"linux", "cpu"}),
             create_provisioner=lambda _children_address: self.provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
@@ -421,7 +421,7 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
                 worker_manager_id=WorkerManagerID(b"mgr"),
             ),
             heartbeat_interval_seconds=5,
-            capabilities=WorkerCapabilities(),
+            capabilities=CapabilitiesConfig(),
             create_provisioner=lambda _children_address: MagicMock(spec=UnitProvisioner),
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             ready_file=self.ready_file,
@@ -488,7 +488,7 @@ class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
             name="test_worker",
             address=MagicMock(),
             object_storage_address=None,
-            capabilities=WorkerCapabilities(),
+            capabilities=CapabilitiesConfig(),
             base_concurrency=1,
             heartbeat_interval_seconds=1,
             death_timeout_seconds=10,

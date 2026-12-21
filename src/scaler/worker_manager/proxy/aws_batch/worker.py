@@ -9,7 +9,7 @@ from functools import partial
 from typing import Optional
 
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.aws_batch.execution_backend import AWSBatchExecutionBackend
 from scaler.worker_manager.proxy.aws_batch.processor_status import AWSBatchProcessorStatusProvider
@@ -28,7 +28,7 @@ def create_aws_batch_worker(
     unit_id: str,
     name: Optional[str] = None,
     s3_prefix: str = "scaler-tasks",
-    capabilities: WorkerCapabilities = WorkerCapabilities(),
+    capabilities: CapabilitiesConfig = CapabilitiesConfig(),
     base_concurrency: int = 100,
     heartbeat_interval_seconds: int = 1,
     death_timeout_seconds: int = 30,

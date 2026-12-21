@@ -2,8 +2,8 @@ from functools import partial
 from typing import Optional
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
-from scaler.config.types.worker import WorkerCapabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.oci.execution_backend import OCIExecutionBackend
 from scaler.worker_manager.proxy.oci.processor_status import OCIProcessorStatusProvider
@@ -28,7 +28,7 @@ def create_oci_worker(
     instance_shape: str = "CI.Standard.E4.Flex",
     instance_ocpus: float = 1.0,
     instance_memory_gb: float = 6.0,
-    capabilities: WorkerCapabilities = WorkerCapabilities(),
+    capabilities: CapabilitiesConfig = CapabilitiesConfig(),
     base_concurrency: int = 100,
     heartbeat_interval_seconds: int = 1,
     death_timeout_seconds: int = 30,

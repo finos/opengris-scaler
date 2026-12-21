@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.worker_manager.proxy.oci.worker_manager import OCIJobWorkerManager, OCIJobWorkerProvisioner
 
 
@@ -15,7 +15,7 @@ class TestOCIJobWorkerManagerMaxTaskConcurrency(unittest.TestCase):
     def _run(self, max_task_concurrency: int) -> MagicMock:
         config = MagicMock()
         config.max_concurrent_jobs = 100
-        config.worker_config.per_worker_capabilities = WorkerCapabilities()
+        config.worker_config.per_worker_capabilities = CapabilitiesConfig()
         config.worker_manager_config.max_task_concurrency = max_task_concurrency
         with patch("scaler.worker_manager.proxy.oci.worker_manager.WorkerManagerRunner") as runner:
             OCIJobWorkerManager(config).run()

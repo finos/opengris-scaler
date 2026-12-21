@@ -17,7 +17,7 @@ from scaler.config.constants import (
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io import ymq
 from scaler.io.mixins import AsyncBinder, AsyncConnector, ConnectorRemoteType, NetworkBackend
 from scaler.io.network_backends import get_network_backend_from_env
@@ -62,7 +62,7 @@ class WorkerManagerRunner:
         name: str,
         worker_manager_config: WorkerManagerConfig,
         heartbeat_interval_seconds: int,
-        capabilities: WorkerCapabilities,
+        capabilities: CapabilitiesConfig,
         create_provisioner: Callable[[AddressConfig], UnitProvisioner],
         children_address: AddressConfig,
         io_threads: int = 1,

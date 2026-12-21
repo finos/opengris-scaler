@@ -5,7 +5,7 @@ import psutil
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
 from scaler.protocol.helpers import to_capnp_cpu
@@ -24,7 +24,7 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
     def __init__(
         self,
         object_storage_address: Optional[AddressConfig],
-        capabilities: WorkerCapabilities,
+        capabilities: CapabilitiesConfig,
         task_queue_size: int,
         worker_manager_id: WorkerManagerID,
         processor_status_provider: ProcessorStatusProvider,

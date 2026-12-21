@@ -32,7 +32,7 @@ from scaler.config.defaults import (
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import ConnectorRemoteType, NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
@@ -95,10 +95,10 @@ class SchedulerClusterCombo:
             )
             scheduler_address = address
 
-        worker_capabilities = (
-            WorkerCapabilities()
+        capabilities_config = (
+            CapabilitiesConfig()
             if per_worker_capabilities is None
-            else WorkerCapabilities.from_set(per_worker_capabilities)
+            else CapabilitiesConfig.from_set(per_worker_capabilities)
         )
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
@@ -186,7 +186,7 @@ class SchedulerClusterCombo:
                         drain_timeout_seconds=drain_timeout_seconds,
                     ),
                     worker_config=WorkerConfig(
-                        per_worker_capabilities=worker_capabilities,
+                        per_worker_capabilities=capabilities_config,
                         per_worker_task_queue_size=per_worker_task_queue_size,
                         heartbeat_interval_seconds=heartbeat_interval_seconds,
                         death_timeout_seconds=death_timeout_seconds,
