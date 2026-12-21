@@ -500,6 +500,13 @@ bash scripts/library_tool.sh capnp install
 CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh openssl download
 CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh openssl compile
 bash scripts/library_tool.sh openssl install
+
+# opentelemetry-cpp and its dependencies, which the object storage server this instance runs links
+for library in zlib abseil protobuf curl nlohmann_json opentelemetry_cpp; do
+    CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh $library download
+    CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh $library compile
+    bash scripts/library_tool.sh $library install
+done
 cd /
 
 # AL2023 excludes /usr/local/lib from ldconfig by default

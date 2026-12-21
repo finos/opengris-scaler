@@ -155,6 +155,20 @@ build.targets = ["py_capnp"]
 cmake.define.CMAKE_C_COMPILER = ""
 cmake.define.CMAKE_CXX_COMPILER = ""
 
+# A host that never runs the object storage server, such as a cloud unit installing from git, skips opentelemetry-cpp.
+[[tool.scikit-build.overrides]]
+if.env.SCALER_BUILD_OBJECT_STORAGE_SERVER = "OFF"
+build.targets = [
+    "py_ymq",
+    "py_one_to_many_dict",
+    "py_stable_priority_queue",
+    "py_many_to_many_dict",
+    "py_indexed_queue",
+    "py_pending_call",
+    "py_capnp",
+]
+cmake.define.SCALER_BUILD_OBJECT_STORAGE_SERVER = "OFF"
+
 [tool.pyrefly]
 python-version = "3.11"
 # src holds scaler, the root holds the tests package

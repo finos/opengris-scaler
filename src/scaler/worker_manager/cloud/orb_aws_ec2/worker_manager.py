@@ -410,6 +410,7 @@ cat > /tmp/requirements.txt << 'REQUIREMENTS_EOF'
 REQUIREMENTS_EOF
 PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \\
 CMAKE_ARGS='{cmake_args}' \\
+SCALER_BUILD_OBJECT_STORAGE_SERVER=OFF \\
   uv pip install -r /tmp/requirements.txt
 ln -sf /opt/opengris-scaler/bin/scaler_* /usr/local/bin/
 set +e
