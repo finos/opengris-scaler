@@ -13,7 +13,7 @@ from scaler.utility.identifiers import TaskID
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.mixins import Looper
 from scaler.utility.otel import extract_trace_context, inject_trace_context
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     TASK_ID_ATTRIBUTE,
     WORKER_EXITED_EVENT,
     WORKER_QUEUED_SPAN,

@@ -49,7 +49,7 @@ from scaler.utility.otel import (
     relay_to_parent,
     send_remaining_otel_batches,
 )
-from scaler.utility.otel_forwarder import OtelForwarder
+from scaler.utility.otel.forwarder import OtelForwarder
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.desired_concurrency import extract_desired_count

@@ -37,7 +37,7 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.metadata.task_flags import TaskFlags, retrieve_task_flags_from_task
 from scaler.utility.otel import trace_context_field
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     CLIENT_GRAPH_SPAN,
     CLIENT_ID_ATTRIBUTE,
     CLIENT_TASK_SPAN,

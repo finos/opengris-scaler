@@ -27,7 +27,7 @@ from scaler.utility.event_loop import create_async_loop_routine, register_event_
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.otel import OtelService, ServiceName, relay_routines, send_remaining_otel_batches
-from scaler.utility.otel_semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
+from scaler.utility.otel.semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager

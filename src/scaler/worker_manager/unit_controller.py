@@ -20,7 +20,7 @@ from scaler.config.constants import (
 from scaler.protocol.capnp import UnitCounts
 from scaler.utility.cooldown import Cooldown
 from scaler.utility.mixins import Looper, Reporter
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     UNIT_ABANDONED_EVENT,
     UNIT_CREATED_EVENT,
     UNIT_ID_ATTRIBUTE,

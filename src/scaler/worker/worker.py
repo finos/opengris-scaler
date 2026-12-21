@@ -47,7 +47,7 @@ from scaler.utility.otel import (
     relay_routines,
     send_remaining_otel_batches,
 )
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     UNIT_ID_ATTRIBUTE,
     WORKER_ADMITTED_EVENT,
     WORKER_ID_ATTRIBUTE,

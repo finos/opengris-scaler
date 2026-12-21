@@ -41,7 +41,7 @@ from scaler.utility.logging.utility import LogType, detect_log_type
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.otel import OtelService, ServiceName, extract_trace_context, flush_otel, relay_buffer
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     PROCESSOR_DESERIALIZE_ARGUMENTS_SPAN,
     PROCESSOR_EXECUTE_SPAN,
     PROCESSOR_FETCH_OBJECTS_SPAN,

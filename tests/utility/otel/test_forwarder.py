@@ -13,7 +13,7 @@ from typing_extensions import override
 from scaler.config.constants import OTLP_ENDPOINT_ENV
 from scaler.protocol.capnp import OtelBatch
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.otel_forwarder import OtelForwarder
+from scaler.utility.otel.forwarder import OtelForwarder
 from tests.utility.utility import logging_test_name
 
 HOST = "127.0.0.1"
@@ -76,8 +76,8 @@ class TestOtelForwarder(unittest.TestCase):
 
         with (
             mock.patch.dict(os.environ, {OTLP_ENDPOINT_ENV: f"http://{HOST}:{port}"}),
-            mock.patch("scaler.utility.otel_forwarder.OTEL_FORWARD_TIMEOUT_SECONDS", SHORT_FORWARD_TIMEOUT_SECONDS),
-            mock.patch("scaler.utility.otel_forwarder.OTEL_FORWARD_QUEUE_CAPACITY", SMALL_QUEUE_CAPACITY),
+            mock.patch("scaler.utility.otel.forwarder.OTEL_FORWARD_TIMEOUT_SECONDS", SHORT_FORWARD_TIMEOUT_SECONDS),
+            mock.patch("scaler.utility.otel.forwarder.OTEL_FORWARD_QUEUE_CAPACITY", SMALL_QUEUE_CAPACITY),
         ):
             forwarder = OtelForwarder()
             batch = OtelBatch(signal=OtelBatch.Signal.traces, payload=b"spans")
@@ -87,7 +87,7 @@ class TestOtelForwarder(unittest.TestCase):
             for _ in range(SMALL_QUEUE_CAPACITY):
                 forwarder.forward(batch)
 
-            with self.assertLogs("scaler.utility.otel_forwarder", "WARNING") as logs:
+            with self.assertLogs("scaler.utility.otel.forwarder", "WARNING") as logs:
                 start = time.monotonic()
                 forwarder.stop()
                 elapsed = time.monotonic() - start
@@ -107,8 +107,8 @@ class TestOtelForwarder(unittest.TestCase):
 
         with (
             mock.patch.dict(os.environ, {OTLP_ENDPOINT_ENV: f"http://{HOST}:1"}),
-            mock.patch("scaler.utility.otel_forwarder.OTEL_FORWARD_TIMEOUT_SECONDS", SHORT_FORWARD_TIMEOUT_SECONDS),
-            mock.patch("scaler.utility.otel_forwarder.OTEL_FORWARD_QUEUE_CAPACITY", SMALL_QUEUE_CAPACITY),
+            mock.patch("scaler.utility.otel.forwarder.OTEL_FORWARD_TIMEOUT_SECONDS", SHORT_FORWARD_TIMEOUT_SECONDS),
+            mock.patch("scaler.utility.otel.forwarder.OTEL_FORWARD_QUEUE_CAPACITY", SMALL_QUEUE_CAPACITY),
             mock.patch.object(OtelForwarder, "_OtelForwarder__post", hang),
         ):
             forwarder = OtelForwarder()
@@ -118,7 +118,7 @@ class TestOtelForwarder(unittest.TestCase):
             for _ in range(SMALL_QUEUE_CAPACITY - 1):
                 forwarder.forward(batch)
 
-            with self.assertLogs("scaler.utility.otel_forwarder", "WARNING") as logs:
+            with self.assertLogs("scaler.utility.otel.forwarder", "WARNING") as logs:
                 forwarder.stop()
 
         self.assertTrue(any(f"{SMALL_QUEUE_CAPACITY} unsent at stop" in line for line in logs.output), logs.output)

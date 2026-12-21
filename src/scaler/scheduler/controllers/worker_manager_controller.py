@@ -32,7 +32,7 @@ from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.otel import empty_trace_context, inject_trace_context, is_export_configured
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     DESIRED_TASK_CONCURRENCY_ATTRIBUTE,
     PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE,
     SCHEDULER_SCALING_DECISION_SPAN,

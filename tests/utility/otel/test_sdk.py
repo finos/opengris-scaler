@@ -10,8 +10,8 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from scaler.utility import otel, otel_sdk
-from scaler.utility.otel import OtelService, ServiceName
+from scaler.utility import otel
+from scaler.utility.otel import OtelService, ServiceName, sdk
 
 AWS_REGION = "us-east-1"
 
@@ -22,7 +22,7 @@ class TestAWSAPICallSpans(unittest.TestCase):
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(exporter))
 
-        otel_sdk.instrument_aws_api_calls()
+        sdk.instrument_aws_api_calls()
         self.addCleanup(BotocoreInstrumentor().uninstrument)
 
         client = boto3.client("ec2", region_name=AWS_REGION, aws_access_key_id="test", aws_secret_access_key="test")
@@ -45,9 +45,9 @@ class TestAWSAPICallSpans(unittest.TestCase):
             with (
                 mock.patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4318"}),
                 mock.patch.object(otel, "_installed_sdk", None),
-                mock.patch.object(otel_sdk, "install_sdk"),
-                mock.patch.object(otel_sdk, "attach_log_handler"),
-                mock.patch.object(otel_sdk, "instrument_aws_api_calls") as instrument,
+                mock.patch.object(sdk, "install_sdk"),
+                mock.patch.object(sdk, "attach_log_handler"),
+                mock.patch.object(sdk, "instrument_aws_api_calls") as instrument,
             ):
                 otel.configure_otel(OtelService(service_name), "INFO")
             self.assertEqual(instrument.call_count, expected_calls, service_name)
@@ -59,8 +59,8 @@ class TestOTLPEndpointOverride(unittest.TestCase):
         with (
             mock.patch.dict(os.environ),
             mock.patch.object(otel, "_installed_sdk", None),
-            mock.patch.object(otel_sdk, "install_sdk") as install_sdk,
-            mock.patch.object(otel_sdk, "attach_log_handler"),
+            mock.patch.object(sdk, "install_sdk") as install_sdk,
+            mock.patch.object(sdk, "attach_log_handler"),
         ):
             os.environ.pop("OTEL_EXPORTER_OTLP_ENDPOINT", None)
             service = OtelService(ServiceName.SCHEDULER, otel_endpoint="http://collector:4318")

@@ -33,8 +33,8 @@ from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import OtelTraceContext
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.logging.utility import LoggingLevel
-from scaler.utility.otel_relay import OtelRelayBuffer, OtelRelaySender
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.relay import OtelRelayBuffer, OtelRelaySender
+from scaler.utility.otel.semantic_conventions import (
     HOST_NAME_ATTRIBUTE,
     SERVICE_NAMESPACE,
     UNIT_ID_ATTRIBUTE,
@@ -51,7 +51,7 @@ HEADER_TO_ENVIRONMENT = {
 }
 
 
-# the installed SDK (otel_sdk.InstalledSDK), set once per process; `None` while telemetry is off
+# the installed SDK (sdk.InstalledSDK), set once per process; `None` while telemetry is off
 _installed_sdk: Optional[Any] = None
 
 # where a relaying process's exporters put their requests, for the process to send to its parent
@@ -225,7 +225,7 @@ def _install(service: OtelService, logging_level: str) -> None:
     global _installed_sdk, _relay_buffer
 
     try:
-        from scaler.utility import otel_sdk
+        from scaler.utility.otel import sdk
     except ImportError as e:
         if service.relay:
             # relaying is the default, not something this process was told to do: carry on without telemetry
@@ -237,13 +237,13 @@ def _install(service: OtelService, logging_level: str) -> None:
 
     if _installed_sdk is None:
         _relay_buffer = OtelRelayBuffer() if service.relay else None
-        _installed_sdk = otel_sdk.install_sdk(resource_attributes(service), _relay_buffer)
+        _installed_sdk = sdk.install_sdk(resource_attributes(service), _relay_buffer)
         if service.name == ServiceName.WORKER_MANAGER:
-            otel_sdk.instrument_aws_api_calls()
+            sdk.instrument_aws_api_calls()
         destination = "its parent" if service.relay else repr(os.environ[OTLP_ENDPOINT_ENV])
         logger.info(f"exporting telemetry as {service.name.value!r} to {destination}")
 
-    otel_sdk.attach_log_handler(_installed_sdk.logger_provider, LoggingLevel[logging_level].value)
+    sdk.attach_log_handler(_installed_sdk.logger_provider, LoggingLevel[logging_level].value)
 
 
 def relay_buffer() -> Optional[OtelRelayBuffer]:

@@ -28,7 +28,7 @@ from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, ProcessorStatusProvider, TaskDeserializer
 from scaler.worker_manager.proxy.task_manager import TaskManager
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
-from tests.utility.test_otel import FAST_EXPORT_ENVIRONMENT
+from tests.utility.otel.test_otel import FAST_EXPORT_ENVIRONMENT
 from tests.utility.utility import logging_test_name
 
 UNIT_ID = "proxy-unit-under-test"

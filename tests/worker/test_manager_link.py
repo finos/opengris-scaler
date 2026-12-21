@@ -38,7 +38,7 @@ from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.utility.otel import empty_trace_context
 from scaler.worker.worker import Worker
-from tests.utility.test_otel import FAST_EXPORT_ENVIRONMENT, WINDOWS_STOP_LOSES_OTEL_BATCHES
+from tests.utility.otel.test_otel import FAST_EXPORT_ENVIRONMENT, WINDOWS_STOP_LOSES_OTEL_BATCHES
 from tests.utility.utility import logging_test_name
 
 UNIT_ID = "unit-under-test"

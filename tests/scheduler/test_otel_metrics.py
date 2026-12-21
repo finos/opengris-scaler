@@ -23,7 +23,7 @@ from scaler.protocol.capnp import (
     WorkerStatus,
 )
 from scaler.scheduler.otel_metrics import EventLoopLagMonitor, SchedulerMetrics
-from scaler.utility.otel_semantic_conventions import SCHEDULER_EVENT_LOOP_LAG_METRIC
+from scaler.utility.otel.semantic_conventions import SCHEDULER_EVENT_LOOP_LAG_METRIC
 
 # a short sample keeps the test fast; its oversleep is a few milliseconds on an idle loop
 SAMPLE_SECONDS = 0.01

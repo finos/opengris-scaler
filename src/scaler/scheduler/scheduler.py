@@ -46,7 +46,7 @@ from scaler.utility.exceptions import ClientShutdownException, ObjectStorageExce
 from scaler.utility.identifiers import ClientID, WorkerID
 from scaler.utility.network_util import OS_PICKED_PORT, resolve_port_zero
 from scaler.utility.otel import is_export_configured
-from scaler.utility.otel_forwarder import OtelForwarder
+from scaler.utility.otel.forwarder import OtelForwarder
 
 logger = logging.getLogger(__name__)
 

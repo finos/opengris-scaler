@@ -11,7 +11,7 @@ from scaler.scheduler.task.task_event import TaskEvent
 from scaler.scheduler.task.task_state_machine import TaskStateMachine
 from scaler.utility.identifiers import TaskID
 from scaler.utility.otel import extract_trace_context, trace_context_field
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     FUNCTION_NAME_ATTRIBUTE,
     SCHEDULER_EXITED_EVENT,
     SCHEDULER_QUEUED_SPAN,

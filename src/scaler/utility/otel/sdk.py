@@ -31,8 +31,8 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, Spa
 from typing_extensions import override
 
 from scaler.protocol.capnp import OtelBatch
-from scaler.utility.otel_relay import OtelRelayBuffer
-from scaler.utility.otel_semantic_conventions import PROCESS_PID_ATTRIBUTE
+from scaler.utility.otel.relay import OtelRelayBuffer
+from scaler.utility.otel.semantic_conventions import PROCESS_PID_ATTRIBUTE
 
 SCALER_LOGGER_NAME = "scaler"
 

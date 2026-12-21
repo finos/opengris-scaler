@@ -23,7 +23,7 @@ from scaler.scheduler.controllers.mixins import TaskController, WorkerController
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     EVENT_NAME_ATTRIBUTE,
     WORKER_CONNECTED_EVENT,
     WORKER_DISCONNECT_REASON_ATTRIBUTE,

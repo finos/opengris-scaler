@@ -19,7 +19,7 @@ from scaler.scheduler.controllers.worker_manager_controller import WorkerManager
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.one_to_many_dict import OneToManyDict
-from scaler.utility.otel_semantic_conventions import (
+from scaler.utility.otel.semantic_conventions import (
     CLIENT_CONNECTED_EVENT,
     CLIENT_DISCONNECTED_EVENT,
     CLIENT_ID_ATTRIBUTE,

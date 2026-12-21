@@ -25,7 +25,7 @@ from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
-from tests.utility.otlp_receiver import OTLPReceiver, ReceivedLog
+from tests.utility.otel.otlp_receiver import OTLPReceiver, ReceivedLog
 from tests.utility.utility import logging_test_name
 from tests.worker_manager.test_nesting import UNIT_ID, _FakeParent
 
