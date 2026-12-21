@@ -317,7 +317,7 @@ class TestSockets(unittest.IsolatedAsyncioTestCase):
         port = AddressConfig.from_string(repr(address)).port
         with socket.create_connection(("127.0.0.1", port)) as raw, context.wrap_socket(raw) as peer:
             peer.settimeout(_RECEIVE_TIMEOUT_SECONDS)
-            peer.sendall(_INVALID_MAGIC_STRING)
+            peer.sendall(b"HTTP/1.1 200 OK\n")
             await asyncio.get_running_loop().run_in_executor(None, _receive_until_closed, peer)
 
         connector = ConnectorSocket.connect(ctx, "connector", repr(address))
