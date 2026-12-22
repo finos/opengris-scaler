@@ -24,8 +24,8 @@ VANILLA_UPPER_TASK_RATIO = 10
 # how often a worker manager's unit controller reconciles; it reads only state that messages wrote
 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS = 1
 
-# a child worker manager that hears no echo from its parent for this long drains its fleet and exits
-WORKER_MANAGER_PARENT_TIMEOUT_SECONDS = 60
+# how long a worker manager that lost its parent waits before it dials it again
+WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS = 1
 
 # seconds a worker manager waits before it creates a unit after losing one; doubles on each consecutive loss
 WORKER_MANAGER_RESTART_BACKOFF_SECONDS = 1

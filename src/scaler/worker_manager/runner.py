@@ -13,7 +13,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
     OTEL_RELAY_SEND_INTERVAL_SECONDS,
-    WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
+    WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
@@ -60,6 +60,8 @@ class WorkerManagerRunner:
 
     Every link is a heartbeat and an echo. The runner answers each child manager heartbeat with the task concurrency
     of one whole unit: a cloud unit is billed whole, so it runs full until it is shed.
+    A lost parent link keeps the fleet: the runner dials the parent again.
+    It drains the fleet once it has heard no echo from the parent for `unit_timeout_seconds`.
     A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
     A unit says hello on every heartbeat until it is admitted or refused, for the same reason.
     On SIGTERM, a unit (a manager with a unit id) drains its fleet and sends UnitDraining now and with every heartbeat.
@@ -92,7 +94,7 @@ class WorkerManagerRunner:
         self._security_config = security_config
         self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
         self._parent_timeout_manager = VanillaTimeoutManager(
-            death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
+            death_timeout_seconds=worker_manager_config.unit_timeout_seconds, on_timeout=self._on_parent_timeout
         )
         self._sigterm_drain_task: Optional[asyncio.Task[None]] = None  # set on SIGTERM; the loop holds tasks weakly
 
@@ -113,9 +115,6 @@ class WorkerManagerRunner:
         # A child manager is known to its parent by the unit id the parent chose.
         self._ident = self._unit_id.encode() if self._unit_id is not None else generate_identity_from_name(self._name)
         self._backend = get_network_backend_from_env(io_threads=self._io_threads)
-        self._connector_parent = self._backend.create_async_connector(
-            identity=self._ident, callback=self._on_receive_parent
-        )
         self._binder_children = self._backend.create_async_binder(identity=self._ident, callback=self._on_receive_child)
 
     def run(self) -> None:
@@ -186,13 +185,11 @@ class WorkerManagerRunner:
             # Fails now if the ready file could not be written later. Not tried on the file itself: a probe may see it.
             tempfile.TemporaryFile(dir=self._ready_file.parent).close()
         await self._initialize_network()
-        assert self._connector_parent is not None and self._binder_children is not None
+        assert self._binder_children is not None
         # Before the dial, which can take a minute: the first process of a container ignores a signal without a handler.
         install_async_shutdown_handler(self._loop, self._destroy)
         try:
-            await self._connector_parent.connect(
-                self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
-            )
+            await self._dial_parent()
             await self._binder_children.bind(self._children_address, security_config=self._security_config)
         except asyncio.CancelledError:
             return  # a signal ended the start, and no unit exists yet
@@ -255,17 +252,34 @@ class WorkerManagerRunner:
     def _create_unit_controller(self, children_address: AddressConfig) -> None:
         self._unit_controller = self._unit_controller_factory(children_address)
 
+    async def _dial_parent(self) -> None:
+        assert self._backend is not None
+        self._admitted = False  # a parent that restarted does not know this unit
+        self._connector_parent = self._backend.create_async_connector(
+            identity=self._ident, callback=self._on_receive_parent
+        )
+        await self._connector_parent.connect(
+            self._parent_address, ConnectorRemoteType.Binder, security_config=self._security_config
+        )
+        logger.info(f"{self._ident!r}: linked to the parent {self._parent_address!r}")
+
     async def _receive_from_parent(self) -> None:
-        """Receive from the parent until it closes the link, then drain the fleet."""
-        assert self._connector_parent is not None
-        try:
-            while True:
+        """Receive from the parent, and dial it again whenever the link is lost."""
+        linked = True
+        while True:
+            assert self._connector_parent is not None
+            try:
+                if not linked:
+                    await self._dial_parent()
+                    linked = True
                 await self._connector_parent.routine()
-        except ymq.YMQException as e:
-            if e.code != ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd:
-                raise
-            logger.warning(f"{self._ident!r}: the parent closed the link, draining the fleet")
-            await self._begin_shutdown()
+            except ymq.YMQException as e:
+                if e.code != ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd:
+                    raise
+                logger.warning(f"{self._ident!r}: no link to the parent, dialing it again")
+                linked = False
+                self._connector_parent.destroy()
+                await asyncio.sleep(WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS)
 
     def _on_parent_timeout(self) -> None:
         logger.warning(f"{self._ident!r}: no heartbeat echo from the parent, draining the fleet")

@@ -70,7 +70,8 @@ class WorkerManagerConfig(ConfigClass):
             short="-uts",
             help=(
                 "seconds a unit may go without a heartbeat before the worker manager counts it as lost, "
-                "destroys it by force, and replaces it"
+                "destroys it by force, and replaces it. "
+                "Also how long a worker manager that loses its parent keeps its units, while it dials the parent again"
             ),
         ),
     )

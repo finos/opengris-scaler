@@ -14,6 +14,8 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.capability import CapabilitiesConfig
+from scaler.io import ymq
+from scaler.io.mixins import AsyncConnector
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
     BaseMessage,
@@ -38,6 +40,7 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManager
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
 from scaler.utility.otel import empty_trace_context
+from scaler.worker_manager import runner
 from scaler.worker_manager.mixins import UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -45,6 +48,8 @@ from scaler.worker_manager.unit_controller import ProvisionerUnitController, Uni
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 4
+UNIT_TIMEOUT_SECONDS = 30
+LINK_TIMEOUT_SECONDS = 10
 RECEIVE_SECONDS = 0.01
 UNITS_STOP_SECONDS = 0.1
 
@@ -417,6 +422,73 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(message, UnitShutdown)
 
 
+class TestParentLink(unittest.IsolatedAsyncioTestCase):
+    @override
+    def setUp(self) -> None:
+        setup_logger()
+        logging_test_name(self)
+        provisioner = MagicMock(spec=UnitProvisioner)
+        provisioner.max_units.return_value = NO_LIMIT
+        worker_manager_config = WorkerManagerConfig(
+            scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+            worker_manager_id=WorkerManagerID(b"mgr"),
+            unit_timeout_seconds=UNIT_TIMEOUT_SECONDS,
+        )
+        self.controller = ProvisionerUnitController(provisioner, CapabilitiesConfig(), worker_manager_config)
+        self.runner = WorkerManagerRunner(
+            name="test_runner",
+            worker_manager_config=worker_manager_config,
+            heartbeat_interval_seconds=5,
+            create_unit_controller=lambda _children_address: self.controller,
+            children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
+            parent_address=AddressConfig.from_string("tcp://127.0.0.1:3"),
+            unit_id="child-unit",
+            otel_relay=False,
+        )
+        # _get_loops creates the controller after the bind, which never runs here
+        self.runner._unit_controller = self.controller
+
+    async def test_a_lost_link_is_dialed_again_until_the_parent_answers(self) -> None:
+        """The fleet stays meanwhile, and the unit says hello to the parent that answers."""
+        closed = ymq.ConnectorSocketClosedByRemoteEndError(ymq.ErrorCode.ConnectorSocketClosedByRemoteEnd, "")
+        lost, refused, linked = (MagicMock(spec=AsyncConnector) for _ in range(3))
+        lost.routine.side_effect = closed
+        refused.connect.side_effect = closed
+        receiving = asyncio.Event()
+
+        async def receive() -> None:
+            receiving.set()
+            await asyncio.Event().wait()
+
+        linked.routine.side_effect = receive
+        self.runner._backend = MagicMock()
+        self.runner._backend.create_async_connector.side_effect = [lost, refused, linked]
+        self.enterContext(patch.object(runner, "WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS", 0))
+
+        await self.runner._dial_parent()
+        await self.runner._on_receive_parent(UnitAdmit())
+        link = asyncio.ensure_future(self.runner._receive_from_parent())
+        await asyncio.wait_for(receiving.wait(), LINK_TIMEOUT_SECONDS)
+        await self.runner._send_heartbeat()
+        link.cancel()
+
+        lost.destroy.assert_called_once()
+        refused.routine.assert_not_called()
+        self.assertEqual(
+            [type(call.args[0]) for call in linked.send.call_args_list], [UnitHello, WorkerManagerHeartbeat]
+        )
+        self.assertFalse(self.controller.is_shutting_down())
+
+    async def test_the_fleet_drains_once_the_parent_is_silent_for_the_unit_timeout(self) -> None:
+        self.runner._parent_timeout_manager._last_seen_time -= UNIT_TIMEOUT_SECONDS - 1
+        await self.runner._parent_timeout_manager.routine()
+        self.assertFalse(self.controller.is_shutting_down())
+
+        self.runner._parent_timeout_manager._last_seen_time -= 2
+        await self.runner._parent_timeout_manager.routine()
+        self.assertTrue(self.controller.is_shutting_down())
+
+
 class _LostParentConnector:
     """A parent connector whose scheduler goes away right after the loops start."""
 
@@ -475,7 +547,8 @@ class TestWorkerManagerShutdown(unittest.IsolatedAsyncioTestCase):
         self.binder = _ReceiveCountingBinder()
 
         async def initialize_network() -> None:
-            self.runner._connector_parent = _LostParentConnector()  # type: ignore[assignment]
+            self.runner._backend = MagicMock()
+            self.runner._backend.create_async_connector.return_value = _LostParentConnector()
             self.runner._binder_children = self.binder  # type: ignore[assignment]
 
         self.runner._initialize_network = initialize_network  # type: ignore[method-assign]

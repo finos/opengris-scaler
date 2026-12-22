@@ -68,6 +68,7 @@ class TestChildLinkArguments(unittest.TestCase):
     BOUND_ADDRESS = "tcp://172.31.8.78:8518"
     ADVERTISED_ADDRESS = "tcp://34.228.81.179:8518"
     DRAIN_TIMEOUT_SECONDS = 120
+    UNIT_TIMEOUT_SECONDS = 3600
 
     def _arguments(self, advertised_children_address: Optional[str]) -> str:
         cloud_children_config = CloudChildrenConfig(
@@ -81,6 +82,7 @@ class TestChildLinkArguments(unittest.TestCase):
             "unit-1",
             4,
             self.DRAIN_TIMEOUT_SECONDS,
+            self.UNIT_TIMEOUT_SECONDS,
         )
 
     def test_units_dial_advertised_children_address(self) -> None:
@@ -98,9 +100,18 @@ class TestChildLinkArguments(unittest.TestCase):
         arguments = self._arguments("tcp://34.228.81.179:0")
         self.assertIn("--parent-address tcp://34.228.81.179:8518 ", arguments)
 
+    def test_the_child_waits_for_a_lost_parent_as_long_as_the_parent_waits_for_it(self) -> None:
+        arguments = self._arguments(None)
+        self.assertIn(f"--unit-timeout-seconds {self.UNIT_TIMEOUT_SECONDS} ", arguments)
+
     def __child_drain_timeout(self, drain_timeout_seconds: int) -> str:
         arguments = child_link_arguments(
-            AddressConfig.from_string(self.BOUND_ADDRESS), CloudChildrenConfig(), "unit-1", 4, drain_timeout_seconds
+            AddressConfig.from_string(self.BOUND_ADDRESS),
+            CloudChildrenConfig(),
+            "unit-1",
+            4,
+            drain_timeout_seconds,
+            self.UNIT_TIMEOUT_SECONDS,
         )
         return arguments.split("--drain-timeout-seconds ")[1]
 

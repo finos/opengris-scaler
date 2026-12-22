@@ -472,6 +472,7 @@ Arguments (shared by all subcommands)
      - No
      - ``60``
      - Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it.
+       Also how long a worker manager that loses its parent keeps its units, while it dials the parent again.
    * - ``-usts``, ``--unit-startup-timeout-seconds``
      - No
      - ``600``

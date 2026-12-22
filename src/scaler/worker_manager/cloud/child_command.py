@@ -44,6 +44,7 @@ def child_link_arguments(
     unit_id: str,
     task_concurrency: int,
     drain_timeout_seconds: int,
+    unit_timeout_seconds: int,
 ) -> str:
     """The command line arguments that make a child native manager serve this manager as unit `unit_id`.
 
@@ -57,6 +58,7 @@ def child_link_arguments(
         f"--parent-address {parent_address} "
         f"--unit-id {unit_id} "
         f"--max-task-concurrency {task_concurrency} "
+        f"--unit-timeout-seconds {unit_timeout_seconds} "
         f"--drain-timeout-seconds {drain_timeout_seconds}"
     )
 

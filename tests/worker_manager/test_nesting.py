@@ -49,6 +49,9 @@ STOP_WHILE_DIALING_SECONDS = 20
 # Long enough for the child to start a worker and run the task, had it been asked for one.
 NO_WORKER_WAIT_SECONDS = 5
 
+# Long enough for a child that drained when its parent left to stop its worker.
+PARENT_DOWN_SECONDS = 5
+
 
 def _add(a: int, b: int) -> int:
     return a + b
@@ -359,3 +362,43 @@ class TestChildManager(unittest.IsolatedAsyncioTestCase):
             parent.destroy()
             combo.shutdown()
             ready_directory.cleanup()
+
+    async def test_a_child_manager_keeps_its_worker_while_its_parent_restarts(self) -> None:
+        """A task submitted while the parent is gone runs, and the parent that returns admits the child."""
+        parent = _FakeParent(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT))
+        await parent.bind()  # the child dials the address the parent bound
+        parent.task_concurrency = 1
+        combo = SchedulerClusterCombo(n_workers=0)
+        parent_task = asyncio.ensure_future(parent.run())
+        child_process = _child_manager_process(combo, parent)
+        restarted_parent = _FakeParent(parent.address)
+        restarted_parent_task: Optional[asyncio.Future[None]] = None
+        loop = asyncio.get_running_loop()
+        try:
+            child_process.start()
+
+            with Client(scheduler_address=combo.scheduler_address) as client:
+                future = client.submit(_add, 1, 1)
+                self.assertEqual(await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS), 2)
+
+                parent_task.cancel()
+                parent.destroy()
+                await asyncio.sleep(PARENT_DOWN_SECONDS)
+                future = client.submit(_add, 2, 3)
+                self.assertEqual(await loop.run_in_executor(None, future.result, TIMEOUT_SECONDS), 5)
+
+            await restarted_parent.bind()
+            restarted_parent_task = asyncio.ensure_future(restarted_parent.run())
+            async with asyncio.timeout(TIMEOUT_SECONDS):
+                # A child says hello before each heartbeat until it hears that it is admitted.
+                while restarted_parent.received[-2:] != ["WorkerManagerHeartbeat", "WorkerManagerHeartbeat"]:
+                    await asyncio.sleep(0.1)
+        finally:
+            if child_process.is_alive():
+                child_process.kill()
+                child_process.join()
+            parent_task.cancel()
+            if restarted_parent_task is not None:
+                restarted_parent_task.cancel()
+            restarted_parent.destroy()
+            combo.shutdown()
