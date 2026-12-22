@@ -1,4 +1,5 @@
-#!/bin/bash -e
+#!/bin/bash
+set -e
 # This script builds and installs the required 3rd party C++ libraries.
 #
 # Usage:
