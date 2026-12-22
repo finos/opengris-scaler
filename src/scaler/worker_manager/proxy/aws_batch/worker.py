@@ -26,6 +26,8 @@ def create_aws_batch_worker(
     worker_manager_id: WorkerManagerID,
     worker_manager_address: AddressConfig,
     unit_id: str,
+    otel_relay: bool,
+    otel_endpoint: Optional[str],
     name: Optional[str] = None,
     s3_prefix: str = "scaler-tasks",
     capabilities: CapabilitiesConfig = CapabilitiesConfig(),
@@ -51,6 +53,8 @@ def create_aws_batch_worker(
         worker_manager_id=worker_manager_id,
         worker_manager_address=worker_manager_address,
         unit_id=unit_id,
+        otel_relay=otel_relay,
+        otel_endpoint=otel_endpoint,
         processor_status_provider_factory=AWSBatchProcessorStatusProvider,
         execution_backend_factory=partial(
             AWSBatchExecutionBackend,

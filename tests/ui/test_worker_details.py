@@ -335,7 +335,7 @@ class TestDrainOnBothTabs(unittest.TestCase):
             lastSeenSeconds=1,
             maxTaskConcurrency=4,
             capabilities="",
-            units=UnitCounts(pending=1, active=2, draining=3, stopping=4),
+            units=UnitCounts(creating=5, pending=1, active=2, draining=3, abandoned=6, stopping=4),
         )
         report(app, running=[], state=WorkerState.draining, manager_details=[manager])
 
@@ -344,5 +344,6 @@ class TestDrainOnBothTabs(unittest.TestCase):
         (card,) = [worker for group in section["worker_details"] for worker in group["workers"]]
         self.assertEqual(card["state"], "draining")
         manager_row = app._worker_managers_data["manager"]
-        units = [manager_row[field] for field in ("pending_units", "active_units", "draining_units", "stopping_units")]
-        self.assertEqual(units, [1, 2, 3, 4])
+        states = ("creating", "pending", "active", "draining", "abandoned", "stopping")
+        fields = [f"{state}_units" for state in states]
+        self.assertEqual([manager_row[field] for field in fields], [5, 1, 2, 3, 6, 4])
