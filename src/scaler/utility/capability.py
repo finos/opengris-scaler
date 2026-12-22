@@ -1,9 +1,9 @@
 import collections.abc
 import re
-from typing import AbstractSet
+from typing import AbstractSet, TypeAlias
 
-Capabilities = AbstractSet[str]
-FrozenCapabilities = frozenset[str]
+Capabilities: TypeAlias = AbstractSet[str]
+FrozenCapabilities: TypeAlias = frozenset[str]
 
 
 def validate_capabilities(capabilities: Capabilities) -> None:
