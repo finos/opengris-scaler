@@ -15,6 +15,7 @@ from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvision
 from scaler.worker_manager.proxy.oci.worker import create_oci_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ class OCIJobWorkerProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._config = config
         self._base_concurrency = config.max_concurrent_jobs
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         config = self._config
@@ -117,8 +118,11 @@ class OCIJobWorkerManager:
             name="worker_manager_oci_job",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIJobWorkerProvisioner(config, max_units, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                OCIJobWorkerProvisioner(config, max_units, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
+            ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
             otel_relay=config.worker_manager_config.otel_relay,

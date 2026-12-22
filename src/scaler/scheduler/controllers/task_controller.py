@@ -17,7 +17,6 @@ from scaler.protocol.capnp import (
     TaskResultType,
     TaskState,
 )
-from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import (
     ClientController,
@@ -139,7 +138,6 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         return self._object_task_counts.get(object_id, 0)
 
     async def on_task_new(self, task: Task) -> None:
-        task.capabilities = capabilities_to_dict(task.capabilities)
         if self._task_state_manager.get_state_machine(task.taskId) is not None:
             logger.error(
                 f"{task.taskId!r}: state machine already exists: "
@@ -677,14 +675,14 @@ class VanillaTaskController(TaskController, Looper, Reporter):
     async def __send_task_to_worker(self, worker_id: WorkerID, task_id: TaskID) -> None:
         task = self._task_id_to_task[task_id]
 
-        # on_task_new made capabilities a dict, which capnp serializes as empty entries
+        # the worker's spans parent to the scheduler's task span, not to the client's span the stored task carries
         task_message = Task(
             taskId=task.taskId,
             source=task.source,
             metadata=task.metadata,
             funcObjectId=task.funcObjectId,
             functionArgs=task.functionArgs,
-            capabilities=dict_to_capabilities(task.capabilities),
+            capabilities=task.capabilities,
             **self._task_state_manager.trace_context_field(task_id),
         )
         await self._binder.send(worker_id, task_message, detached=True)
@@ -743,7 +741,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 functionName=self._object_controller.get_object_name(task.funcObjectId) if task is not None else b"",
                 state=task_state,
                 worker=worker,
-                capabilities=dict_to_capabilities(task.capabilities if task is not None else []),
+                capabilities=task.capabilities if task is not None else [],
                 metadata=metadata,
                 objectBytes=self.__task_object_bytes(task_id),
                 client=task.source if task is not None else ClientID(b""),

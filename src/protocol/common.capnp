@@ -34,11 +34,6 @@ enum WorkerState {
     draining @2;      # takes no new task, and exits once its running tasks finish
 }
 
-struct TaskCapability {
-    name @0 :Text;      # the name of the capability provided by the worker/required by the task (e.g. "gpu" or "linux")
-    value @1 :Int64;    # the quantity of the capability provided/required. Use -1 for quantity-less capabilities
-}
-
 struct OtelTraceContext {
     # W3C trace context headers, empty when the sender has no span or baggage
     traceparent @0 :Text;

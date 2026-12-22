@@ -231,7 +231,7 @@ class TestBalance(unittest.TestCase):
         # second) still lists the killed worker and sends it a cancel on its closed socket, the crash path.
         WORKER_TIMEOUT_SECONDS = 8
         HEARTBEAT_INTERVAL_SECONDS = 1
-        CAPABILITIES = {"gpu": -1}
+        CAPABILITIES = {"gpu"}
 
         log_fd, log_path = tempfile.mkstemp(prefix="scaler_balance_cancel_socket_closed_", suffix=".log")
         os.close(log_fd)

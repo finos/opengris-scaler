@@ -1,7 +1,6 @@
 import dataclasses
 import logging
 import time
-from types import MappingProxyType
 from typing import Dict, List, Mapping
 
 from opentelemetry import trace
@@ -21,13 +20,13 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeatEcho,
     WorkerState,
 )
-from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import TaskController, WorkerController
 from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_manager_status
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
@@ -38,6 +37,7 @@ from scaler.utility.otel.semantic_conventions import (
     SCHEDULER_SCALING_DECISION_SPAN,
     WORKER_MANAGER_ID_ATTRIBUTE,
 )
+from scaler.worker_manager.desired_concurrency import extract_desired_count
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ class _WorkerManagerHolder:
     manager_id: WorkerManagerID
     source: bytes  # network identity (ZMQ/YMQ socket address)
     last_seen_at: float  # time.monotonic() of last heartbeat
-    capabilities: Dict[str, int]
+    capabilities: FrozenCapabilities
     max_task_concurrency: int  # NO_LIMIT = unlimited
     units: UnitCounts
     last_desired_total: int = 0
@@ -94,7 +94,7 @@ class WorkerManagerController(Looper, Reporter):
             del self._source_to_manager[source]
             logger.info(f"{previous_holder.manager_id!r} replaced by {manager_id!r} from source {source!r}")
 
-        capabilities = capabilities_to_dict(heartbeat.capabilities)
+        capabilities = frozenset(heartbeat.capabilities)
 
         if holder is None:
             holder = _WorkerManagerHolder(
@@ -127,7 +127,8 @@ class WorkerManagerController(Looper, Reporter):
 
         commands = self._scaling_policy.get_scaling_commands(worker_manager_id=manager_id, cluster_state=cluster_state)
 
-        desired_total = _sum_desired_for_manager(commands, capabilities)
+        requests = [request for command in commands for request in command.setDesiredTaskConcurrencyRequests]
+        desired_total = extract_desired_count(requests, capabilities)
         trace_context = self.__trace_scaling_decision(manager_id, holder.last_desired_total, desired_total)
         for command in commands:
             command.traceContext = trace_context
@@ -184,7 +185,7 @@ class WorkerManagerController(Looper, Reporter):
         now = time.monotonic()
         details = []
         for manager_id, holder in self._managers.items():
-            caps_str = " ".join(sorted(holder.capabilities.keys())) if holder.capabilities else ""
+            caps_str = " ".join(sorted(holder.capabilities))
             details.append(
                 {
                     "worker_manager_id": manager_id,
@@ -211,7 +212,7 @@ class WorkerManagerController(Looper, Reporter):
     def _build_worker_manager_infos(
         self, workers: Mapping[WorkerID, WorkerHeartbeat]
     ) -> Dict[WorkerManagerID, WorkerManagerInfo]:
-        """Build frozen manager summaries with read-only views of the holders' shared capability dictionaries."""
+        """Build frozen manager summaries."""
         return {
             manager_id: WorkerManagerInfo(
                 manager_id=manager_id,
@@ -221,7 +222,7 @@ class WorkerManagerController(Looper, Reporter):
                     for worker_id in self._worker_controller.get_workers_by_manager_id(manager_id)
                     if workers[worker_id].state != WorkerState.draining
                 ),
-                capabilities=MappingProxyType(holder.capabilities),
+                capabilities=holder.capabilities,
             )
             for manager_id, holder in self._managers.items()
         }
@@ -252,19 +253,3 @@ class WorkerManagerController(Looper, Reporter):
 
         del self._source_to_manager[holder.source]
         logger.info(f"{manager_id!r} disconnected")
-
-
-def _sum_desired_for_manager(commands: List[WorkerManagerCommand], manager_capabilities: Dict[str, int]) -> int:
-    """Sum taskConcurrency across requests whose capability set is a subset of the manager's capabilities.
-
-    Mirrors the rule the worker manager itself applies to translate the declarative command into a
-    concrete worker count. An empty capability set on a request acts as a wildcard.
-    """
-    manager_items = manager_capabilities.items()
-    total = 0
-    for command in commands:
-        for request in getattr(command, "setDesiredTaskConcurrencyRequests", ()):
-            req_caps = capabilities_to_dict(request.capabilities)
-            if req_caps.items() <= manager_items:
-                total += request.taskConcurrency
-    return total

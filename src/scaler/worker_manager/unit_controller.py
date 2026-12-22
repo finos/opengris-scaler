@@ -11,15 +11,18 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, assert_n
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.trace import Link, Span, Status, StatusCode
+from typing_extensions import override
 
+from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
     NO_LIMIT,
     WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS,
+    WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_STABLE_SECONDS,
 )
-from scaler.protocol.capnp import UnitCounts
+from scaler.config.types.capability import CapabilitiesConfig
+from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
 from scaler.utility.cooldown import Cooldown
-from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.otel.semantic_conventions import (
     UNIT_ABANDONED_EVENT,
     UNIT_CREATED_EVENT,
@@ -28,7 +31,15 @@ from scaler.utility.otel.semantic_conventions import (
     WORKER_MANAGER_DESTROY_UNIT_SPAN,
     WORKER_MANAGER_DRAIN_UNIT_SPAN,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
+from scaler.worker_manager.desired_concurrency import extract_desired_count
+from scaler.worker_manager.mixins import (
+    HelloAnswer,
+    UnitController,
+    UnitControllerStatus,
+    UnitHandle,
+    UnitLiveness,
+    UnitProvisioner,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +62,6 @@ class ControllerPhase(enum.Enum):
     terminating = enum.auto()  # creates nothing, destroys every unit now, gives a failed destroy up
 
 
-class HelloAnswer(enum.Enum):
-    admit = enum.auto()
-    refuse = enum.auto()
-    ask_again = enum.auto()  # create in flight: no handle yet, so the unit says hello again
-
-
 @dataclasses.dataclass
 class Unit:
     unit_id: str
@@ -75,18 +80,11 @@ class Unit:
     drain_span: Optional[Span] = None
 
 
-@dataclasses.dataclass(frozen=True)
-class UnitControllerStatus:
-    active_task_concurrency: int
-    assigned_tasks: int
-    units: UnitCounts
-
-
-class UnitController(Looper, Reporter):
+class ProvisionerUnitController(UnitController):
     """The only owner of the fleet of a worker manager: creates, supervises, drains, and destroys its units.
 
-    Every provisioner call runs in the background, so a slow cloud API never stops the routine. The controller sends
-    no message: the runner answers each unit heartbeat from the state the controller keeps.
+    Every unit has the capabilities and the size of the provisioner's.
+    Every provisioner call runs in the background, so a slow cloud API never stops the routine.
 
     A unit is supervised by its messages: its hello asks to serve, its heartbeat says it works, UnitDraining says it
     drains on its own, and its disconnect notification says it is gone.
@@ -100,15 +98,15 @@ class UnitController(Looper, Reporter):
     def __init__(
         self,
         provisioner: UnitProvisioner,
-        scale_down_cooldown_seconds: float,
-        unit_timeout_seconds: float,
-        drain_timeout_seconds: float,
-        restart_backoff_seconds: float,
+        capabilities: CapabilitiesConfig,
+        worker_manager_config: WorkerManagerConfig,
+        restart_backoff_seconds: float = WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     ) -> None:
         self._provisioner = provisioner
-        self._scale_down_cooldown = Cooldown(scale_down_cooldown_seconds)
-        self._unit_timeout_seconds = unit_timeout_seconds
-        self._drain_timeout_seconds = drain_timeout_seconds
+        self._capabilities = capabilities
+        self._scale_down_cooldown = Cooldown(worker_manager_config.scale_down_cooldown_seconds)
+        self._unit_timeout_seconds = worker_manager_config.unit_timeout_seconds
+        self._drain_timeout_seconds = worker_manager_config.drain_timeout_seconds
         self._restart_backoff_seconds = restart_backoff_seconds
         self._phase = ControllerPhase.running
 
@@ -126,12 +124,17 @@ class UnitController(Looper, Reporter):
         self._consecutive_unit_losses = 0
         self._create_not_before = 0.0  # time.monotonic()
 
+    @override
+    def on_command(self, requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest]) -> None:
+        self.set_desired_task_concurrency(extract_desired_count(requests, self._capabilities.capabilities))
+
     def set_desired_task_concurrency(self, task_concurrency: int) -> None:
         if task_concurrency != self._desired_task_concurrency:
             logger.info(f"desired task concurrency changed: {self._desired_task_concurrency} -> {task_concurrency}")
             self._desired_change_links = _links_to_current_span()
         self._desired_task_concurrency = task_concurrency
 
+    @override
     def on_unit_heartbeat(self, unit_id: str, active_task_concurrency: int, assigned_tasks: int) -> None:
         unit = self._units.get(unit_id)
         if unit is None:
@@ -145,6 +148,7 @@ class UnitController(Looper, Reporter):
         if self._is_stable(unit, now):
             self._consecutive_unit_losses = 0
 
+    @override
     def on_unit_hello(self, unit_id: str) -> HelloAnswer:
         """Admit a created unit, and refuse one that must not serve."""
         unit = self._units.get(unit_id)
@@ -165,6 +169,7 @@ class UnitController(Looper, Reporter):
             case _:
                 assert_never(unit.state)
 
+    @override
     def on_unit_disconnect(self, unit_id: str) -> None:
         """The unit is about to exit: destroy what it runs on now. A unit that still serves is lost."""
         unit = self._units.get(unit_id)
@@ -178,8 +183,9 @@ class UnitController(Looper, Reporter):
             self._on_unit_lost(unit)
         self._set_state(unit, UnitState.stopping)
 
+    @override
     def on_unit_draining(self, unit_id: str) -> None:
-        """The unit drains on its own, such as one its platform retires: shed it, which replaces it without a loss."""
+        """Shed the unit, which replaces it without a loss."""
         unit = self._units.get(unit_id)
         if unit is None or not self.is_unit_serving(unit_id):
             return  # a repeat, or a unit already shed
@@ -187,15 +193,21 @@ class UnitController(Looper, Reporter):
         logger.info(f"unit {unit_id!r} drains on its own from state {unit.state.name}")
         self._shed(unit)
 
+    @override
     def is_unit_serving(self, unit_id: str) -> bool:
-        """False for a unit that must drain: one told to, or one this controller does not know."""
         unit = self._units.get(unit_id)
         return unit is not None and unit.state in (UnitState.creating, UnitState.pending, UnitState.active)
 
+    @override
     def is_unit_active(self, unit_id: str) -> bool:
         unit = self._units.get(unit_id)
         return unit is not None and unit.state == UnitState.active
 
+    @override
+    def get_unit_task_concurrency(self, unit_id: str) -> int:
+        return self._provisioner.task_concurrency_per_unit()
+
+    @override
     def begin_shutdown(self) -> None:
         """Drain every unit, create no more, and ignore new desired counts. A repeated call does nothing."""
         if self._phase != ControllerPhase.running:
@@ -205,6 +217,7 @@ class UnitController(Looper, Reporter):
         self._phase = ControllerPhase.shutting_down
         self._set_if_shut_down()
 
+    @override
     def is_shutting_down(self) -> bool:
         """True once begin_shutdown() or terminate() was called: no unit is created again."""
         return self._phase != ControllerPhase.running
@@ -213,9 +226,11 @@ class UnitController(Looper, Reporter):
         """True once shutdown has begun, no unit remains, and no provisioner call is in flight."""
         return self.is_shutting_down() and not self._units and not self._tasks
 
+    @override
     async def wait_until_shut_down(self) -> None:
         await self._shut_down.wait()
 
+    @override
     def get_connected_unit_ids(self) -> List[str]:
         """The units that sent a heartbeat and are not being destroyed: the ones a message can reach."""
         return [
@@ -224,9 +239,17 @@ class UnitController(Looper, Reporter):
             if unit.last_heartbeat is not None
         ]
 
+    @override
     def get_status(self) -> UnitControllerStatus:
+        max_units = self._provisioner.max_units()
+        max_task_concurrency = (
+            NO_LIMIT if max_units == NO_LIMIT else max_units * self._provisioner.task_concurrency_per_unit()
+        )
+
         active = self._units_in(UnitState.active)
         return UnitControllerStatus(
+            max_task_concurrency=max_task_concurrency,
+            capabilities=self._capabilities.capabilities,
             active_task_concurrency=sum(unit.active_task_concurrency for unit in active),
             assigned_tasks=sum(unit.assigned_tasks for unit in self._units.values()),
             units=UnitCounts(
@@ -239,6 +262,7 @@ class UnitController(Looper, Reporter):
             ),
         )
 
+    @override
     async def routine(self) -> None:
         self._sweep_ended_units()
         self._sweep_silent_units()
@@ -246,6 +270,7 @@ class UnitController(Looper, Reporter):
         self._reconcile()
         self._drive_destroys()
 
+    @override
     async def terminate(self) -> None:
         """Destroy every unit without a drain: a created one now, one still being created as soon as its create returns.
 

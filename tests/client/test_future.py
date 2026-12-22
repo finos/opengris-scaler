@@ -472,7 +472,7 @@ class TestMockedFuture(unittest.TestCase):
             metadata=b"",
             funcObjectId=ObjectID.generate_object_id(client_id),
             functionArgs=[],
-            capabilities={},
+            capabilities=[],
         )
 
         bridge = Mock(spec=ClientAgentBridge)
@@ -563,7 +563,7 @@ class TestFutureSpan(unittest.TestCase):
                 metadata=b"",
                 funcObjectId=ObjectID.generate_object_id(client_id),
                 functionArgs=[],
-                capabilities={},
+                capabilities=[],
             ),
             is_delayed=is_delayed,
             group_task_id=None,

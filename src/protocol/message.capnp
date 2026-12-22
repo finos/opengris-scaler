@@ -12,7 +12,7 @@ struct Task {
     metadata @2 :Data;
     funcObjectId @3 :Data;
     functionArgs @4 :List(Argument);
-    capabilities @5 :List(CommonType.TaskCapability);
+    capabilities @5 :List(Text);
     traceContext @6 :CommonType.OtelTraceContext;
 
     struct Argument {
@@ -85,7 +85,7 @@ struct WorkerHeartbeat {
     latencyMicroseconds @4 :UInt32;
     taskLock @5 :Bool;
     processors @6 :List(Status.ProcessorStatus);
-    capabilities @7 :List(CommonType.TaskCapability);
+    capabilities @7 :List(Text);
     workerManagerID @8 :Data;
     memLimit @9 :UInt64;  # memory limit in bytes the worker runs under (cgroup if set, else system total); 0 if unknown
     hostname @10 :Text;   # machine this worker runs on, so the monitor can group workers by host
@@ -100,7 +100,7 @@ struct WorkerHeartbeatEcho {
 
 struct WorkerManagerHeartbeat {
     maxTaskConcurrency @0 :Int32;      # -1 for no limit
-    capabilities @1 :List(CommonType.TaskCapability);
+    capabilities @1 :List(Text);
     workerManagerID @2 :Data;
     activeTaskConcurrency @3 :UInt32;  # task slots of the units that serve
     assignedTasks @4 :UInt32;          # queued and running tasks across the fleet
@@ -114,7 +114,7 @@ struct WorkerManagerHeartbeatEcho {
 struct WorkerManagerCommand {
     struct DesiredTaskConcurrencyRequest {
         taskConcurrency @0 :UInt32;
-        capabilities @1 :List(CommonType.TaskCapability);
+        capabilities @1 :List(Text);
     }
 
     setDesiredTaskConcurrencyRequests @0 :List(DesiredTaskConcurrencyRequest);
@@ -209,7 +209,7 @@ struct StateScheduler {
 struct StateWorker {
     workerId @0 :Data;
     state@1 :CommonType.WorkerState;
-    capabilities @2 :List(CommonType.TaskCapability);
+    capabilities @2 :List(Text);
 }
 
 struct StateTask {
@@ -217,7 +217,7 @@ struct StateTask {
     functionName @1 :Data;
     state @2 :CommonType.TaskState;
     worker @3 :Data;
-    capabilities @4 :List(CommonType.TaskCapability);
+    capabilities @4 :List(Text);
     metadata @5 :Data;
     objectBytes @6 :UInt64;  # payload bytes this task's arguments move, so a heavy task is visible
     client @7 :Data;         # client that submitted the task

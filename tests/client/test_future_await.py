@@ -33,7 +33,7 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture[Any]:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
     bridge = Mock(spec=ClientAgentBridge)
     bridge.run_callbacks.side_effect = operator.call

@@ -5,7 +5,7 @@ import pathlib
 import sys
 import time
 import uuid
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from opentelemetry import trace
 from opentelemetry.trace import Span, Status, StatusCode
@@ -13,6 +13,7 @@ from opentelemetry.trace import Span, Status, StatusCode
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import PROFILING_INTERVAL_SECONDS, WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig, SocketType
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io import ymq
 from scaler.io.mixins import (
     AsyncBinder,
@@ -82,7 +83,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         address: AddressConfig,
         object_storage_address: Optional[AddressConfig],
         preload: Optional[str],
-        capabilities: Dict[str, int],
+        capabilities: CapabilitiesConfig,
         io_threads: int,
         task_queue_size: int,
         heartbeat_interval_seconds: int,

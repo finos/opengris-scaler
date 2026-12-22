@@ -23,7 +23,7 @@ def _task(name: str) -> Task:
         metadata=b"",
         funcObjectId=b"",
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
 
 
@@ -39,7 +39,7 @@ class TestAllocatePolicyDrain(unittest.TestCase):
             with self.subTest(policy=factory.__name__):
                 policy = factory()
                 draining = WorkerID(b"draining")
-                policy.add_worker(draining, {}, QUEUE_SIZE)
+                policy.add_worker(draining, set(), QUEUE_SIZE)
                 held = [_task(f"held-{task_i}") for task_i in range(3)]
                 for task in held:
                     self.assertEqual(policy.assign_task(task), draining)
@@ -50,7 +50,7 @@ class TestAllocatePolicyDrain(unittest.TestCase):
                 self.assertFalse(policy.assign_task(_task("new")).is_valid())
 
                 serving = WorkerID(b"serving")
-                policy.add_worker(serving, {}, QUEUE_SIZE)
+                policy.add_worker(serving, set(), QUEUE_SIZE)
                 self.assertEqual(policy.assign_task(_task("new")), serving)
 
     def test_drained_worker_can_still_finish_and_leave(self) -> None:
@@ -59,7 +59,7 @@ class TestAllocatePolicyDrain(unittest.TestCase):
             with self.subTest(policy=factory.__name__):
                 policy = factory()
                 worker = WorkerID(b"worker")
-                policy.add_worker(worker, {}, QUEUE_SIZE)
+                policy.add_worker(worker, set(), QUEUE_SIZE)
                 running, queued = _task("running"), _task("queued")
                 policy.assign_task(running)
                 policy.assign_task(queued)
@@ -75,12 +75,12 @@ class TestAllocatePolicyDrain(unittest.TestCase):
             with self.subTest(policy=factory.__name__):
                 policy = factory()
                 busy = WorkerID(b"busy")
-                policy.add_worker(busy, {}, QUEUE_SIZE)
+                policy.add_worker(busy, set(), QUEUE_SIZE)
                 for task_i in range(5):
                     policy.assign_task(_task(f"task-{task_i}"))
 
                 idle = WorkerID(b"idle")
-                policy.add_worker(idle, {}, QUEUE_SIZE)
+                policy.add_worker(idle, set(), QUEUE_SIZE)
                 policy.drain_worker(idle)
 
                 self.assertEqual(policy.balance(), {})

@@ -10,11 +10,15 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import StatusCode
 from typing_extensions import override
 
+from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
+from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
-from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
-from scaler.worker_manager.unit_controller import HelloAnswer, UnitController, UnitState
+from scaler.worker_manager.mixins import HelloAnswer, UnitHandle, UnitLiveness, UnitProvisioner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController, UnitState
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 2
@@ -85,7 +89,7 @@ class _FakeProvisioner(UnitProvisioner):
         return self._drain_deadline_margin_seconds
 
 
-class TestUnitController(unittest.IsolatedAsyncioTestCase):
+class TestProvisionerUnitController(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -97,14 +101,17 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
     def __make_controller(
         provisioner: UnitProvisioner,
         scale_down_cooldown_seconds: float = 0,
-        drain_timeout_seconds: float = DRAIN_TIMEOUT_SECONDS,
-    ) -> UnitController:
-        return UnitController(
-            provisioner,
+        drain_timeout_seconds: int = DRAIN_TIMEOUT_SECONDS,
+    ) -> ProvisionerUnitController:
+        worker_manager_config = WorkerManagerConfig(
+            scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+            worker_manager_id=WorkerManagerID(b"manager"),
             scale_down_cooldown_seconds=scale_down_cooldown_seconds,
             unit_timeout_seconds=UNIT_TIMEOUT_SECONDS,
             drain_timeout_seconds=drain_timeout_seconds,
-            restart_backoff_seconds=RESTART_BACKOFF_SECONDS,
+        )
+        return ProvisionerUnitController(
+            provisioner, CapabilitiesConfig(), worker_manager_config, restart_backoff_seconds=RESTART_BACKOFF_SECONDS
         )
 
     def __record_spans(self) -> InMemorySpanExporter:
@@ -122,18 +129,18 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
     def __spans_named(exporter: InMemorySpanExporter, name: str) -> List[ReadableSpan]:
         return [span for span in exporter.get_finished_spans() if span.name == name]
 
-    async def __tick(self, controller: UnitController) -> None:
+    async def __tick(self, controller: ProvisionerUnitController) -> None:
         """Run one routine, then let the provisioner calls it started finish."""
         await controller.routine()
         for _ in range(3):
             await asyncio.sleep(0)
 
-    def __hello_all(self, controller: UnitController, provisioner: _FakeProvisioner) -> None:
+    def __hello_all(self, controller: ProvisionerUnitController, provisioner: _FakeProvisioner) -> None:
         """Every unit that exists says hello."""
         for unit_id in provisioner.existing:
             controller.on_unit_hello(unit_id)
 
-    def __heartbeat_all(self, controller: UnitController, provisioner: _FakeProvisioner) -> None:
+    def __heartbeat_all(self, controller: ProvisionerUnitController, provisioner: _FakeProvisioner) -> None:
         """Every unit that exists sends one heartbeat."""
         for unit_id in provisioner.existing:
             controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=0)
@@ -144,7 +151,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         assert unit.last_heartbeat is not None
         unit.last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
 
-    def __states(self, controller: UnitController) -> Dict[UnitState, int]:
+    def __states(self, controller: ProvisionerUnitController) -> Dict[UnitState, int]:
         states: Dict[UnitState, int] = {}
         for unit in controller._units.values():
             states[unit.state] = states.get(unit.state, 0) + 1

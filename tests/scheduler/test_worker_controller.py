@@ -60,7 +60,7 @@ class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTes
             metadata=b"",
             funcObjectId=b"",
             functionArgs=[],
-            capabilities={},
+            capabilities=[],
             traceContext=empty_trace_context(),
         )
         self.assertEqual(self.allocation_policy.assign_task(task), _WORKER_ID)
@@ -184,7 +184,7 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
             metadata=b"",
             funcObjectId=b"",
             functionArgs=[],
-            capabilities={},
+            capabilities=[],
             traceContext=empty_trace_context(),
         )
 
@@ -225,7 +225,7 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
         manager_id = WorkerManagerID(b"worker-manager")
         for i in range(self.N_WORKERS):
             worker_id = WorkerID(f"worker-{i}".encode())
-            allocation_policy.add_worker(worker_id, {"capA": -1}, 10)
+            allocation_policy.add_worker(worker_id, {"capA"}, 10)
             worker_controller._worker_alive_since[worker_id] = (time.time() - 3600, _received_heartbeat(draining=False))
             worker_controller._worker_to_manager[worker_id] = manager_id
             worker_controller._manager_to_workers.setdefault(manager_id, set()).add(worker_id)

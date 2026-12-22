@@ -9,6 +9,7 @@ from typing_extensions import override
 from scaler import SchedulerClusterCombo
 from scaler.config.defaults import DEFAULT_IO_THREADS, DEFAULT_PER_WORKER_QUEUE_SIZE
 from scaler.config.types.address import AddressConfig, SocketType
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
@@ -101,7 +102,7 @@ def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> WorkerProces
         name="proxy_relay",
         address=AddressConfig.from_string(combo.get_address()),
         object_storage_address=None,
-        capabilities={},
+        capabilities=CapabilitiesConfig(),
         base_concurrency=1,
         heartbeat_interval_seconds=1,
         death_timeout_seconds=TIMEOUT_SECONDS,

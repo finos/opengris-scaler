@@ -106,7 +106,7 @@ class TestGraphControllerCleanUp(unittest.TestCase):
                     metadata=b"",
                     funcObjectId=ObjectID.generate_object_id(client_id),
                     functionArgs=[],
-                    capabilities={},
+                    capabilities=[],
                     traceContext=empty_trace_context(),
                 )
                 for subtask_id in subtask_ids
@@ -171,7 +171,7 @@ class TestGraphControllerCancelWithUnreadyTarget(unittest.TestCase):
                     metadata=b"",
                     funcObjectId=ObjectID.generate_object_id(client_id),
                     functionArgs=[],
-                    capabilities={},
+                    capabilities=[],
                     traceContext=empty_trace_context(),
                 ),
                 Task(
@@ -180,7 +180,7 @@ class TestGraphControllerCancelWithUnreadyTarget(unittest.TestCase):
                     metadata=b"",
                     funcObjectId=ObjectID.generate_object_id(client_id),
                     functionArgs=[Task.Argument(type=Task.Argument.ArgumentType.task, data=running_task_id)],
-                    capabilities={},
+                    capabilities=[],
                     traceContext=empty_trace_context(),
                 ),
             ],
@@ -290,7 +290,7 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
                 functionArgs=[
                     Task.Argument(type=Task.Argument.ArgumentType.task, data=TaskID(parent)) for parent in parents
                 ],
-                capabilities={},
+                capabilities=[],
                 traceContext=empty_trace_context(),
             )
             for node, parents in parents_by_node.items()

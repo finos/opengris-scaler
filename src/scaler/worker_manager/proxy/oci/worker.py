@@ -1,7 +1,8 @@
 from functools import partial
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.oci.execution_backend import OCIExecutionBackend
@@ -29,7 +30,7 @@ def create_oci_worker(
     instance_shape: str = "CI.Standard.E4.Flex",
     instance_ocpus: float = 1.0,
     instance_memory_gb: float = 6.0,
-    capabilities: Optional[Dict[str, int]] = None,
+    capabilities: CapabilitiesConfig = CapabilitiesConfig(),
     base_concurrency: int = 100,
     heartbeat_interval_seconds: int = 1,
     death_timeout_seconds: int = 30,
@@ -44,7 +45,7 @@ def create_oci_worker(
         name=name,
         address=address,
         object_storage_address=object_storage_address,
-        capabilities=capabilities or {},
+        capabilities=capabilities,
         base_concurrency=base_concurrency,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
         death_timeout_seconds=death_timeout_seconds,

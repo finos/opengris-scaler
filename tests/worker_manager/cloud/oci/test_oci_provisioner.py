@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.worker_manager.cloud.oci.worker_manager import OCIInstanceWorkerProvisioner
 
 
@@ -20,7 +21,7 @@ class TestOCIInstanceWorkerProvisionerCreate(unittest.IsolatedAsyncioTestCase):
     async def test_create_returns_the_instance_without_waiting_for_it_to_become_active(self) -> None:
         """A handle from the first API call lets terminate destroy an instance that is still booting."""
         config = MagicMock()
-        config.worker_config.per_worker_capabilities.capabilities = dict[str, int]()
+        config.worker_config.per_worker_capabilities = CapabilitiesConfig.from_set({"linux", "gpu"})
         config.python_worker_environment.requirements_txt = ""
         config.worker_manager_config.otel_relay = False
         config.worker_manager_config.otel_advertised_endpoint = None
@@ -37,4 +38,6 @@ class TestOCIInstanceWorkerProvisionerCreate(unittest.IsolatedAsyncioTestCase):
             handle = await provisioner.create_unit("unit-1")
 
         self.assertEqual(handle, "ocid1.containerinstance.test")
+        details = client.create_container_instance.call_args.kwargs["create_container_instance_details"]
+        self.assertIn("--per-worker-capabilities=gpu,linux", details.containers[0].environment_variables["COMMAND"])
         client.get_container_instance.assert_not_called()

@@ -49,12 +49,6 @@ class WorkerState(IntEnum):
     disconnected = 1
     draining = 2
 
-class TaskCapability(CapnpStruct):
-    name: str
-    value: int
-    @staticmethod
-    def new_msg(name: str, value: int) -> "TaskCapability": ...
-
 class OtelTraceContext(CapnpStruct):
     traceparent: str
     tracestate: str
@@ -183,7 +177,7 @@ class Task(BaseMessage):
     metadata: bytes
     funcObjectId: ScalerObjectID
     functionArgs: Any
-    capabilities: Any
+    capabilities: list[str]
     traceContext: OtelTraceContext
 
     class Argument(CapnpStruct):
@@ -253,7 +247,7 @@ class WorkerHeartbeat(BaseMessage):
     latencyMicroseconds: int
     taskLock: bool
     processors: Any
-    capabilities: Any
+    capabilities: list[str]
     workerManagerID: WorkerManagerID
     memLimit: int
     hostname: str
@@ -266,7 +260,7 @@ class WorkerHeartbeatEcho(BaseMessage):
 
 class WorkerManagerHeartbeat(BaseMessage):
     maxTaskConcurrency: int
-    capabilities: Any
+    capabilities: list[str]
     workerManagerID: WorkerManagerID
     activeTaskConcurrency: int
     assignedTasks: int
@@ -281,7 +275,7 @@ class WorkerManagerCommand(BaseMessage):
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int
-        capabilities: Any
+        capabilities: list[str]
 
 class ObjectInstruction(BaseMessage):
     instructionType: "ObjectInstruction.ObjectInstructionType"
@@ -350,14 +344,14 @@ class StateScheduler(BaseMessage):
 class StateWorker(BaseMessage):
     workerId: WorkerID
     state: WorkerState
-    capabilities: Any
+    capabilities: list[str]
 
 class StateTask(BaseMessage):
     taskId: TaskID
     functionName: bytes
     state: TaskState
     worker: WorkerID
-    capabilities: Any
+    capabilities: list[str]
     metadata: bytes
     objectBytes: int
     client: ClientID
