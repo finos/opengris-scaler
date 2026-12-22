@@ -7,8 +7,13 @@ from typing import List, Set
 from scaler.config.defaults import STORAGE_TOTALS_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher, ObjectStorageTotals
 from scaler.protocol.capnp import ObjectInstruction, ObjectManagerStatus, ObjectMetadata
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import ClientController, ObjectController, ObjectDetail, WorkerController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import (
+    ClientControllerMixin,
+    ObjectControllerMixin,
+    ObjectDetail,
+    WorkerControllerMixin,
+)
 from scaler.scheduler.object_usage.object_tracker import ObjectTracker, ObjectUsage
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID
@@ -32,8 +37,8 @@ class _ObjectCreation(ObjectUsage[ObjectID]):
         return self.object_size
 
 
-class VanillaObjectController(ObjectController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController) -> None:
+class ObjectController(ObjectControllerMixin, Looper, Reporter):
+    def __init__(self, config_controller: ConfigController) -> None:
         self._config_controller = config_controller
 
         self._object_tracker: ObjectTracker[ClientID, ObjectID, _ObjectCreation] = ObjectTracker(
@@ -46,8 +51,8 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         self._binder_monitor: AsyncPublisher
         self._connector_storage: AsyncObjectStorageConnector
 
-        self._client_manager: ClientController
-        self._worker_manager: WorkerController
+        self._client_manager: ClientControllerMixin
+        self._worker_manager: WorkerControllerMixin
 
         # The storage server's own view, refreshed by its routine: a status frame reports the last answer.
         self._storage_totals = ObjectStorageTotals()
@@ -57,8 +62,8 @@ class VanillaObjectController(ObjectController, Looper, Reporter):
         binder: AsyncBinder,
         binder_monitor: AsyncPublisher,
         connector_storage: AsyncObjectStorageConnector,
-        client_manager: ClientController,
-        worker_manager: WorkerController,
+        client_manager: ClientControllerMixin,
+        worker_manager: WorkerControllerMixin,
     ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor

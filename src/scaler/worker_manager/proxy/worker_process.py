@@ -31,7 +31,7 @@ from scaler.utility.otel import OtelService, ServiceName, relay_routines, send_r
 from scaler.utility.otel.semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.signal_handler import install_async_shutdown_handler
-from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.timeout_manager import TimeoutManager
 from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, ProcessorStatusProvider
@@ -228,10 +228,10 @@ class WorkerProcess(_SpawnProcess):
             execution_backend=self._execution_backend,
             on_drained=self.__on_drained,
         )
-        self._timeout_manager = VanillaTimeoutManager(
+        self._timeout_manager = TimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
         )
-        self._manager_timeout_manager = VanillaTimeoutManager(
+        self._manager_timeout_manager = TimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_manager_timeout
         )
 

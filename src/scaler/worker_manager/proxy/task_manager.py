@@ -22,8 +22,7 @@ from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.mixins import Looper
 from scaler.utility.serialization import serialize_failure
-from scaler.worker.agent.mixins import HeartbeatManager
-from scaler.worker.agent.mixins import TaskManager as TaskManagerMixin
+from scaler.worker.agent.mixins import HeartbeatManagerMixin, TaskManagerMixin
 from scaler.worker_manager.proxy.mixins import ExecutionBackend
 from scaler.worker_manager.proxy.task_actor import TaskActor
 
@@ -50,13 +49,13 @@ class TaskManager(Looper, TaskManagerMixin):
 
         self._connector_external: AsyncConnector
         self._connector_storage: AsyncObjectStorageConnector
-        self._heartbeat_manager: HeartbeatManager
+        self._heartbeat_manager: HeartbeatManagerMixin
 
     def register(
         self,
         connector_external: AsyncConnector,
         connector_storage: AsyncObjectStorageConnector,
-        heartbeat_manager: HeartbeatManager,
+        heartbeat_manager: HeartbeatManagerMixin,
     ) -> None:
         self._connector_external = connector_external
         self._connector_storage = connector_storage

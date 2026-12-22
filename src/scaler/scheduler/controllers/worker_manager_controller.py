@@ -20,8 +20,8 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeatEcho,
     WorkerState,
 )
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import TaskController, WorkerController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import TaskControllerMixin, WorkerControllerMixin
 from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_manager_status
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -58,13 +58,13 @@ class _WorkerManagerHolder:
 
 
 class WorkerManagerController(Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController, scaling_policy: ScalingPolicy) -> None:
+    def __init__(self, config_controller: ConfigController, scaling_policy: ScalingPolicy) -> None:
         self._config_controller = config_controller
         self._scaling_policy = scaling_policy
 
         self._binder: AsyncBinder
-        self._task_controller: TaskController
-        self._worker_controller: WorkerController
+        self._task_controller: TaskControllerMixin
+        self._worker_controller: WorkerControllerMixin
 
         self._managers: Dict[WorkerManagerID, _WorkerManagerHolder] = {}
         self._source_to_manager: Dict[bytes, _WorkerManagerHolder] = {}
@@ -72,7 +72,7 @@ class WorkerManagerController(Looper, Reporter):
         self._shutting_down = False
 
     def register(
-        self, binder: AsyncBinder, task_controller: TaskController, worker_controller: WorkerController
+        self, binder: AsyncBinder, task_controller: TaskControllerMixin, worker_controller: WorkerControllerMixin
     ) -> None:
         self._binder = binder
         self._task_controller = task_controller

@@ -30,14 +30,14 @@ from scaler.protocol.capnp import (
     WorkerManagerDisconnectNotification,
     WorkerManagerHeartbeat,
 )
-from scaler.scheduler.controllers.balance_controller import VanillaBalanceController
-from scaler.scheduler.controllers.client_controller import VanillaClientController
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.graph_controller import VanillaGraphTaskController
-from scaler.scheduler.controllers.information_controller import VanillaInformationController
-from scaler.scheduler.controllers.object_controller import VanillaObjectController
-from scaler.scheduler.controllers.task_controller import VanillaTaskController
-from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
+from scaler.scheduler.controllers.balance_controller import BalanceController
+from scaler.scheduler.controllers.client_controller import ClientController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.graph_controller import GraphTaskController
+from scaler.scheduler.controllers.information_controller import InformationController
+from scaler.scheduler.controllers.object_controller import ObjectController
+from scaler.scheduler.controllers.task_controller import TaskController
+from scaler.scheduler.controllers.worker_controller import WorkerController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.otel_metrics import EventLoopLagMonitor
 from scaler.scheduler.policies.utility import create_policies
@@ -61,7 +61,7 @@ class BoundSchedulerAddresses:
 
 class Scheduler:
     def __init__(self, config: SchedulerConfig) -> None:
-        self._config_controller = VanillaConfigController(config)
+        self._config_controller = ConfigController(config)
 
         self._identity = generate_identity_from_name("scheduler")
         self._backend = get_network_backend_from_env(io_threads=config.io_threads)
@@ -81,17 +81,17 @@ class Scheduler:
             config.policy.policy_engine_type, config.policy.policy_content
         )
 
-        self._client_manager = VanillaClientController(config_controller=self._config_controller)
-        self._object_controller = VanillaObjectController(config_controller=self._config_controller)
-        self._graph_controller = VanillaGraphTaskController(config_controller=self._config_controller)
-        self._task_controller = VanillaTaskController(config_controller=self._config_controller)
-        self._worker_controller = VanillaWorkerController(
+        self._client_manager = ClientController(config_controller=self._config_controller)
+        self._object_controller = ObjectController(config_controller=self._config_controller)
+        self._graph_controller = GraphTaskController(config_controller=self._config_controller)
+        self._task_controller = TaskController(config_controller=self._config_controller)
+        self._worker_controller = WorkerController(
             config_controller=self._config_controller, allocation_policy=self._allocation_policy
         )
-        self._balance_controller = VanillaBalanceController(
+        self._balance_controller = BalanceController(
             config_controller=self._config_controller, allocation_policy=self._allocation_policy
         )
-        self._information_controller = VanillaInformationController(config_controller=self._config_controller)
+        self._information_controller = InformationController(config_controller=self._config_controller)
         self._event_loop_lag_monitor = EventLoopLagMonitor()
         self._otel_forwarder = OtelForwarder()
         # until the object storage server answers that it exports by itself, or not at all

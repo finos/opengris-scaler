@@ -58,11 +58,11 @@ from scaler.utility.otel.semantic_conventions import (
 )
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.signal_handler import install_async_shutdown_handler
-from scaler.worker.agent.heartbeat_manager import VanillaHeartbeatManager
-from scaler.worker.agent.processor_manager import VanillaProcessorManager
-from scaler.worker.agent.profiling_manager import VanillaProfilingManager
-from scaler.worker.agent.task_manager import VanillaTaskManager
-from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.heartbeat_manager import HeartbeatManager
+from scaler.worker.agent.processor_manager import ProcessorManager
+from scaler.worker.agent.profiling_manager import ProfilingManager
+from scaler.worker.agent.task_manager import TaskManager
+from scaler.worker.agent.timeout_manager import TimeoutManager
 from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 
 logger = logging.getLogger(__name__)
@@ -144,10 +144,10 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._connector_manager: Optional[AsyncConnector] = None
         self._binder_internal: Optional[AsyncBinder] = None
         self._connector_storage: Optional[AsyncObjectStorageConnector] = None
-        self._task_manager: VanillaTaskManager
-        self._heartbeat_manager: VanillaHeartbeatManager
-        self._profiling_manager: VanillaProfilingManager
-        self._processor_manager: Optional[VanillaProcessorManager] = None
+        self._task_manager: TaskManager
+        self._heartbeat_manager: HeartbeatManager
+        self._profiling_manager: ProfilingManager
+        self._processor_manager: Optional[ProcessorManager] = None
 
         # True once the scheduler has acknowledged us at least once. Used to distinguish "the
         # scheduler was never reachable" from "the scheduler connection dropped after having worked",
@@ -274,7 +274,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self._connector_storage = self._backend.create_async_object_storage_connector(identity=self._ident)
 
-        self._heartbeat_manager = VanillaHeartbeatManager(
+        self._heartbeat_manager = HeartbeatManager(
             object_storage_address=self._object_storage_address,
             capabilities=self._capabilities,
             task_queue_size=self._task_queue_size,
@@ -282,15 +282,15 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             security_config=self._security_config,
         )
 
-        self._profiling_manager = VanillaProfilingManager()
-        self._task_manager = VanillaTaskManager(on_drained=self.__on_drained)
-        self._timeout_manager = VanillaTimeoutManager(
+        self._profiling_manager = ProfilingManager()
+        self._task_manager = TaskManager(on_drained=self.__on_drained)
+        self._timeout_manager = TimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
         )
-        self._manager_timeout_manager = VanillaTimeoutManager(
+        self._manager_timeout_manager = TimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_manager_timeout
         )
-        self._processor_manager = VanillaProcessorManager(
+        self._processor_manager = ProcessorManager(
             identity=self._ident,
             event_loop=self._event_loop,
             address_internal=self._address_internal,

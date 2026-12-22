@@ -14,7 +14,7 @@ from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
 from scaler.utility.otel import empty_trace_context
 from scaler.worker.agent import task_manager as task_manager_module
-from scaler.worker.agent.task_manager import VanillaTaskManager, _TaskState, _TaskTable
+from scaler.worker.agent.task_manager import TaskManager, _TaskState, _TaskTable
 
 NEXT_TIMEOUT_SECONDS = 1
 LOW_PRIORITY = 0
@@ -94,7 +94,7 @@ class TestTaskTable(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await asyncio.wait_for(next_entry, NEXT_TIMEOUT_SECONDS), added)
 
 
-class TestVanillaTaskManager(unittest.IsolatedAsyncioTestCase):
+class TestTaskManager(unittest.IsolatedAsyncioTestCase):
     async def test_a_task_off_its_processor_marks_it_on_its_span_before_its_result(self) -> None:
         """The worker task span shows when the task left its processor, apart from when its result was sent."""
         exporter = InMemorySpanExporter()
@@ -105,7 +105,7 @@ class TestVanillaTaskManager(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
         processor_manager = AsyncMock()
         processor_manager.current_task = MagicMock(return_value=None)
-        task_manager = VanillaTaskManager(on_drained=MagicMock())
+        task_manager = TaskManager(on_drained=MagicMock())
         task_manager.register(AsyncMock(), processor_manager)
 
         task = _task("ending", LOW_PRIORITY)
@@ -124,7 +124,7 @@ class TestVanillaTaskManager(unittest.IsolatedAsyncioTestCase):
         processor_manager = AsyncMock()
         processor_manager.current_task = MagicMock(return_value=None)
 
-        task_manager = VanillaTaskManager(on_drained=MagicMock())
+        task_manager = TaskManager(on_drained=MagicMock())
         task_manager.register(connector_external, processor_manager)
 
         task = _task("ending", LOW_PRIORITY)

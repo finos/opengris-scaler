@@ -13,8 +13,8 @@ from scaler.protocol.capnp import (
     TaskResult,
     TaskResultType,
 )
-from scaler.scheduler.controllers.client_controller import VanillaClientController
-from scaler.scheduler.controllers.graph_controller import VanillaGraphTaskController
+from scaler.scheduler.controllers.client_controller import ClientController
+from scaler.scheduler.controllers.graph_controller import GraphTaskController
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
 from scaler.utility.otel import empty_trace_context
 from tests.scheduler.controllers.task_state_graph_harness import (
@@ -47,8 +47,8 @@ class TestGraphControllerOrphanedSubtask(unittest.TestCase):
     """
 
     @staticmethod
-    def _controller_with_orphan(subtask_id: TaskID) -> VanillaGraphTaskController:
-        controller = VanillaGraphTaskController(config_controller=MagicMock())
+    def _controller_with_orphan(subtask_id: TaskID) -> GraphTaskController:
+        controller = GraphTaskController(config_controller=MagicMock())
         # Orphan: the subtask still maps to a graph id, but that graph is gone (already cleaned up).
         controller._task_id_to_graph_task_id[subtask_id] = TaskID(b"already-cleaned-up-graph")
         return controller
@@ -85,7 +85,7 @@ class TestGraphControllerCleanUp(unittest.TestCase):
         graph_task_id = TaskID(b"graph")
         subtask_ids = [TaskID(f"subtask-{i}".encode()) for i in range(3)]
 
-        controller = VanillaGraphTaskController(config_controller=MagicMock())
+        controller = GraphTaskController(config_controller=MagicMock())
         controller.register(
             binder=_async_mock(),
             binder_monitor=_async_mock(),
@@ -150,7 +150,7 @@ class TestGraphControllerCancelWithUnreadyTarget(unittest.TestCase):
 
         binder = _async_mock()
         task_controller = _async_mock()
-        controller = VanillaGraphTaskController(config_controller=MagicMock())
+        controller = GraphTaskController(config_controller=MagicMock())
         controller.register(
             binder=binder,
             binder_monitor=_async_mock(),
@@ -244,7 +244,7 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
 
         harness = TaskControllerHarness()
         harness.worker_controller.acquire_worker.side_effect = acquire_worker
-        client_controller = VanillaClientController(config_controller=MagicMock())
+        client_controller = ClientController(config_controller=MagicMock())
         client_controller.register(
             binder=harness.binder,
             binder_monitor=harness.binder_monitor,
@@ -269,8 +269,8 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     async def __start_graph(
         harness: TaskControllerHarness, parents_by_node: Dict[bytes, List[bytes]]
-    ) -> VanillaGraphTaskController:
-        controller = VanillaGraphTaskController(config_controller=MagicMock())
+    ) -> GraphTaskController:
+        controller = GraphTaskController(config_controller=MagicMock())
         controller.register(
             binder=harness.binder,
             binder_monitor=harness.binder_monitor,

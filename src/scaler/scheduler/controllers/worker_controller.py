@@ -17,8 +17,8 @@ from scaler.protocol.capnp import (
     WorkerState,
     WorkerStatus,
 )
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import TaskController, WorkerController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import TaskControllerMixin, WorkerControllerMixin
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
@@ -38,20 +38,22 @@ UINT8_MAX = 2**8 - 1
 UINT16_MAX = 2**16 - 1
 
 
-class VanillaWorkerController(WorkerController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
+class WorkerController(WorkerControllerMixin, Looper, Reporter):
+    def __init__(self, config_controller: ConfigController, allocation_policy: TaskAllocatePolicy) -> None:
         self._config_controller = config_controller
 
         self._binder: AsyncBinder
         self._binder_monitor: AsyncPublisher
-        self._task_controller: TaskController
+        self._task_controller: TaskControllerMixin
 
         self._worker_alive_since: Dict[WorkerID, Tuple[float, WorkerHeartbeat]] = dict()
         self._worker_to_manager: Dict[WorkerID, WorkerManagerID] = dict()
         self._manager_to_workers: Dict[WorkerManagerID, Set[WorkerID]] = dict()
         self._allocation_policy = allocation_policy
 
-    def register(self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskController) -> None:
+    def register(
+        self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskControllerMixin
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
         self._task_controller = task_controller

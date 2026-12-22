@@ -23,7 +23,7 @@ from scaler.utility.otel.semantic_conventions import (
     WORKER_TASK_SUSPENDED_EVENT,
 )
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
-from scaler.worker.agent.mixins import ProcessorManager, TaskManager
+from scaler.worker.agent.mixins import ProcessorManagerMixin, TaskManagerMixin
 
 tracer = trace.get_tracer(__name__)
 
@@ -143,16 +143,16 @@ class _TaskTable:
                 return None
 
 
-class VanillaTaskManager(Looper, TaskManager):
+class TaskManager(Looper, TaskManagerMixin):
     def __init__(self, on_drained: Callable[[], None]) -> None:
         self._on_drained = on_drained
 
         self._tasks = _TaskTable()
 
         self._connector_external: AsyncConnector
-        self._processor_manager: ProcessorManager
+        self._processor_manager: ProcessorManagerMixin
 
-    def register(self, connector: AsyncConnector, processor_manager: ProcessorManager) -> None:
+    def register(self, connector: AsyncConnector, processor_manager: ProcessorManagerMixin) -> None:
         self._connector_external = connector
         self._processor_manager = processor_manager
 
@@ -284,7 +284,7 @@ class VanillaTaskManager(Looper, TaskManager):
 
     @staticmethod
     def __end_spans(entry: _TaskEntry, status: StatusCode, outcome: str) -> None:
-        VanillaTaskManager.__end_queued_span(entry)
+        TaskManager.__end_queued_span(entry)
         span = trace.get_current_span(entry.context)
         span.add_event(outcome)
         span.set_status(Status(status))

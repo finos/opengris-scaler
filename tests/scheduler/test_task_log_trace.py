@@ -62,7 +62,7 @@ class TestTaskLogTrace(unittest.IsolatedAsyncioTestCase):
             task_id, OtelTraceContext(traceparent=traceparent, tracestate="", baggage=""), "work"
         )
 
-        await controller._VanillaTaskController__route(BalanceCancelRequested(task_id=task_id))  # type: ignore[attr-defined]
+        await controller._TaskController__route(BalanceCancelRequested(task_id=task_id))  # type: ignore[attr-defined]
 
         self.assertEqual(self.recorder.trace_ids, [CLIENT_TRACE_ID])
         self.assertFalse(trace.get_current_span().get_span_context().is_valid)  # detached once the event is handled

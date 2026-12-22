@@ -17,13 +17,13 @@ from scaler.protocol.capnp import (
     TaskResultType,
     TaskState,
 )
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
+from scaler.scheduler.controllers.config_controller import ConfigController
 from scaler.scheduler.controllers.mixins import (
-    ClientController,
-    GraphTaskController,
-    ObjectController,
-    TaskController,
-    WorkerController,
+    ClientControllerMixin,
+    GraphTaskControllerMixin,
+    ObjectControllerMixin,
+    TaskControllerMixin,
+    WorkerControllerMixin,
 )
 from scaler.scheduler.task.task_event import (
     WORKER_REPORTED_TASK_EVENTS,
@@ -90,18 +90,18 @@ def task_result_target(result_type: TaskResultType) -> TaskResultTargetStates:
             assert_never(result_type)
 
 
-class VanillaTaskController(TaskController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController) -> None:
+class TaskController(TaskControllerMixin, Looper, Reporter):
+    def __init__(self, config_controller: ConfigController) -> None:
         self._config_controller = config_controller
         self._binder: AsyncBinder
         self._binder_monitor: AsyncPublisher
         self._connector_storage: AsyncObjectStorageConnector
 
-        self._client_controller: ClientController
-        self._object_controller: ObjectController
-        self._worker_controller: WorkerController
+        self._client_controller: ClientControllerMixin
+        self._object_controller: ObjectControllerMixin
+        self._worker_controller: WorkerControllerMixin
 
-        self._graph_controller: GraphTaskController
+        self._graph_controller: GraphTaskControllerMixin
 
         self._task_id_to_task: Dict[TaskID, Task] = dict()
         # Live tasks naming each object, counted as tasks arrive and leave: a status report reads it per object.
@@ -115,10 +115,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         binder: AsyncBinder,
         binder_monitor: AsyncPublisher,
         connector_storage: AsyncObjectStorageConnector,
-        client_controller: ClientController,
-        object_controller: ObjectController,
-        worker_controller: WorkerController,
-        graph_controller: GraphTaskController,
+        client_controller: ClientControllerMixin,
+        object_controller: ObjectControllerMixin,
+        worker_controller: WorkerControllerMixin,
+        graph_controller: GraphTaskControllerMixin,
     ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor

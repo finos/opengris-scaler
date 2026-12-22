@@ -9,7 +9,7 @@ from scaler.protocol.capnp import Task, TaskCancel, TaskResultType
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
 from scaler.utility.otel import empty_trace_context
-from scaler.worker.agent.task_manager import VanillaTaskManager
+from scaler.worker.agent.task_manager import TaskManager
 
 ROUTINE_TIMEOUT_SECONDS = 1
 SETTLE_SECONDS = 0.01  # long enough for a routine that is not blocked to run
@@ -29,7 +29,7 @@ def _task(name: str, priority: int = LOW_PRIORITY) -> Task:
     )
 
 
-class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
+class TestTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         self.started: List[TaskID] = []
@@ -48,7 +48,7 @@ class TestVanillaTaskManagerDrain(unittest.IsolatedAsyncioTestCase):
 
         self.on_drained = MagicMock()
         self.connector = AsyncMock()
-        self.task_manager = VanillaTaskManager(on_drained=self.on_drained)
+        self.task_manager = TaskManager(on_drained=self.on_drained)
         self.task_manager.register(connector=self.connector, processor_manager=processor_manager)
 
     def __start(self, task: Task) -> None:

@@ -2,10 +2,10 @@ import time
 from typing import Callable
 
 from scaler.utility.mixins import Looper
-from scaler.worker.agent.mixins import TimeoutManager
+from scaler.worker.agent.mixins import TimeoutManagerMixin
 
 
-class VanillaTimeoutManager(Looper, TimeoutManager):
+class TimeoutManager(Looper, TimeoutManagerMixin):
     """Calls `on_timeout` once, when no peer message arrived for `death_timeout_seconds`."""
 
     def __init__(self, death_timeout_seconds: int, on_timeout: Callable[[], None]) -> None:

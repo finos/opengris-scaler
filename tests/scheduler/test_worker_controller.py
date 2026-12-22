@@ -9,9 +9,9 @@ from typing_extensions import override
 from scaler.io.utility import deserialize, serialize
 from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, ErrorCode
 from scaler.protocol.capnp import BaseMessage, Task, WorkerDisconnectNotification, WorkerHeartbeat, WorkerState
-from scaler.scheduler.controllers.mixins import ConfigController, TaskController
-from scaler.scheduler.controllers.task_controller import VanillaTaskController
-from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
+from scaler.scheduler.controllers.mixins import ConfigControllerMixin, TaskControllerMixin
+from scaler.scheduler.controllers.task_controller import TaskController
+from scaler.scheduler.controllers.worker_controller import WorkerController
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.scheduler.policies.utility import create_policies
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
@@ -39,17 +39,17 @@ def _received_heartbeat(draining: bool) -> WorkerHeartbeat:
     return message
 
 
-class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTestCase):
+class TestWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-        config_controller = MagicMock(spec=ConfigController)
+        config_controller = MagicMock(spec=ConfigControllerMixin)
         self.allocation_policy, _ = create_policies("simple", "allocate=capability; scaling=vanilla")
 
-        self.controller = VanillaWorkerController(config_controller, self.allocation_policy)
-        self.task_controller = MagicMock(spec=TaskController)
+        self.controller = WorkerController(config_controller, self.allocation_policy)
+        self.task_controller = MagicMock(spec=TaskControllerMixin)
         self.controller.register(AsyncMock(), AsyncMock(), self.task_controller)
 
     async def _connect_worker_holding_a_task(self) -> None:
@@ -88,21 +88,21 @@ class TestVanillaWorkerControllerOnDrainingHeartbeat(unittest.IsolatedAsyncioTes
         self.task_controller.on_task_balance_cancel.assert_called_once_with(_TASK_ID)
 
 
-class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsyncioTestCase):
+class TestWorkerControllerOnDisconnectNotification(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-        config_controller = MagicMock(spec=ConfigController)
+        config_controller = MagicMock(spec=ConfigControllerMixin)
         self.allocation_policy = MagicMock(spec=TaskAllocatePolicy)
         self.allocation_policy.remove_worker.return_value = list[TaskID]()
 
-        self.controller = VanillaWorkerController(config_controller, self.allocation_policy)
+        self.controller = WorkerController(config_controller, self.allocation_policy)
 
         self.binder = AsyncMock()
         self.binder_monitor = AsyncMock()
-        self.task_controller = MagicMock(spec=TaskController)
+        self.task_controller = MagicMock(spec=TaskControllerMixin)
         self.controller.register(self.binder, self.binder_monitor, self.task_controller)
 
         self.controller._worker_alive_since[_WORKER_ID] = (time.time(), MagicMock())
@@ -196,8 +196,8 @@ class TestWorkerControllerMassEviction(unittest.TestCase):
 
         config.get_config.side_effect = get_config
         allocation_policy, _ = create_policies("simple", "allocate=capability; scaling=vanilla")
-        worker_controller = VanillaWorkerController(config, allocation_policy)
-        task_controller = VanillaTaskController(config)
+        worker_controller = WorkerController(config, allocation_policy)
+        task_controller = TaskController(config)
 
         binder = _DeadableBinder()
         monitor = _NullMonitor()

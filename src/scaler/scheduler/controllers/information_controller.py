@@ -3,13 +3,13 @@ import psutil
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
 from scaler.protocol.capnp import InformationRequest, Resource, StateObject, StateScheduler
 from scaler.protocol.helpers import to_capnp_cpu
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
+from scaler.scheduler.controllers.config_controller import ConfigController
 from scaler.scheduler.controllers.mixins import (
-    ClientController,
-    InformationController,
-    ObjectController,
-    TaskController,
-    WorkerController,
+    ClientControllerMixin,
+    InformationControllerMixin,
+    ObjectControllerMixin,
+    TaskControllerMixin,
+    WorkerControllerMixin,
 )
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.otel_metrics import SchedulerMetrics
@@ -17,8 +17,8 @@ from scaler.utility.memory import get_memory_limit_and_available, get_process_me
 from scaler.utility.mixins import Looper
 
 
-class VanillaInformationController(InformationController, Looper):
-    def __init__(self, config_controller: VanillaConfigController) -> None:
+class InformationController(InformationControllerMixin, Looper):
+    def __init__(self, config_controller: ConfigController) -> None:
         self._config_controller = config_controller
 
         self._process = psutil.Process()
@@ -26,20 +26,20 @@ class VanillaInformationController(InformationController, Looper):
 
         self._monitor_binder: AsyncPublisher
         self._binder: AsyncBinder
-        self._client_controller: ClientController
-        self._object_controller: ObjectController
-        self._task_controller: TaskController
-        self._worker_controller: WorkerController
+        self._client_controller: ClientControllerMixin
+        self._object_controller: ObjectControllerMixin
+        self._task_controller: TaskControllerMixin
+        self._worker_controller: WorkerControllerMixin
         self._worker_manager_controller: WorkerManagerController
 
     def register_managers(
         self,
         monitor_binder: AsyncPublisher,
         binder: AsyncBinder,
-        client_controller: ClientController,
-        object_controller: ObjectController,
-        task_controller: TaskController,
-        worker_controller: WorkerController,
+        client_controller: ClientControllerMixin,
+        object_controller: ObjectControllerMixin,
+        task_controller: TaskControllerMixin,
+        worker_controller: WorkerControllerMixin,
         worker_manager_controller: WorkerManagerController,
     ) -> None:
         self._monitor_binder = monitor_binder

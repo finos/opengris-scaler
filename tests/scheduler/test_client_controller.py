@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import ClientDisconnect, TaskCancel, UnitShutdown, WorkerManagerHeartbeat
-from scaler.scheduler.controllers.client_controller import VanillaClientController
+from scaler.scheduler.controllers.client_controller import ClientController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import ClientID, TaskID
@@ -19,7 +19,7 @@ class TestClientControllerDisconnect(unittest.TestCase):
     """A client that is gone must not keep its workers: a worker refuses an unforced cancel of a running task."""
 
     def test_disconnect_force_cancels_the_clients_tasks(self) -> None:
-        controller = VanillaClientController(config_controller=MagicMock())
+        controller = ClientController(config_controller=MagicMock())
 
         cancelled: List[Tuple[ClientID, TaskCancel]] = []
 
@@ -43,7 +43,7 @@ class TestClientControllerDisconnect(unittest.TestCase):
         for task_id in task_ids:
             controller.on_task_begin(client_id, task_id)
 
-        disconnect = controller._VanillaClientController__on_client_disconnect  # type: ignore[attr-defined]
+        disconnect = controller._ClientController__on_client_disconnect  # type: ignore[attr-defined]
         _run(disconnect(client_id))
 
         self.assertEqual(len(cancelled), len(task_ids))
@@ -78,7 +78,7 @@ class TestClientControllerShutdown(unittest.IsolatedAsyncioTestCase):
         binder = AsyncMock()
         worker_manager_controller.register(binder, MagicMock(), MagicMock())
 
-        controller = VanillaClientController(config_controller=config_controller)
+        controller = ClientController(config_controller=config_controller)
         controller.register(
             binder=binder,
             binder_monitor=AsyncMock(),
