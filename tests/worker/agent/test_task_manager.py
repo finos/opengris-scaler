@@ -21,7 +21,7 @@ def _task(name: str, priority: int) -> Task:
         metadata=TaskFlags(priority=priority).serialize(),
         funcObjectId=b"",
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
 
 

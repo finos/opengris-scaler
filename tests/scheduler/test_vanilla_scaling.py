@@ -1,5 +1,5 @@
 import unittest
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from typing_extensions import override
 
@@ -51,16 +51,16 @@ class TestVanillaScalingPolicy(unittest.TestCase):
 
     def test_tasks_with_no_workers_targets_one(self) -> None:
         """Tasks present but no workers: desired = 1 to bootstrap."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(5)}
         request = self._single_request(tasks, {}, WorkerManagerID(b"mgr"), [])
 
         self.assertEqual(request.taskConcurrency, 1)
 
     def test_high_task_ratio_targets_current_plus_one(self) -> None:
         """Task/worker ratio above upper threshold scales by +1 toward equilibrium."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(20)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(20)}
         managed = [WorkerID(b"w0")]
-        workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=5) for wid in managed}
+        workers = {wid: _create_mock_worker_heartbeat(queued_tasks=5) for wid in managed}
         request = self._single_request(tasks, workers, WorkerManagerID(b"mgr"), managed, max_task_concurrency=10)
 
         self.assertEqual(request.taskConcurrency, 2)
@@ -68,9 +68,9 @@ class TestVanillaScalingPolicy(unittest.TestCase):
     def test_no_tasks_with_workers_targets_zero(self) -> None:
         """No tasks but managers exist: desired drains to 0."""
         workers = {
-            WorkerID(b"w0"): _create_mock_worker_heartbeat({}, queued_tasks=0),
-            WorkerID(b"w1"): _create_mock_worker_heartbeat({}, queued_tasks=1),
-            WorkerID(b"w2"): _create_mock_worker_heartbeat({}, queued_tasks=2),
+            WorkerID(b"w0"): _create_mock_worker_heartbeat(queued_tasks=0),
+            WorkerID(b"w1"): _create_mock_worker_heartbeat(queued_tasks=1),
+            WorkerID(b"w2"): _create_mock_worker_heartbeat(queued_tasks=2),
         }
         managed = list(workers.keys())
         request = self._single_request({}, workers, WorkerManagerID(b"mgr"), managed)
@@ -79,8 +79,8 @@ class TestVanillaScalingPolicy(unittest.TestCase):
 
     def test_few_tasks_with_many_workers_targets_min_keep(self) -> None:
         """Low task ratio shrinks toward ceil(tasks / upper_task_ratio) min_keep."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=i) for i in range(10)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(5)}
+        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat(queued_tasks=i) for i in range(10)}
         managed = list(workers.keys())
         request = self._single_request(tasks, workers, WorkerManagerID(b"mgr"), managed)
 
@@ -89,9 +89,9 @@ class TestVanillaScalingPolicy(unittest.TestCase):
 
     def test_max_concurrency_clamps_then_emits(self) -> None:
         """Ratio asks for current+1 but cap clamps to current -> emits setDesired(current)."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(50)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(50)}
         managed = [WorkerID(b"w0"), WorkerID(b"w1")]
-        workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=20) for wid in managed}
+        workers = {wid: _create_mock_worker_heartbeat(queued_tasks=20) for wid in managed}
         request = self._single_request(tasks, workers, WorkerManagerID(b"mgr"), managed, max_task_concurrency=2)
 
         # Ratio would say desired=3, cap clamps to 2; emits setDesired(2).
@@ -100,15 +100,14 @@ class TestVanillaScalingPolicy(unittest.TestCase):
     def test_draining_workers_are_not_supply(self) -> None:
         """A draining worker takes no new task and the manager does not count it, so the ratio and the +1 skip it."""
         managed = [WorkerID(f"w{i}".encode()) for i in range(10)]
-        workers = {wid: _create_mock_worker_heartbeat({}, draining=i >= 5) for i, wid in enumerate(managed)}
+        workers = {wid: _create_mock_worker_heartbeat(draining=i >= 5) for i, wid in enumerate(managed)}
         serving = managed[:5]
 
         # 5 serving workers: 120 tasks is a ratio of 24 and 60 tasks one of 12, both above 10, so 5 + 1
         for task_count in (120, 60):
             with self.subTest(task_count=task_count):
                 tasks = {
-                    TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {})
-                    for _ in range(task_count)
+                    TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(task_count)
                 }
                 request = self._single_request(
                     tasks, workers, WorkerManagerID(b"mgr"), serving, max_task_concurrency=100
@@ -207,8 +206,8 @@ class TestVanillaBounds(unittest.TestCase):
         policy = VanillaScalingPolicy(
             {WorkerManagerID(b"native"): WorkerManagerBounds(max_task_concurrency=8, min_task_concurrency=8)}
         )
-        native_workers = {WorkerID(f"native-{i}".encode()): _create_mock_worker_heartbeat({}) for i in range(8)}
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
+        native_workers = {WorkerID(f"native-{i}".encode()): _create_mock_worker_heartbeat() for i in range(8)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(5)}
         manager_infos = {
             manager_id: _create_worker_manager_info(
                 manager_id, max_task_concurrency=100, worker_count=8 if manager_id == WorkerManagerID(b"native") else 0
@@ -265,7 +264,7 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
     def test_drain_all_when_idle(self) -> None:
         """With workers connected and no tasks, the policy targets desired=0 and emits
         setDesired(0) so the manager can drain its workers."""
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=0) for i in range(4)}
+        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat(queued_tasks=0) for i in range(4)}
         managed = list(workers.keys())
         manager_id = WorkerManagerID(b"mgr")
         info = _create_worker_manager_info(manager_id, worker_count=len(managed))
@@ -282,8 +281,8 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
         """With few tasks relative to workers (ratio below lower threshold), the policy
         targets ceil(tasks/upper_task_ratio) and emits setDesired with that smaller count."""
         # 5 tasks, 10 connected workers -> ratio 0.5 < 1; floor = max(1, ceil(5/10)) = 1.
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(5)}
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=i) for i in range(10)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(5)}
+        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat(queued_tasks=i) for i in range(10)}
         managed = list(workers.keys())
         manager_id = WorkerManagerID(b"mgr")
         info = _create_worker_manager_info(manager_id, worker_count=len(managed))
@@ -300,8 +299,8 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
         """With the task/worker ratio inside [lower, upper], the policy targets the current
         worker count and emits setDesired(current) unconditionally."""
         # 15 tasks, 5 workers -> ratio 3, in [1, 10]; desired = current = 5.
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(15)}
-        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat({}, queued_tasks=i) for i in range(5)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(15)}
+        workers = {WorkerID(f"w{i}".encode()): _create_mock_worker_heartbeat(queued_tasks=i) for i in range(5)}
         managed = list(workers.keys())
         manager_id = WorkerManagerID(b"mgr")
         info = _create_worker_manager_info(manager_id, worker_count=len(managed))
@@ -315,7 +314,7 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
         self.assertEqual(requests[0].taskConcurrency, 5)
 
 
-def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
+def _create_mock_task(task_id: TaskID) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,
@@ -323,13 +322,11 @@ def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities=capabilities,
+        capabilities=[],
     )
 
 
-def _create_mock_worker_heartbeat(
-    capabilities: Dict[str, int], queued_tasks: int = 0, draining: bool = False
-) -> WorkerHeartbeat:
+def _create_mock_worker_heartbeat(queued_tasks: int = 0, draining: bool = False) -> WorkerHeartbeat:
     return WorkerHeartbeat(
         agent=Resource(cpu=1, rss=1000000),
         rssFree=500000,
@@ -338,21 +335,18 @@ def _create_mock_worker_heartbeat(
         latencyMicroseconds=100,
         taskLock=False,
         processors=[],
-        capabilities=capabilities,
+        capabilities=[],
         workerManagerID=WorkerManagerID(b"test"),
         state=WorkerState.draining if draining else WorkerState.active,
     )
 
 
 def _create_worker_manager_info(
-    worker_manager_id: WorkerManagerID,
-    max_task_concurrency: int = 10,
-    capabilities: Optional[Dict[str, int]] = None,
-    worker_count: int = 0,
+    worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, worker_count: int = 0
 ) -> WorkerManagerInfo:
     return WorkerManagerInfo(
         manager_id=worker_manager_id,
         max_task_concurrency=max_task_concurrency,
         worker_count=worker_count,
-        capabilities=capabilities or {},
+        capabilities=frozenset(),
     )

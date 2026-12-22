@@ -13,6 +13,7 @@ from typing_extensions import override
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.utility import deserialize, serialize
 from scaler.protocol.capnp import (
     BaseMessage,
@@ -20,7 +21,6 @@ from scaler.protocol.capnp import (
     ObjectMetadata,
     Task,
     TaskCancel,
-    TaskCapability,
     UnitAdmit,
     UnitCounts,
     UnitDraining,
@@ -34,7 +34,6 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
 )
-from scaler.protocol.helpers import dict_to_capabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
@@ -73,7 +72,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
                 scale_down_cooldown_seconds=60,
             ),
             heartbeat_interval_seconds=5,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             create_provisioner=lambda _children_address: provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
@@ -86,7 +85,7 @@ class TestChildManagerTaskConcurrency(unittest.IsolatedAsyncioTestCase):
         """Send a child manager heartbeat from `unit_id`, and return the task concurrency the runner asks of it."""
         heartbeat = WorkerManagerHeartbeat(
             maxTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
-            capabilities=dict_to_capabilities({}),
+            capabilities=[],
             workerManagerID=WorkerManagerID(unit_id.encode()),
             activeTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
             assignedTasks=assigned_tasks,
@@ -144,7 +143,7 @@ class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
                 worker_manager_id=WorkerManagerID(b"mgr"),
             ),
             heartbeat_interval_seconds=5,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             create_provisioner=lambda _children_address: self.provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             parent_address=AddressConfig.from_string("tcp://127.0.0.1:3"),
@@ -212,7 +211,7 @@ class TestUnitMessages(unittest.IsolatedAsyncioTestCase):
             serialize(
                 WorkerManagerHeartbeat(
                     maxTaskConcurrency=TASK_CONCURRENCY_PER_UNIT,
-                    capabilities=dict_to_capabilities({}),
+                    capabilities=[],
                     workerManagerID=WorkerManagerID(unit_id.encode()),
                     activeTaskConcurrency=0,
                     assignedTasks=0,
@@ -297,7 +296,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
                 worker_manager_id=WorkerManagerID(b"mgr"),
             ),
             heartbeat_interval_seconds=5,
-            capabilities={"cpu": 4},
+            capabilities=CapabilitiesConfig.from_set({"linux", "cpu"}),
             create_provisioner=lambda _children_address: self.provisioner,
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
         )
@@ -306,6 +305,11 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         self.runner._connector_parent = connector
         # _get_loops creates the controller after the bind, which never runs here
         self.runner._create_unit_controller(AddressConfig.from_string("tcp://127.0.0.1:2"))
+
+    async def test_heartbeat_advertises_sorted_capabilities(self) -> None:
+        await self.runner._send_heartbeat()
+        heartbeat = self.send_mock.call_args.args[0]
+        self.assertEqual(list(WorkerManagerHeartbeat.from_bytes(heartbeat.to_bytes()).capabilities), ["cpu", "linux"])
 
     async def test_a_manager_without_a_limit_advertises_no_limit_on_the_wire(self) -> None:
         """NO_LIMIT is not multiplied by the task concurrency per unit, and survives serialization."""
@@ -330,9 +334,7 @@ class TestWorkerManagerHandleCommand(unittest.IsolatedAsyncioTestCase):
         cmd = WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[
                 WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=3, capabilities=[]),
-                WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                    taskConcurrency=5, capabilities=[TaskCapability(name="gpu", value=-1)]
-                ),
+                WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=5, capabilities=["gpu"]),
             ]
         )
 
@@ -419,7 +421,7 @@ class TestWorkerManagerReadyFile(unittest.IsolatedAsyncioTestCase):
                 worker_manager_id=WorkerManagerID(b"mgr"),
             ),
             heartbeat_interval_seconds=5,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             create_provisioner=lambda _children_address: MagicMock(spec=UnitProvisioner),
             children_address=AddressConfig.from_string("tcp://127.0.0.1:2"),
             ready_file=self.ready_file,
@@ -486,7 +488,7 @@ class TestWorkerProcessOnReceiveExternal(unittest.IsolatedAsyncioTestCase):
             name="test_worker",
             address=MagicMock(),
             object_storage_address=None,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             base_concurrency=1,
             heartbeat_interval_seconds=1,
             death_timeout_seconds=10,
@@ -568,7 +570,7 @@ def _make_task(source: Optional[ClientID] = None) -> Task:
         metadata=TaskFlags(priority=0).serialize(),
         funcObjectId=ObjectID.generate_object_id(source),
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
 
 

@@ -5,7 +5,7 @@ import pathlib
 import signal
 import sys
 import tempfile
-from typing import Callable, Dict, Optional, assert_never
+from typing import Callable, Optional, assert_never
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -17,6 +17,7 @@ from scaler.config.constants import (
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io import ymq
 from scaler.io.mixins import AsyncBinder, AsyncConnector, ConnectorRemoteType, NetworkBackend
 from scaler.io.network_backends import get_network_backend_from_env
@@ -35,7 +36,7 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
 )
-from scaler.protocol.helpers import dict_to_capabilities
+from scaler.utility.capability import capabilities_to_list
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
@@ -62,7 +63,7 @@ class WorkerManagerRunner:
         name: str,
         worker_manager_config: WorkerManagerConfig,
         heartbeat_interval_seconds: int,
-        capabilities: Dict[str, int],
+        capabilities: CapabilitiesConfig,
         create_provisioner: Callable[[AddressConfig], UnitProvisioner],
         children_address: AddressConfig,
         io_threads: int = 1,
@@ -165,7 +166,7 @@ class WorkerManagerRunner:
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
                 maxTaskConcurrency=max_task_concurrency,
-                capabilities=dict_to_capabilities(self._capabilities),
+                capabilities=capabilities_to_list(self._capabilities.capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,
@@ -298,7 +299,8 @@ class WorkerManagerRunner:
         if requests is None:
             logger.warning("Unknown action: received WorkerManagerCommand with no recognized payload")
             return
-        self._unit_controller.set_desired_task_concurrency(extract_desired_count(list(requests), self._capabilities))
+        desired = extract_desired_count(list(requests), self._capabilities.capabilities)
+        self._unit_controller.set_desired_task_concurrency(desired)
         self._write_ready_file()
 
     def _write_ready_file(self) -> None:

@@ -254,9 +254,10 @@ class TestScalerAllConfigShape(unittest.TestCase):
         self.assertIn("/tmp/wm.log", config.worker_managers[0].logging_config.paths)
 
     def test_worker_config_per_worker_capabilities(self) -> None:
-        config = self._parse(self._native_base(per_worker_capabilities="linux,cpu=4"))
+        config = self._parse(self._native_base(per_worker_capabilities="linux,cpu"))
         caps = config.worker_managers[0].worker_config.per_worker_capabilities
-        self.assertIn("linux", caps.capabilities)
+        self.assertEqual(caps.capabilities, {"linux", "cpu"})
+        self.assertEqual(str(caps), "cpu,linux")
 
     def test_worker_config_death_timeout_seconds(self) -> None:
         config = self._parse(self._native_base(death_timeout_seconds=400))

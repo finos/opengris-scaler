@@ -1,5 +1,4 @@
 import dataclasses
-import logging
 import typing
 from collections import OrderedDict, defaultdict
 from itertools import takewhile
@@ -10,8 +9,6 @@ from sortedcontainers import SortedList
 from scaler.protocol.capnp import Task
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.utility.identifiers import TaskID, WorkerID
-
-logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -53,14 +50,11 @@ class CapabilityAllocatePolicy(TaskAllocatePolicy):
         self._capability_to_worker_ids: Dict[str, Set[WorkerID]] = {}
         self._draining_worker_ids: Set[WorkerID] = set()
 
-    def add_worker(self, worker: WorkerID, capabilities: Dict[str, int], queue_size: int) -> bool:
-        if any(capability_value != -1 for capability_value in capabilities.values()):
-            logger.warning(f"allocate policy ignores non-infinite worker capabilities: {capabilities!r}.")
-
+    def add_worker(self, worker: WorkerID, capabilities: set[str], queue_size: int) -> bool:
         if worker in self._worker_id_to_worker:
             return False
 
-        worker_holder = _WorkerHolder(worker_id=worker, capabilities=set(capabilities.keys()), queue_size=queue_size)
+        worker_holder = _WorkerHolder(worker_id=worker, capabilities=capabilities.copy(), queue_size=queue_size)
         self._worker_id_to_worker[worker] = worker_holder
 
         for capability in worker_holder.capabilities:
@@ -257,7 +251,8 @@ class CapabilityAllocatePolicy(TaskAllocatePolicy):
     def assign_task(self, task: Task) -> WorkerID:
         # Worst-case time complexity is O(n_workers * len(task.capabilities))
 
-        available_workers = self.__get_available_workers_for_capabilities(task.capabilities)
+        capabilities = set(task.capabilities)
+        available_workers = self.__get_available_workers_for_capabilities(capabilities)
 
         if len(available_workers) == 0:
             return WorkerID.invalid_worker_id()
@@ -266,7 +261,7 @@ class CapabilityAllocatePolicy(TaskAllocatePolicy):
         # free queue task slots, but that might needlessly idle workers that have a smaller queue.
 
         min_loaded_worker = min(available_workers, key=lambda worker: worker.n_tasks())
-        min_loaded_worker.task_id_to_task[task.taskId] = _TaskHolder(task.taskId, set(task.capabilities.keys()))
+        min_loaded_worker.task_id_to_task[task.taskId] = _TaskHolder(task.taskId, capabilities)
 
         self._task_id_to_worker_id[task.taskId] = min_loaded_worker.worker_id
 
@@ -283,8 +278,8 @@ class CapabilityAllocatePolicy(TaskAllocatePolicy):
 
         return worker_id
 
-    def has_available_worker(self, capabilities: Optional[Dict[str, int]] = None) -> bool:
-        return len(self.__get_available_workers_for_capabilities(capabilities or {})) > 0
+    def has_available_worker(self, capabilities: Optional[set[str]] = None) -> bool:
+        return len(self.__get_available_workers_for_capabilities(capabilities or set())) > 0
 
     def statistics(self) -> Dict[WorkerID, Dict[str, Any]]:
         return {
@@ -292,15 +287,15 @@ class CapabilityAllocatePolicy(TaskAllocatePolicy):
             for worker in self._worker_id_to_worker.values()
         }
 
-    def __get_available_workers_for_capabilities(self, capabilities: Dict[str, int]) -> List[_WorkerHolder]:
+    def __get_available_workers_for_capabilities(self, capabilities: set[str]) -> List[_WorkerHolder]:
         # Worst-case time complexity is O(n_workers * len(capabilities))
 
-        if any(capability not in self._capability_to_worker_ids for capability in capabilities.keys()):
+        if any(capability not in self._capability_to_worker_ids for capability in capabilities):
             return []
 
         matching_worker_ids = set(self._worker_id_to_worker.keys()) - self._draining_worker_ids
 
-        for capability in capabilities.keys():
+        for capability in capabilities:
             matching_worker_ids.intersection_update(self._capability_to_worker_ids[capability])
 
         matching_workers = [self._worker_id_to_worker[worker_id] for worker_id in matching_worker_ids]

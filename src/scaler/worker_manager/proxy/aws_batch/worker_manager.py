@@ -24,7 +24,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._config = config
         self._base_concurrency = config.max_concurrent_jobs
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         config = self._config
@@ -89,7 +89,7 @@ class AWSBatchWorkerManager:
             name="worker_manager_aws_batch",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
+            capabilities=config.worker_config.per_worker_capabilities,
             create_provisioner=lambda children_address: AWSBatchWorkerProvisioner(config, max_units, children_address),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,

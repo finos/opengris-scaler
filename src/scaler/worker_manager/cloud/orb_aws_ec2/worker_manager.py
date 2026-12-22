@@ -23,7 +23,6 @@ from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
@@ -262,7 +261,7 @@ class ORBAWSEC2WorkerManager:
             name="worker_manager_orb_aws_ec2",
             worker_manager_config=self._config.worker_manager_config,
             heartbeat_interval_seconds=self._config.worker_config.heartbeat_interval_seconds,
-            capabilities=self._config.worker_config.per_worker_capabilities.capabilities,
+            capabilities=self._config.worker_config.per_worker_capabilities,
             create_provisioner=create_provisioner,
             children_address=children_address,
             io_threads=self._config.worker_config.io_threads,
@@ -448,11 +447,9 @@ set +e
         if worker_manager_config.object_storage_address:
             script += f" \\\n    --object-storage-address {worker_manager_config.object_storage_address!r}"
 
-        capabilities = worker_config.per_worker_capabilities.capabilities
+        capabilities = str(worker_config.per_worker_capabilities)
         if capabilities:
-            cap_str = format_capabilities(capabilities)
-            if cap_str.strip():
-                script += f" \\\n    --per-worker-capabilities {cap_str}"
+            script += f" \\\n    --per-worker-capabilities={capabilities}"
 
         script += " > /var/log/opengris-scaler.log 2>&1 &\n"
 
