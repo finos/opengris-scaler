@@ -10,6 +10,7 @@ from scaler.utility.otel import OtelService, configure_otel
 logger = logging.getLogger(__name__)
 
 _faulthandler_file: typing.Optional[typing.IO[str]] = None
+_crash_dump_stream: typing.IO[str] = sys.stderr
 
 
 def bootstrap_process(
@@ -32,22 +33,28 @@ def bootstrap_process(
         configure_otel(otel_service, logging_level)
 
 
+def get_crash_dump_stream() -> typing.IO[str]:
+    """The stream this process writes its crash dumps to: stderr until bootstrap_process() picks the log."""
+    return _crash_dump_stream
+
+
 def __enable_faulthandler(log_path: str) -> None:
-    global _faulthandler_file
+    global _crash_dump_stream, _faulthandler_file
 
     if _faulthandler_file is not None:
         _faulthandler_file.close()
         _faulthandler_file = None
+    _crash_dump_stream = sys.stderr
 
     log_type = detect_log_type(log_path)
     if log_type in {LogType.Stdout, LogType.Stderr}:
-        stream = sys.stdout if log_type == LogType.Stdout else sys.stderr
-        faulthandler.enable(file=stream, all_threads=True)
-        logger.info(f"fatal signal crash dumps will be written to {stream.name}")
+        _crash_dump_stream = sys.stdout if log_type == LogType.Stdout else sys.stderr
+        faulthandler.enable(file=_crash_dump_stream, all_threads=True)
+        logger.info(f"fatal signal crash dumps will be written to {_crash_dump_stream.name}")
         return
 
     try:
-        _faulthandler_file = open(log_path, "a")
+        _crash_dump_stream = _faulthandler_file = open(log_path, "a")
         faulthandler.enable(file=_faulthandler_file, all_threads=True)
         logger.info(f"fatal signal crash dumps will be written to {log_path!r}")
     except OSError:

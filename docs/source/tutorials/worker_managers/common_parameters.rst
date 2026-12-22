@@ -70,3 +70,8 @@ Logging and Event Loop
 * ``--logging-level`` (``-ll``): Logging level: ``DEBUG``, ``INFO``, ``WARNING``, ``ERROR``, ``CRITICAL`` (default: ``WARNING``).
 * ``--logging-paths`` (``-lp``): Paths where logs are written. Defaults to ``/dev/stdout``. Multiple paths can be specified.
 * ``--logging-config-file`` (``-lcf``): Path to a Python logging configuration file (``.conf`` format).
+
+A worker manager whose event loop is blocked for 10 minutes exits with code 1, and writes the stack of every thread to its log.
+Run it under a supervisor that starts it again, such as systemd or a container restart policy.
+Its local workers exit with it, and their running tasks run again.
+A cluster started with ``scaler config.toml`` stops when one of its processes exits, so it stops too.

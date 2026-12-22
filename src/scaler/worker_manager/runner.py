@@ -1,4 +1,5 @@
 import asyncio
+import faulthandler
 import logging
 import os
 import pathlib
@@ -15,6 +16,8 @@ from scaler.config.constants import (
     OTEL_RELAY_SEND_INTERVAL_SECONDS,
     WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
+    WORKER_MANAGER_WATCHDOG_RESET_INTERVAL_SECONDS,
+    WORKER_MANAGER_WATCHDOG_TIMEOUT_SECONDS,
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig
@@ -48,6 +51,7 @@ from scaler.utility.otel import (
     send_remaining_otel_batches,
 )
 from scaler.utility.otel.forwarder import OtelForwarder
+from scaler.utility.process_bootstrap import get_crash_dump_stream
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
 from scaler.worker_manager.mixins import HelloAnswer, UnitController
@@ -213,6 +217,9 @@ class WorkerManagerRunner:
                 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
                 swallow_routine_errors=True,
             ),
+            create_async_loop_routine(
+                self._reset_watchdog, WORKER_MANAGER_WATCHDOG_RESET_INTERVAL_SECONDS, swallow_routine_errors=True
+            ),
             self._quit_when_shut_down(),
         ]
 
@@ -225,6 +232,8 @@ class WorkerManagerRunner:
             logger.exception(f"{self._ident!r}: failed with unhandled exception:\n{e}")
         except Exception:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
+        finally:
+            faulthandler.cancel_dump_traceback_later()  # terminate() may take longer than the watchdog allows
 
         # gather re-raises the first error but leaves the other loops running: stop them before the units stop
         for loop_task in loop_tasks:
@@ -251,6 +260,12 @@ class WorkerManagerRunner:
         assert self._connector_parent is not None
         for batch in buffer.drain():
             await self._connector_parent.send(batch, detached=True)
+
+    async def _reset_watchdog(self) -> None:
+        """Restart the countdown to the exit of a hung process, with code 1 and every thread's stack in the log."""
+        faulthandler.dump_traceback_later(
+            WORKER_MANAGER_WATCHDOG_TIMEOUT_SECONDS, exit=True, file=get_crash_dump_stream()
+        )
 
     def _create_unit_controller(self, children_address: AddressConfig) -> None:
         self._unit_controller = self._unit_controller_factory(children_address)
