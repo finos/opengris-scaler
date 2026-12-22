@@ -1,13 +1,19 @@
 import struct
-from typing import Dict
+from typing import Any, Dict, List, Tuple
 
 import bidict
 
+from scaler.config.constants import RESOURCE_CPU_MAX, RESOURCE_CPU_UNITS_PER_PERCENT
 from scaler.protocol import capnp
 from scaler.protocol.capnp import ObjectID as CapnpObjectID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
 
 OBJECT_ID_FORMAT = "!QQQQ"
+
+
+def to_capnp_cpu(cpu_percent: float) -> int:
+    """A psutil cpu_percent() reading as a Resource's cpu, clamped: one over a sub-millisecond interval can overflow."""
+    return min(max(int(cpu_percent * RESOURCE_CPU_UNITS_PER_PERCENT), 0), RESOURCE_CPU_MAX)
 
 
 def to_capnp_object_id(object_id: ScalerObjectID) -> CapnpObjectID:
@@ -27,25 +33,16 @@ def from_capnp_object_id(capnp_object_id: CapnpObjectID) -> ScalerObjectID:
     )
 
 
-def capabilities_to_dict(capabilities: dict[str, int] | list[capnp.TaskCapability]) -> Dict[str, int]:
-    if isinstance(capabilities, dict):
-        return dict(capabilities)
-
-    return {capability.name: capability.value for capability in capabilities}
-
-
-def dict_to_capabilities(capabilities: dict[str, int] | list[capnp.TaskCapability]) -> list[capnp.TaskCapability]:
-    """Convert capabilities into a list of freshly-built capnp ``TaskCapability`` structs.
-
-    The capnp Python extension does not natively populate a ``List(TaskCapability)`` field from a
-    Python ``dict`` (only the dict's keys are iterated, leaving every struct's ``value`` at its
-    default), and assigning an existing capnp list reader to a builder field has the same effect:
-    the destination list is sized to the source but each entry retains its default values. This
-    helper rebuilds every entry as a new struct so both ``name`` and ``value`` reach the wire.
-    """
-    if isinstance(capabilities, dict):
-        return [capnp.TaskCapability(name=name, value=value) for name, value in capabilities.items()]
-    return [capnp.TaskCapability(name=c.name, value=c.value) for c in capabilities]
+def split_arguments(task: capnp.Task, values: List[Any]) -> Tuple[List[Any], Dict[str, Any]]:
+    """Split the values of a task's arguments into the positional ones and the keyword ones."""
+    args: List[Any] = []
+    kwargs: Dict[str, Any] = {}
+    for argument, value in zip(task.functionArgs, values, strict=True):
+        if argument.keyword:
+            kwargs[argument.keyword] = value
+        else:
+            args.append(value)
+    return args, kwargs
 
 
 PROTOCOL: bidict.bidict[str, type] = bidict.bidict(
@@ -79,5 +76,9 @@ PROTOCOL: bidict.bidict[str, type] = bidict.bidict(
         "workerDisconnectNotification": capnp.WorkerDisconnectNotification,
         "unitShutdown": capnp.UnitShutdown,
         "workerManagerDisconnectNotification": capnp.WorkerManagerDisconnectNotification,
+        "processorStop": capnp.ProcessorStop,
+        "unitHello": capnp.UnitHello,
+        "unitAdmit": capnp.UnitAdmit,
+        "unitDraining": capnp.UnitDraining,
     }
 )

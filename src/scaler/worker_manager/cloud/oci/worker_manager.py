@@ -8,29 +8,31 @@ from typing import Any, Optional
 
 import oci
 
-from scaler.config.section.oci_raw_worker_manager import OCIRawWorkerManagerConfig
+from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
 
-class OCIInstancesWorkerProvisioner(UnitProvisioner):
+class OCIInstanceWorkerProvisioner(UnitProvisioner):
     """One unit is one OCI Container Instance."""
 
-    def __init__(self, config: OCIRawWorkerManagerConfig, max_instances: int, children_address: AddressConfig) -> None:
+    def __init__(
+        self, config: OCIInstanceWorkerManagerConfig, max_instances: int, children_address: AddressConfig
+    ) -> None:
         self._config = config
         self._max_instances = max_instances
         self._children_address = children_address
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
         self._container_instances_client: Any = None
         self._initialize_oci_client()
 
@@ -58,6 +60,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
             raise RuntimeError(f"failed to delete OCI Container Instance {handle[-20:]}")
         logger.info(f"stopped OCI Container Instance {handle[-20:]}")
 
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        return UnitLiveness.alive  # a lost container instance says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 
@@ -75,7 +80,7 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
         container_instance_config = config.container_instance_config
         num_workers = max(1, int(config.instance_ocpus))
         worker_config = config.worker_config
-        scheduler_address = str(config.worker_manager_config.effective_worker_scheduler_address)
+        scheduler_address = str(config.worker_manager_config.effective_advertised_scheduler_address)
         requirements_txt = config.python_worker_environment.requirements_txt
         assert requirements_txt is not None and container_instance_config.container_image is not None
         requirements_content = load_requirements_content(requirements_txt)
@@ -87,9 +92,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
             config.worker_manager_config.drain_timeout_seconds,
         )
 
-        command = f"""scaler_worker_manager baremetal_native {scheduler_address!r} \
+        command = f"""scaler_worker_manager native {scheduler_address!r} \
 {link_arguments} \
---worker-type OCI_RAW \
+--worker-id-prefix OCI \
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \
 --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \
@@ -106,9 +111,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
         if object_storage_address is not None:
             command += f" --object-storage-address {object_storage_address}"
 
-        capabilities_str = format_capabilities(self._capabilities).strip()
+        capabilities_str = str(self._capabilities)
         if capabilities_str:
-            command += f" --per-worker-capabilities {capabilities_str}"
+            command += f" --per-worker-capabilities={capabilities_str}"
 
         image_pull_secrets = None
         if container_instance_config.image_pull_username and container_instance_config.image_pull_password:
@@ -186,20 +191,21 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
         return False
 
 
-class OCIInstancesWorkerManager:
-    def __init__(self, config: OCIRawWorkerManagerConfig) -> None:
+class OCIInstanceWorkerManager:
+    def __init__(self, config: OCIInstanceWorkerManagerConfig) -> None:
         workers_per_instance = max(1, int(config.instance_ocpus))
         mtc = config.worker_manager_config.max_task_concurrency
         max_instances = math.ceil(mtc / workers_per_instance) if mtc != -1 else -1
         children_address = config.worker_manager_config.children_address
         assert children_address is not None
         self._runner = WorkerManagerRunner(
-            name="worker_manager_oci_raw",
+            name="worker_manager_oci_instance",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIInstancesWorkerProvisioner(
-                config, max_instances, children_address
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                OCIInstanceWorkerProvisioner(config, max_instances, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,

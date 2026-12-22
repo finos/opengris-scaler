@@ -62,14 +62,14 @@ def main() -> None:
     if args.url is None:
         print("No scheduler URL provided. Spinning up a local cluster...")
         cluster = SchedulerClusterCombo(n_workers=args.workers)
-        address = cluster.get_address()
+        address = cluster.scheduler_address
     else:
         address = args.url
 
     try:
         print(f"Connecting to scheduler at {address}...")
 
-        with Client(address=address) as client:
+        with Client(scheduler_address=address) as client:
             print("Submitting a single task using .submit()...")
             future = client.submit(square, 4)
             print(f"Result of square(4): {future.result()}")

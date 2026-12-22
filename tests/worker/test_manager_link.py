@@ -1,4 +1,8 @@
 import asyncio
+import os
+import subprocess
+import sys
+import time
 import unittest
 from typing import List, Optional
 
@@ -15,8 +19,17 @@ from scaler.config.defaults import (
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig, SocketType
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.network_backends import get_network_backend_from_env
-from scaler.protocol.capnp import BaseMessage, WorkerDisconnectNotification, WorkerHeartbeat, WorkerHeartbeatEcho
+from scaler.protocol.capnp import (
+    BaseMessage,
+    UnitAdmit,
+    UnitHello,
+    UnitShutdown,
+    WorkerDisconnectNotification,
+    WorkerHeartbeat,
+    WorkerHeartbeatEcho,
+)
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
@@ -25,13 +38,15 @@ from tests.utility.utility import logging_test_name
 
 UNIT_ID = "unit-under-test"
 TIMEOUT_SECONDS = 60
+POLL_INTERVAL_SECONDS = 0.01
 
 
 class _FakeManager:
-    """Plays a worker manager: echoes each heartbeat of its one worker, and records what the worker sends."""
+    """Plays a worker manager: admits its one worker, echoes each heartbeat, and records what the worker sends."""
 
-    def __init__(self, address: AddressConfig) -> None:
+    def __init__(self, address: AddressConfig, refuse: bool = False) -> None:
         self.address = address
+        self.refuse = refuse
         self.received: List[str] = []
         self.worker_pid: Optional[int] = None
         self.children_at_disconnect: Optional[List[psutil.Process]] = None
@@ -56,24 +71,43 @@ class _FakeManager:
         assert source == UNIT_ID.encode(), "the worker dials with its unit id as identity"
         self.received.append(type(message).__name__)
 
-        if isinstance(message, WorkerHeartbeat):
+        if isinstance(message, UnitHello):
+            await self._binder.send(source, UnitShutdown() if self.refuse else UnitAdmit(), detached=True)
+        elif isinstance(message, WorkerHeartbeat):
             await self._binder.send(source, WorkerHeartbeatEcho(), detached=True)
             self.heartbeat.set()
         elif isinstance(message, WorkerDisconnectNotification):
             # a real manager reaps the worker on this message: on Windows with TerminateProcess, which orphans children
             assert self.worker_pid is not None
-            self.children_at_disconnect = psutil.Process(self.worker_pid).children(recursive=True)
+            self.children_at_disconnect = _live_children(self.worker_pid)
             self.disconnected.set()
+
+
+def _live_children(pid: int) -> List[psutil.Process]:
+    """The children of a process that have not exited."""
+    return [child for child in psutil.Process(pid).children(recursive=True) if _is_live(child)]
+
+
+def _is_live(process: psutil.Process) -> bool:
+    try:
+        if process.status() == psutil.STATUS_ZOMBIE:  # before wait(), which would reap a child of this process
+            return False
+        process.wait(timeout=0)  # returns once exited: Windows can list an exited process, and status() has no zombie
+    except psutil.TimeoutExpired:
+        return True
+    except psutil.NoSuchProcess:
+        pass
+    return False
 
 
 def _worker(combo: SchedulerClusterCombo, manager: _FakeManager) -> Worker:
     return Worker(
         event_loop="builtin",
         name="manager_link",
-        address=AddressConfig.from_string(combo.get_address()),
+        address=AddressConfig.from_string(combo.scheduler_address),
         object_storage_address=None,
         preload=None,
-        capabilities={},
+        capabilities=CapabilitiesConfig(),
         io_threads=DEFAULT_IO_THREADS,
         task_queue_size=DEFAULT_PER_WORKER_QUEUE_SIZE,
         heartbeat_interval_seconds=1,
@@ -121,3 +155,48 @@ class TestWorkerManagerLink(unittest.IsolatedAsyncioTestCase):
             manager_task.cancel()
             manager.destroy()
             combo.shutdown()
+
+    async def test_a_refused_worker_quits_without_serving(self) -> None:
+        """A worker the manager refuses at its hello sends no heartbeat, so it never dials the scheduler."""
+        combo = SchedulerClusterCombo(n_workers=0)
+        manager = _FakeManager(AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT), refuse=True)
+        await manager.bind()
+        manager_task = asyncio.ensure_future(manager.run())
+        worker = _worker(combo, manager)
+        loop = asyncio.get_running_loop()
+        try:
+            worker.start()
+            manager.worker_pid = worker.pid
+            await asyncio.wait_for(manager.disconnected.wait(), TIMEOUT_SECONDS)
+            await loop.run_in_executor(None, worker.join, TIMEOUT_SECONDS)
+            self.assertEqual(manager.received, ["UnitHello", "WorkerDisconnectNotification"])
+            self.assertEqual(worker.exitcode, 0)
+        finally:
+            if worker.is_alive():
+                worker.kill()
+                worker.join()
+            manager_task.cancel()
+            manager.destroy()
+            combo.shutdown()
+
+
+class TestLiveChildren(unittest.TestCase):
+    def test_a_running_child_is_live(self) -> None:
+        """A child that has not exited counts as live."""
+        child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+        self.addCleanup(child.communicate, b"\n")
+
+        self.assertIn(child.pid, [process.pid for process in _live_children(os.getpid())])
+
+    @unittest.skipIf(sys.platform == "win32", "zombie processes are POSIX only")
+    def test_an_exited_child_still_listed_is_not_live(self) -> None:
+        """A child that exited but stays listed as a zombie does not count as live."""
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(child.wait)
+        process = psutil.Process(child.pid)
+        deadline = time.monotonic() + TIMEOUT_SECONDS
+        while process.status() != psutil.STATUS_ZOMBIE:  # exited, and left unreaped until the cleanup
+            self.assertLess(time.monotonic(), deadline, "the child did not exit")
+            time.sleep(POLL_INTERVAL_SECONDS)
+
+        self.assertNotIn(child.pid, [process.pid for process in _live_children(os.getpid())])

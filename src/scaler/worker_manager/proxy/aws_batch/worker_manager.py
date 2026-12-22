@@ -1,18 +1,20 @@
 import logging
 import math
 
-from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig, AWSHPCBackend
+from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
+    check_local_process_liveness,
     local_children_address,
     stop_local_process,
 )
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
+from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.proxy.aws_batch.worker import create_aws_batch_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +25,13 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._config = config
         self._base_concurrency = config.max_concurrent_jobs
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         config = self._config
         worker = create_aws_batch_worker(
             name=config.name,
-            address=config.worker_manager_config.effective_worker_scheduler_address,
+            address=config.worker_manager_config.effective_advertised_scheduler_address,
             object_storage_address=config.worker_manager_config.object_storage_address,
             job_queue=config.job_queue,
             job_definition=config.job_definition,
@@ -43,7 +45,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
             task_queue_size=config.worker_config.per_worker_task_queue_size,
             io_threads=config.worker_config.io_threads,
             event_loop=config.worker_config.event_loop,
-            job_timeout_seconds=config.job_timeout_minutes * 60,
+            job_timeout_seconds=config.job_timeout_seconds,
             worker_manager_id=config.worker_manager_config.worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,
@@ -56,6 +58,10 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         assert isinstance(handle, WorkerProcess)
         await stop_local_process(handle)
         logger.info(f"stopped Batch worker process {handle.name!r}")
+
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, WorkerProcess)
+        return check_local_process_liveness(handle)
 
     def max_units(self) -> int:
         return self._max_units
@@ -76,18 +82,19 @@ class AWSBatchWorkerManager:
 
     def run(self) -> None:
         config = self._config
-        logger.info(f"Starting AWS Batch Worker Manager (backend: {config.backend.name})")
-        if config.backend != AWSHPCBackend.batch:
-            raise NotImplementedError(f"backend {config.backend.name!r} is not yet implemented")
+        logger.info("Starting AWS Batch Worker Manager")
 
         mtc = config.worker_manager_config.max_task_concurrency
         max_units = math.ceil(mtc / config.max_concurrent_jobs) if mtc != -1 else -1
         runner = WorkerManagerRunner(
-            name="worker_manager_aws_hpc",
+            name="worker_manager_aws_batch",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: AWSBatchWorkerProvisioner(config, max_units, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                AWSBatchWorkerProvisioner(config, max_units, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
+            ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
         )

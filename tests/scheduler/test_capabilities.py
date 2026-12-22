@@ -1,7 +1,6 @@
 import multiprocessing
 import unittest
 from concurrent.futures import TimeoutError
-from typing import Dict
 
 from typing_extensions import override
 
@@ -11,16 +10,15 @@ from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
-from scaler.config.types.worker import WorkerCapabilities
-from scaler.protocol.helpers import capabilities_to_dict
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor.processor import Processor
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
-from tests.utility.utility import logging_test_name
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_workers_ready
 
 
-def task_capabilities() -> Dict[str, int]:
+def task_capabilities() -> set[str]:
     """The capabilities of the running task, as its worker received them."""
     current_processor = Processor.get_current_processor()
     assert current_processor is not None
@@ -28,7 +26,7 @@ def task_capabilities() -> Dict[str, int]:
     current_task = current_processor.current_task()
     assert current_task is not None
 
-    return capabilities_to_dict(current_task.capabilities)
+    return set(current_task.capabilities)
 
 
 class TestCapabilities(unittest.TestCase):
@@ -42,19 +40,15 @@ class TestCapabilities(unittest.TestCase):
             event_loop="builtin",
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
-        self.address = self.combo.get_address()
-
-    @override
-    def tearDown(self) -> None:
-        self.combo.shutdown()
+        self.addCleanup(self.combo.shutdown)
+        wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
+        self.address = self.combo.scheduler_address
 
     def test_capabilities(self) -> None:
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
-            client.submit(round, 3.14).result()  # Ensures the cluster is ready
-
-            future = client.submit_verbose(round, args=(3.14,), kwargs={}, capabilities={"gpu": 1})
+            future = client.submit_verbose(round, args=(3.14,), kwargs={}, capabilities={"gpu"})
 
             # No worker can accept the task, should timeout
             with self.assertRaises(TimeoutError):
@@ -70,7 +64,7 @@ class TestCapabilities(unittest.TestCase):
                         max_task_concurrency=1,
                     ),
                     worker_config=WorkerConfig(
-                        per_worker_capabilities=WorkerCapabilities({"gpu": -1}),
+                        per_worker_capabilities=CapabilitiesConfig.from_set({"gpu"}),
                         per_worker_task_queue_size=base_config.worker_config.per_worker_task_queue_size,
                         heartbeat_interval_seconds=base_config.worker_config.heartbeat_interval_seconds,
                         death_timeout_seconds=base_config.worker_config.death_timeout_seconds,
@@ -99,11 +93,9 @@ class TestCapabilities(unittest.TestCase):
         base_config = self.combo._worker_manager.config
 
         with Client(self.address) as client:
-            client.submit(round, 3.14).result()  # Ensures the cluster is ready
-
             graph = {"a": 2.3, "b": 3.1, "c": (round, "a"), "d": (round, "b"), "e": (pow, "c", "d")}
 
-            future = client.get(graph, keys=["e"], capabilities={"gpu": 1}, block=False)["e"]
+            future = client.get(graph, keys=["e"], capabilities={"gpu"}, block=False)["e"]
 
             with self.assertRaises(TimeoutError):
                 future.result(timeout=1)
@@ -118,7 +110,7 @@ class TestCapabilities(unittest.TestCase):
                         max_task_concurrency=1,
                     ),
                     worker_config=WorkerConfig(
-                        per_worker_capabilities=WorkerCapabilities({"gpu": -1}),
+                        per_worker_capabilities=CapabilitiesConfig.from_set({"gpu"}),
                         per_worker_task_queue_size=base_config.worker_config.per_worker_task_queue_size,
                         heartbeat_interval_seconds=base_config.worker_config.heartbeat_interval_seconds,
                         death_timeout_seconds=base_config.worker_config.death_timeout_seconds,
@@ -151,7 +143,7 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(
             n_workers=1,
-            per_worker_capabilities={"gpu": -1, "memory": -1},
+            per_worker_capabilities={"gpu", "memory"},
             event_loop="builtin",
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
@@ -161,8 +153,8 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
         self.combo.shutdown()
 
     def test_worker_receives_task_capabilities(self) -> None:
-        capabilities = {"gpu": 2, "memory": 1_000}
+        capabilities = {"gpu", "memory"}
 
-        with Client(self.combo.get_address()) as client:
+        with Client(self.combo.scheduler_address) as client:
             future = client.submit_verbose(task_capabilities, args=(), kwargs={}, capabilities=capabilities)
             self.assertEqual(future.result(), capabilities)

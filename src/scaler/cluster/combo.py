@@ -1,7 +1,8 @@
 import logging
 import multiprocessing
 import sys
-from typing import Dict, List, Optional, Tuple
+import warnings
+from typing import List, Optional, Tuple
 
 import psutil
 
@@ -18,7 +19,7 @@ from scaler.config.defaults import (
     DEFAULT_HARD_PROCESSOR_SUSPEND,
     DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     DEFAULT_IO_THREADS,
-    DEFAULT_LOAD_BALANCE_SECONDS,
+    DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     DEFAULT_LOGGING_LEVEL,
     DEFAULT_LOGGING_PATHS,
@@ -31,12 +32,13 @@ from scaler.config.defaults import (
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import ConnectorRemoteType, NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.io.ymq import YMQException
 from scaler.protocol.capnp import UnitShutdown
+from scaler.utility.capability import Capabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.utility.process_bootstrap import bootstrap_process
@@ -58,17 +60,18 @@ class SchedulerClusterCombo:
     def __init__(
         self,
         n_workers: int,
-        address: Optional[str] = None,
+        *,
+        scheduler_address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
-        per_worker_capabilities: Optional[Dict[str, int]] = None,
+        per_worker_capabilities: Optional[Capabilities] = None,
         worker_io_threads: int = DEFAULT_IO_THREADS,
         scheduler_io_threads: int = DEFAULT_IO_THREADS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         client_timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
         worker_timeout_seconds: int = DEFAULT_WORKER_TIMEOUT_SECONDS,
         death_timeout_seconds: int = DEFAULT_WORKER_DEATH_TIMEOUT,
-        load_balance_seconds: int = DEFAULT_LOAD_BALANCE_SECONDS,
+        load_balance_interval_seconds: int = DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
         load_balance_trigger_times: int = DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
         garbage_collect_interval_seconds: int = DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
         trim_memory_threshold_bytes: int = DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
@@ -83,19 +86,34 @@ class SchedulerClusterCombo:
         logging_config_file: Optional[str] = None,
         worker_manager_id: str = "combo",
         security_config: Optional[SecurityConfig] = None,
+        address: Optional[str] = None,
     ) -> None:
-        self._shutdown_called = False
+        if address is not None:
+            if scheduler_address is not None:
+                raise TypeError("pass scheduler_address or its deprecated name address, not both")
+            warnings.warn(
+                "SchedulerClusterCombo(address=...) is deprecated, use scheduler_address=...", DeprecationWarning, 2
+            )
+            scheduler_address = address
+
+        capabilities_config = (
+            CapabilitiesConfig()
+            if per_worker_capabilities is None
+            else CapabilitiesConfig.from_set(per_worker_capabilities)
+        )
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
 
         # port 0 lets the OS pick each free port at bind time; the processes report back the ports they got
-        if address is None:
-            self._address = AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT)
+        if scheduler_address is None:
+            self._scheduler_address = AddressConfig(SocketType.tcp, "127.0.0.1", OS_PICKED_PORT)
         else:
-            self._address = AddressConfig.from_string(address)
+            self._scheduler_address = AddressConfig.from_string(scheduler_address)
 
         if object_storage_address is None:
-            self._object_storage_address = AddressConfig(self._address.type, self._address.host, OS_PICKED_PORT)
+            self._object_storage_address = AddressConfig(
+                self._scheduler_address.type, self._scheduler_address.host, OS_PICKED_PORT
+            )
         else:
             self._object_storage_address = AddressConfig.from_string(object_storage_address)
 
@@ -113,6 +131,7 @@ class SchedulerClusterCombo:
             security_config=self._security_config,
         )
         self._object_storage.start()
+        self._shutdown_called = False
 
         # shutdown() skips what is still None, so each process is assigned only once start() returns
         self._scheduler: Optional[SchedulerProcess] = None
@@ -124,14 +143,14 @@ class SchedulerClusterCombo:
             self._object_storage_address = self._object_storage.wait_until_ready()
 
             scheduler = SchedulerProcess(
-                bind_address=self._address,
+                bind_address=self._scheduler_address,
                 object_storage_address=self._object_storage_address,
                 advertised_object_storage_address=None,
                 monitor_address=self._monitor_address,
                 io_threads=scheduler_io_threads,
                 client_timeout_seconds=client_timeout_seconds,
                 worker_timeout_seconds=worker_timeout_seconds,
-                load_balance_seconds=load_balance_seconds,
+                load_balance_interval_seconds=load_balance_interval_seconds,
                 load_balance_trigger_times=load_balance_trigger_times,
                 protected=protected,
                 event_loop=event_loop,
@@ -145,28 +164,30 @@ class SchedulerClusterCombo:
             scheduler.start()
             self._scheduler = scheduler
             # the workers and a client connecting next need the address the scheduler bound
-            self._address = self._scheduler.wait_until_ready().bind_address
+            bound_addresses = self._scheduler.wait_until_ready()
+            self._scheduler_address = bound_addresses.bind_address
+            self._monitor_address = bound_addresses.monitor_address
 
             # shutdown() asks the scheduler to drain the cluster over this connection
             self._network_backend = get_network_backend_from_env()
             self._connector_scheduler = self._network_backend.create_sync_connector(
                 identity=generate_identity_from_name(self.__class__.__name__),
                 connector_remote_type=ConnectorRemoteType.Binder,
-                address=self._address,
+                address=self._scheduler_address,
                 security_config=self._security_config,
             )
 
             self._worker_manager = NativeWorkerManager(
                 NativeWorkerManagerConfig(
                     worker_manager_config=WorkerManagerConfig(
-                        scheduler_address=self._address,
+                        scheduler_address=self._scheduler_address,
                         worker_manager_id=WorkerManagerID.from_string(worker_manager_id),
                         object_storage_address=self._object_storage_address,
                         max_task_concurrency=n_workers,
                         drain_timeout_seconds=drain_timeout_seconds,
                     ),
                     worker_config=WorkerConfig(
-                        per_worker_capabilities=WorkerCapabilities(per_worker_capabilities or {}),
+                        per_worker_capabilities=capabilities_config,
                         per_worker_task_queue_size=per_worker_task_queue_size,
                         heartbeat_interval_seconds=heartbeat_interval_seconds,
                         death_timeout_seconds=death_timeout_seconds,
@@ -195,8 +216,11 @@ class SchedulerClusterCombo:
         logger.info(f"{self.__get_prefix()} started")
 
     def __del__(self) -> None:
-        if not self._shutdown_called and not sys.is_finalizing():
-            self.shutdown()
+        # __init__ can raise before it sets _shutdown_called, and then nothing has started
+        if "_shutdown_called" not in self.__dict__ or self._shutdown_called or sys.is_finalizing():
+            return
+
+        self.shutdown()
 
     def shutdown(self) -> None:
         self._shutdown_called = True
@@ -277,8 +301,19 @@ class SchedulerClusterCombo:
             self._scheduler.terminate()
         self._scheduler.join()
 
+    @property
+    def scheduler_address(self) -> str:
+        return repr(self._scheduler_address)
+
+    @property
+    def monitor_address(self) -> str:
+        assert self._monitor_address is not None
+        return repr(self._monitor_address)
+
     def get_address(self) -> str:
-        return repr(self._address)
+        """Deprecated: use the scheduler_address property."""
+        warnings.warn("SchedulerClusterCombo.get_address() is deprecated, use scheduler_address", DeprecationWarning, 2)
+        return self.scheduler_address
 
     def __get_prefix(self) -> str:
         return f"{self.__class__.__name__}:"

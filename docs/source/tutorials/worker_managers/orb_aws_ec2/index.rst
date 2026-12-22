@@ -171,7 +171,7 @@ at startup. ``opengris-scaler`` must be included in ``requirements_txt``.
          type = "orb_aws_ec2"
          scheduler_address = "tcp://<SCHEDULER_IP>:8516"
          worker_manager_id = "wm-orb"
-         worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
+         advertised_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          children_address = "tcp://0.0.0.0:8519"
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
@@ -196,7 +196,7 @@ at startup. ``opengris-scaler`` must be included in ``requirements_txt``.
          # Requirements as a file path
          scaler_worker_manager orb_aws_ec2 tcp://<SCHEDULER_IP>:8516 \
              --worker-manager-id wm-orb \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \
@@ -207,7 +207,7 @@ at startup. ``opengris-scaler`` must be included in ``requirements_txt``.
          # Requirements as a string literal
          scaler_worker_manager orb_aws_ec2 tcp://<SCHEDULER_IP>:8516 \
              --worker-manager-id wm-orb \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \
@@ -233,7 +233,7 @@ worker environment must be tightly controlled.
          type = "orb_aws_ec2"
          scheduler_address = "tcp://<SCHEDULER_IP>:8516"
          worker_manager_id = "wm-orb"
-         worker_scheduler_address = "tcp://<PUBLIC_IP>:8516"
+         advertised_scheduler_address = "tcp://<PUBLIC_IP>:8516"
          children_address = "tcp://0.0.0.0:8519"
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
@@ -252,7 +252,7 @@ worker environment must be tightly controlled.
 
          scaler_worker_manager orb_aws_ec2 tcp://<SCHEDULER_IP>:8516 \
              --worker-manager-id wm-orb \
-             --worker-scheduler-address tcp://<PUBLIC_IP>:8516 \
+             --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
              --advertised-children-address tcp://<PUBLIC_IP>:8519 \
              --object-storage-address tcp://<PUBLIC_IP>:8517 \

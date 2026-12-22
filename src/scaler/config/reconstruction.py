@@ -151,7 +151,10 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
                     fields = {key: value for key, value in item.items() if key != discriminator}
                     # Items can share a type, so a warning names the item by its position.
                     label = f"{section_name} #{item_i + 1}"
-                    result_kwargs[field.name].append(_from_section(tag_map[item[discriminator]], label, fields))
+                    tag = item.get(discriminator)
+                    if tag not in tag_map:
+                        raise ValueError(f"{label}: {discriminator} must be one of {', '.join(tag_map)}, got {tag!r}")
+                    result_kwargs[field.name].append(_from_section(tag_map[tag], label, fields))
             elif isinstance(raw, dict):
                 # Single TOML table [section]: reconstruct one instance.
                 # If the field expects a list, wrap the single instance.
@@ -184,11 +187,11 @@ def _from_args_with_subcommands(cls: Type[T], kwargs: Dict[str, Any], dest: str)
     This is the entry point for configs that use the ``subcommand`` field
     metadata, which corresponds to argparse subparsers.  For example,
     ``ScalerWorkerManagerConfig`` has mutually exclusive subcommand fields
-    (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``), only
+    (``native``, ``symphony``, ``aws_ecs``, ``aws_batch``), only
     one of which is populated depending on what the user typed on the CLI.
 
     ``dest`` is the argparse ``dest`` name for the subparser choice at the
-    current level (e.g. ``"_sub"`` at the top level, ``"_sub_baremetal_native"``
+    current level (e.g. ``"_sub"`` at the top level, ``"_sub_native"``
     one level deeper).  argparse stores the chosen subcommand name under this
     key in the parsed namespace.
 

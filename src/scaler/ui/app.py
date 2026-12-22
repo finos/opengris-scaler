@@ -35,7 +35,6 @@ from scaler.protocol.capnp import (
     TaskState,
     WorkerState,
 )
-from scaler.protocol.helpers import capabilities_to_dict
 from scaler.utility.formatter import format_bytes, format_microseconds, format_percentage, format_seconds
 from scaler.utility.identifiers import WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
@@ -492,7 +491,7 @@ class TaskStreamState:
         with self._lock:
             if worker_state == WorkerState.active:
                 self._ensure_worker(worker_id, now)
-                self._worker_capabilities[worker_id] = set(capabilities_to_dict(state_worker.capabilities).keys())
+                self._worker_capabilities[worker_id] = set(state_worker.capabilities)
             elif worker_state == WorkerState.disconnected:
                 self._current_tasks.pop(worker_id, None)
                 self._dead_workers.append((now, worker_id))
@@ -525,7 +524,7 @@ class TaskStreamState:
         The worker may hold it queued for minutes, so nothing is drawn until a processor picks it up.
         """
         task_id = state_task.taskId
-        caps = _display_capabilities(set(capabilities_to_dict(state_task.capabilities).keys()))
+        caps = _display_capabilities(set(state_task.capabilities))
         self._task_id_to_capabilities[task_id] = caps
         func_name = state_task.functionName.decode()
         if func_name:
@@ -577,9 +576,7 @@ class TaskStreamState:
 
         # store capabilities/function from completion message if not already known
         if task_id not in self._task_id_to_capabilities and state.capabilities:
-            self._task_id_to_capabilities[task_id] = _display_capabilities(
-                set(capabilities_to_dict(state.capabilities).keys())
-            )
+            self._task_id_to_capabilities[task_id] = _display_capabilities(set(state.capabilities))
         func_name = state.functionName.decode() if state.functionName else ""
         if func_name and task_id not in self._task_id_to_function:
             self._task_id_to_function[task_id] = func_name
@@ -980,7 +977,7 @@ class WebUIApp:
         # server-side state
         self._scheduler_data: Dict[str, Any] = {}
         self._workers_data: Dict[str, Dict[str, Any]] = {}
-        self._worker_capabilities: Dict[str, Dict[str, int]] = {}
+        self._worker_capabilities: Dict[str, Set[str]] = {}
         # One row per task, newest first, rewritten in place; `_task_log_by_id` holds the same row objects.
         self._task_log: Deque[Dict[str, Any]] = deque(maxlen=self._task_log_max_size)
         self._task_log_by_id: Dict[str, Dict[str, Any]] = {}
@@ -1239,7 +1236,7 @@ class WebUIApp:
                 "last_seen_seconds": worker_data.lastSeenSeconds,
                 "itl": worker_data.itl,
                 "last_seen": format_seconds(worker_data.lastSeenSeconds),
-                "capabilities": _display_capabilities(set(self._worker_capabilities.get(worker_name, {}).keys())),
+                "capabilities": _display_capabilities(self._worker_capabilities.get(worker_name, set())),
             }
 
             # the highest this monitor has seen each processor at, carried by pid so a restarted one starts over
@@ -1467,11 +1464,10 @@ class WebUIApp:
     def _process_worker_state(self, state_worker: StateWorker) -> Optional[Dict[str, Any]]:
         worker_id = state_worker.workerId.decode()
         state = state_worker.state
+        capabilities = set(state_worker.capabilities)
 
         if state == WorkerState.active:
-            # Store capabilities as a {name: value} dict so downstream consumers
-            # (e.g. _process_scheduler -> _display_capabilities) can call .keys() on them.
-            self._worker_capabilities[worker_id] = capabilities_to_dict(state_worker.capabilities)
+            self._worker_capabilities[worker_id] = capabilities
         elif state == WorkerState.disconnected:
             self._workers_data.pop(worker_id, None)
             self._worker_capabilities.pop(worker_id, None)
@@ -1480,11 +1476,7 @@ class WebUIApp:
 
         self._task_stream.handle_worker_state(state_worker)
 
-        return {
-            "worker_id": worker_id,
-            "state": state.name,
-            "capabilities": list(capabilities_to_dict(state_worker.capabilities).keys()),
-        }
+        return {"worker_id": worker_id, "state": state.name, "capabilities": sorted(capabilities)}
 
     def _process_task_state(self, state_task: StateTask) -> Optional[Dict[str, Any]]:
         task_id_hex = state_task.taskId.hex()
@@ -1504,7 +1496,7 @@ class WebUIApp:
             full_worker = state_task.worker.decode()
             worker_str = _format_worker_name(full_worker)
 
-        caps_str = _display_capabilities(set(capabilities_to_dict(state_task.capabilities).keys()))
+        caps_str = _display_capabilities(set(state_task.capabilities))
         now = datetime.datetime.now()
 
         full_client = state_task.client.decode(errors="replace") if state_task.client else ""

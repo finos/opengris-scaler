@@ -24,7 +24,7 @@ class EvenLoadAllocatePolicy(TaskAllocatePolicy):
         self._worker_queue: AsyncPriorityQueue = AsyncPriorityQueue()
         self._draining_workers: Set[WorkerID] = set()
 
-    def add_worker(self, worker: WorkerID, capabilities: Dict[str, int], queue_size: int) -> bool:
+    def add_worker(self, worker: WorkerID, capabilities: set[str], queue_size: int) -> bool:
         # TODO: handle uneven queue size for each worker
         if worker in self._workers_to_task_ids:
             return False
@@ -161,7 +161,7 @@ class EvenLoadAllocatePolicy(TaskAllocatePolicy):
             self._worker_queue.decrease_priority(worker)
         return worker
 
-    def has_available_worker(self, capabilities: Optional[Dict[str, int]] = None) -> bool:
+    def has_available_worker(self, capabilities: Optional[set[str]] = None) -> bool:
         if not len(self._worker_queue):
             return False
 

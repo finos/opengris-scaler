@@ -4,8 +4,15 @@ NO_LIMIT = -1
 # how long a parent waits for a scheduler or object storage process it started to listen
 READINESS_TIMEOUT_SECONDS = 30
 
+# how long a client that leaves waits for its tasks to be canceled; after that, the scheduler cancels them on its own
+CLIENT_DISCONNECT_CANCEL_TIMEOUT_SECONDS = 10
+
 # seconds a combo process may take to exit past its drain deadline before it is terminated
 CLUSTER_SHUTDOWN_TIMEOUT_SECONDS = 10
+
+# a Resource's cpu is a UInt16 in tenths of a percent of one core
+RESOURCE_CPU_UNITS_PER_PERCENT = 10
+RESOURCE_CPU_MAX = 2**16 - 1
 
 # how often the `scaler` launcher looks for a stop signal whose KeyboardInterrupt Python dropped
 LAUNCHER_STOP_SIGNAL_CHECK_INTERVAL_SECONDS = 1
@@ -31,3 +38,6 @@ WORKER_MANAGER_UNIT_STABLE_SECONDS = 60
 
 # the crash-loop backoff doubles on each consecutive loss, up to this many times
 WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
+
+# AWS Batch rejects every job submitted with a shorter timeout
+AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS = 60

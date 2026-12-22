@@ -1,12 +1,13 @@
 import logging
 from math import ceil
-from typing import Dict, FrozenSet, List, Mapping, Tuple
+from typing import Dict, List, Tuple
 
 from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command, forget_departed_managers
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.identifiers import WorkerManagerID
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ class CapabilityScalingPolicy(ScalingPolicy):
 
     def __init__(self) -> None:
         self._upper_task_ratio = 5
-        self._logged_desired_by_manager: Dict[WorkerManagerID, Dict[FrozenSet[Tuple[str, int]], int]] = {}
+        self._logged_desired_by_manager: Dict[WorkerManagerID, Dict[FrozenCapabilities, int]] = {}
 
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState
@@ -42,7 +43,7 @@ class CapabilityScalingPolicy(ScalingPolicy):
         self,
         manager_id: WorkerManagerID,
         cluster_state: ClusterState,
-        desired_per_capset: List[Tuple[Mapping[str, int], int]],
+        desired_per_capset: List[Tuple[FrozenCapabilities, int]],
     ) -> None:
         """Logs what is asked of a manager, once per run of the same request.
 
@@ -50,31 +51,29 @@ class CapabilityScalingPolicy(ScalingPolicy):
         """
 
         previously_logged = self._logged_desired_by_manager.get(manager_id, {})
-        self._logged_desired_by_manager[manager_id] = {
-            frozenset(capabilities.items()): desired for capabilities, desired in desired_per_capset
-        }
+        self._logged_desired_by_manager[manager_id] = dict(desired_per_capset)
 
         for capabilities, desired in desired_per_capset:
-            if previously_logged.get(frozenset(capabilities.items())) == desired:
+            if previously_logged.get(capabilities) == desired:
                 continue
 
-            task_count = cluster_state.n_tasks_by_capset[frozenset(capabilities.keys())]
+            task_count = cluster_state.n_tasks_by_capset[capabilities]
             logger.info(f"scaling {manager_id!r}: tasks={task_count}, capabilities={capabilities} -> desired={desired}")
 
     def _compute_desired_per_capset(
         self, cluster_state: ClusterState, manager_info: WorkerManagerInfo
-    ) -> List[Tuple[Mapping[str, int], int]]:
+    ) -> List[Tuple[FrozenCapabilities, int]]:
         """Compute desired worker count per capability set from the cluster state.
 
         Capsets with zero tasks are omitted (declarative "no opinion" for that capset).
         Each desired count is clamped by the manager's max_task_concurrency.
         """
-        result: List[Tuple[Mapping[str, int], int]] = []
+        result: List[Tuple[FrozenCapabilities, int]] = []
         for capset, count in cluster_state.n_tasks_by_capset.items():
             if count == 0:
                 continue
             desired = max(1, ceil(count / self._upper_task_ratio))
             if manager_info.max_task_concurrency != NO_LIMIT:
                 desired = min(desired, manager_info.max_task_concurrency)
-            result.append((cluster_state.capset_representatives[capset], desired))
+            result.append((capset, desired))
         return result
