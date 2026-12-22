@@ -13,6 +13,7 @@ from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvision
 from scaler.worker_manager.proxy.symphony.worker import create_symphony_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +81,11 @@ class SymphonyWorkerManager:
             name="worker_manager_symphony",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities,
-            create_provisioner=lambda children_address: SymphonyWorkerProvisioner(config, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                SymphonyWorkerProvisioner(config, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
+            ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
         )

@@ -14,6 +14,7 @@ from scaler.worker_manager.cloud.child_command import (
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -208,8 +209,11 @@ class ECSWorkerManager:
             name="worker_manager_ecs",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities,
-            create_provisioner=lambda children_address: ECSWorkerProvisioner(config, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                ECSWorkerProvisioner(config, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
+            ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
         )

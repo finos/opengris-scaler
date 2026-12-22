@@ -12,6 +12,7 @@ from scaler.worker_manager.local_process import (
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -103,8 +104,11 @@ class NativeWorkerManager:
             name="worker_manager_native",
             worker_manager_config=self._config.worker_manager_config,
             heartbeat_interval_seconds=self._config.worker_config.heartbeat_interval_seconds,
-            capabilities=self._config.worker_config.per_worker_capabilities,
-            create_provisioner=lambda children_address: NativeWorkerProvisioner(self._config, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                NativeWorkerProvisioner(self._config, children_address),
+                self._config.worker_config.per_worker_capabilities,
+                self._config.worker_manager_config,
+            ),
             children_address=local_children_address(self._config.worker_manager_config),
             io_threads=self._config.worker_config.io_threads,
             security_config=self._config.security,
