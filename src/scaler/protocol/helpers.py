@@ -80,5 +80,6 @@ PROTOCOL: bidict.bidict[str, type] = bidict.bidict(
         "unitHello": capnp.UnitHello,
         "unitAdmit": capnp.UnitAdmit,
         "unitDraining": capnp.UnitDraining,
+        "otelBatch": capnp.OtelBatch,
     }
 )

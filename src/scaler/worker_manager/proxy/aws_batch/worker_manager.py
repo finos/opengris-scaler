@@ -3,6 +3,7 @@ import math
 
 from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
+from scaler.utility.otel import accepts_relayed_otel_batches
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
@@ -49,6 +50,8 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
             worker_manager_id=config.worker_manager_config.worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,
+            otel_relay=config.worker_manager_config.otel_relay and accepts_relayed_otel_batches(),
+            otel_endpoint=config.worker_manager_config.otel_advertised_endpoint,
         )
         worker.start()
         logger.info(f"started Batch worker process {worker.name!r}")
@@ -97,5 +100,6 @@ class AWSBatchWorkerManager:
             ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
         runner.run()
