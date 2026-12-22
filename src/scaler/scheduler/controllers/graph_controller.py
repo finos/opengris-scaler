@@ -265,6 +265,7 @@ class GraphTaskController(GraphTaskControllerMixin, Looper, Reporter):
                     for argument in task_info.task.functionArgs
                 ],
                 capabilities=task_info.task.capabilities,
+                traceContext=task_info.task.traceContext,
             )
 
             await self._task_controller.on_task_new(task)

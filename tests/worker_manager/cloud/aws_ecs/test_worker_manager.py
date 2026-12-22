@@ -11,6 +11,8 @@ def _make_provisioner(
     config.worker_manager_config.max_task_concurrency = max_task_concurrency
     config.cloud_children_config.unit_startup_timeout_seconds = unit_startup_timeout_seconds
     config.ecs_task_cpu = ecs_task_cpu
+    config.worker_manager_config.otel_relay = False
+    config.worker_manager_config.otel_advertised_endpoint = None
     with patch("boto3.Session"):
         return ECSWorkerProvisioner(config, children_address=MagicMock())
 

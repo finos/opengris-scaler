@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import multiprocessing
-import signal
 import sys
 from collections import deque
 from typing import Callable, Deque, Optional
@@ -28,7 +27,10 @@ from scaler.protocol.capnp import (
 from scaler.utility.event_loop import create_async_loop_routine, register_event_loop, run_task_forever
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
+from scaler.utility.otel import OtelService, ServiceName, relay_routines, send_remaining_otel_batches
+from scaler.utility.otel.semantic_conventions import UNIT_ID_ATTRIBUTE, WORKER_ID_ATTRIBUTE, WORKER_MANAGER_ID_ATTRIBUTE
 from scaler.utility.process_bootstrap import bootstrap_process
+from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import TimeoutManager
 from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
@@ -61,6 +63,8 @@ class WorkerProcess(_SpawnProcess):
         worker_manager_id: WorkerManagerID,
         worker_manager_address: AddressConfig,
         unit_id: str,
+        otel_relay: bool,
+        otel_endpoint: Optional[str],
         processor_status_provider_factory: Callable[[], ProcessorStatusProvider],
         execution_backend_factory: Callable[[], ExecutionBackend],
         security_config: Optional[SecurityConfig] = None,
@@ -85,6 +89,8 @@ class WorkerProcess(_SpawnProcess):
         self._worker_manager_id = worker_manager_id
         self._worker_manager_address = worker_manager_address
         self._unit_id = unit_id
+        self._otel_relay = otel_relay
+        self._otel_endpoint = otel_endpoint
 
         self._processor_status_provider_factory = processor_status_provider_factory
         self._execution_backend_factory = execution_backend_factory
@@ -179,7 +185,18 @@ class WorkerProcess(_SpawnProcess):
             self._connector_storage.destroy()
 
     def __initialize(self) -> None:
-        bootstrap_process()
+        bootstrap_process(
+            otel_service=OtelService(
+                ServiceName.WORKER,
+                {
+                    WORKER_ID_ATTRIBUTE: self._ident.decode(),
+                    WORKER_MANAGER_ID_ATTRIBUTE: self._worker_manager_id.decode(),
+                    UNIT_ID_ATTRIBUTE: self._unit_id,
+                },
+                relay=self._otel_relay,
+                otel_endpoint=self._otel_endpoint,
+            )
+        )
         register_event_loop(self._event_loop)
 
         self._backend = get_network_backend_from_env(io_threads=self._io_threads)
@@ -309,6 +326,7 @@ class WorkerProcess(_SpawnProcess):
         await asyncio.gather(
             create_async_loop_routine(self._connector_manager.routine, 0),
             create_async_loop_routine(self._manager_timeout_manager.routine, 1),
+            *relay_routines(self._connector_manager),
             self.__serve_once_admitted(),
         )
 
@@ -336,11 +354,11 @@ class WorkerProcess(_SpawnProcess):
         )
 
     async def __teardown(self) -> None:
+        await send_remaining_otel_batches(self._connector_manager)  # ahead of the exit notification, on the same socket
         await self.__notify_of_exit()
 
     def __register_signal(self) -> None:
-        self._loop.add_signal_handler(signal.SIGINT, self.__destroy)
-        self._loop.add_signal_handler(signal.SIGTERM, self.__destroy)
+        install_async_shutdown_handler(self._loop, self.__destroy)
 
     async def __notify_of_exit(self) -> None:
         """Tell the scheduler and the manager this worker is leaving: the scheduler re-dispatches our tasks instead of

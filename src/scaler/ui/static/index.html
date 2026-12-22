@@ -92,9 +92,11 @@
                             <th title="Since the manager's last heartbeat">Last Seen</th>
                             <th title="The most tasks that all workers of this manager may run at once">Max Concurrency</th>
                             <th>Workers</th>
-                            <th title="Units created that have sent no heartbeat yet. A unit is a worker, or a resource that runs a child manager">Pending</th>
+                            <th title="Units whose create call is in flight. A unit is a worker, or a resource that runs a child manager">Creating</th>
+                            <th title="Units created and not admitted yet">Pending</th>
                             <th title="Units that take new tasks">Active</th>
                             <th title="Units that finish their running tasks and take no new one">Draining</th>
+                            <th title="Units shed while their create call was in flight, destroyed once it returns">Abandoned</th>
                             <th title="Units being destroyed; a failed destroy retries">Stopping</th>
                             <th title="Summed over every worker this manager has, not only the page shown below">Σ CPU %</th>
                             <th title="Summed over every worker this manager has, not only the page shown below">Σ PSS (MB)</th>

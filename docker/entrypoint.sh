@@ -27,6 +27,7 @@ if grep -qE 'git\+|@ git\+' /tmp/requirements.txt; then
         ca-certificates git cmake gcc g++ make pkgconf \
         capnproto capnproto-dev \
         libuv-dev openssl-dev
+    export SCALER_BUILD_OBJECT_STORAGE_SERVER=OFF  # a unit never runs it, and it needs opentelemetry-cpp
 fi
 
 uv pip install --no-cache -q --python /opt/opengris-scaler -r /tmp/requirements.txt

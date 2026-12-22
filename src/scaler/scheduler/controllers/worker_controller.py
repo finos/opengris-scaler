@@ -22,6 +22,15 @@ from scaler.scheduler.controllers.mixins import TaskControllerMixin, WorkerContr
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.otel.semantic_conventions import (
+    EVENT_NAME_ATTRIBUTE,
+    WORKER_CONNECTED_EVENT,
+    WORKER_DISCONNECT_REASON_ATTRIBUTE,
+    WORKER_DISCONNECTED_EVENT,
+    WORKER_DRAINING_EVENT,
+    WORKER_ID_ATTRIBUTE,
+    WORKER_MANAGER_ID_ATTRIBUTE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +77,14 @@ class WorkerController(WorkerControllerMixin, Looper, Reporter):
 
     async def on_heartbeat(self, worker_id: WorkerID, info: WorkerHeartbeat) -> None:
         if self._allocation_policy.add_worker(worker_id, set(info.capabilities), info.queueSize):
-            logger.info(f"worker {worker_id!r} connected")
+            logger.info(
+                f"worker {worker_id!r} connected",
+                extra={
+                    EVENT_NAME_ATTRIBUTE: WORKER_CONNECTED_EVENT,
+                    WORKER_ID_ATTRIBUTE: worker_id.decode(),
+                    WORKER_MANAGER_ID_ATTRIBUTE: info.workerManagerID.decode(),
+                },
+            )
             await self._binder_monitor.send(
                 StateWorker(workerId=worker_id, state=WorkerState.active, capabilities=info.capabilities)
             )
@@ -209,11 +225,16 @@ class WorkerController(WorkerControllerMixin, Looper, Reporter):
         )
 
         task_ids = self._allocation_policy.remove_worker(worker_id)
+        event = {
+            EVENT_NAME_ATTRIBUTE: WORKER_DISCONNECTED_EVENT,
+            WORKER_ID_ATTRIBUTE: worker_id.decode(),
+            WORKER_DISCONNECT_REASON_ATTRIBUTE: reason,
+        }
         if not task_ids:
-            logger.info(f"{worker_id!r} disconnected ({reason})")
+            logger.info(f"{worker_id!r} disconnected ({reason})", extra=event)
             return
 
-        logger.warning(f"{worker_id!r} disconnected ({reason}): rerouting/failing {len(task_ids)} task(s)")
+        logger.warning(f"{worker_id!r} disconnected ({reason}): rerouting/failing {len(task_ids)} task(s)", extra=event)
         for task_id in task_ids:
             await self._task_controller.on_worker_disconnect(task_id, worker_id)
 
@@ -224,6 +245,9 @@ class WorkerController(WorkerControllerMixin, Looper, Reporter):
         if not task_ids:
             return
 
-        logger.info(f"{worker_id!r} is draining: taking back {len(task_ids)} task(s)")
+        logger.info(
+            f"{worker_id!r} is draining: taking back {len(task_ids)} task(s)",
+            extra={EVENT_NAME_ATTRIBUTE: WORKER_DRAINING_EVENT, WORKER_ID_ATTRIBUTE: worker_id.decode()},
+        )
         for task_id in task_ids:
             await self._task_controller.on_task_balance_cancel(task_id)

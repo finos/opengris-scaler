@@ -3,8 +3,12 @@ import logging
 import multiprocessing
 import pathlib
 import sys
+import time
 import uuid
 from typing import Callable, List, Optional, Tuple
+
+from opentelemetry import trace
+from opentelemetry.trace import Span, Status, StatusCode
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.defaults import PROFILING_INTERVAL_SECONDS, WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
@@ -22,6 +26,8 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import (
     BaseMessage,
     ObjectInstruction,
+    OtelBatch,
+    OtelTraceContext,
     ProcessorInitialized,
     Task,
     TaskCancel,
@@ -35,6 +41,21 @@ from scaler.protocol.capnp import (
 from scaler.utility.event_loop import create_async_loop_routine, register_event_loop, run_task_forever
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ProcessorID, WorkerID, WorkerManagerID
+from scaler.utility.otel import (
+    OtelService,
+    ServiceName,
+    extract_trace_context,
+    relay_routines,
+    send_remaining_otel_batches,
+)
+from scaler.utility.otel.semantic_conventions import (
+    UNIT_ID_ATTRIBUTE,
+    WORKER_ADMITTED_EVENT,
+    WORKER_ID_ATTRIBUTE,
+    WORKER_MANAGER_ID_ATTRIBUTE,
+    WORKER_REFUSED_EVENT,
+    WORKER_START_SPAN,
+)
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.heartbeat_manager import HeartbeatManager
@@ -45,6 +66,8 @@ from scaler.worker.agent.timeout_manager import TimeoutManager
 from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
 
 # YMQ errors that mean the scheduler connection is already gone.
 _EXPECTED_TEARDOWN_ERROR_CODES = frozenset(
@@ -68,11 +91,14 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         trim_memory_threshold_bytes: int,
         death_timeout_seconds: int,
         hard_processor_suspend: bool,
+        otel_relay: bool,
+        otel_endpoint: Optional[str],
         logging_paths: Tuple[str, ...],
         logging_level: str,
         worker_manager_id: WorkerManagerID,
         worker_manager_address: AddressConfig,
         unit_id: str,
+        trace_context: OtelTraceContext,
         deterministic_worker_ids: bool = False,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
@@ -101,12 +127,17 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
         self._death_timeout_seconds = death_timeout_seconds
         self._hard_processor_suspend = hard_processor_suspend
+        self._otel_relay = otel_relay
+        self._otel_endpoint = otel_endpoint
 
         self._logging_paths = logging_paths
         self._logging_level = logging_level
         self._worker_manager_id = worker_manager_id
         self._worker_manager_address = worker_manager_address
         self._unit_id = unit_id
+        self._trace_context = trace_context  # the reconcile that started this worker, which its start span nests under
+        self._start_span: Optional[Span] = None  # from process start to the first heartbeat echo
+        self._process_start_time_ns: Optional[int] = None  # set by start(), in the parent process
 
         self._backend: Optional[NetworkBackend] = None
         self._connector_external: Optional[AsyncConnector] = None
@@ -197,9 +228,32 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         if self._connector_storage is not None:
             self._connector_storage.destroy()
 
+    def start(self) -> None:
+        # the start span opens in the child after imports and setup, so it takes its start time from here
+        self._process_start_time_ns = time.time_ns()
+        super().start()
+
     def __initialize(self) -> None:
-        bootstrap_process()
+        bootstrap_process(
+            otel_service=OtelService(
+                ServiceName.WORKER,
+                {
+                    WORKER_ID_ATTRIBUTE: self._ident.decode(),
+                    WORKER_MANAGER_ID_ATTRIBUTE: self._worker_manager_id.decode(),
+                    UNIT_ID_ATTRIBUTE: self._unit_id,
+                },
+                relay=self._otel_relay,
+                otel_endpoint=self._otel_endpoint,
+            )
+        )
         register_event_loop(self._event_loop)
+
+        self._start_span = tracer.start_span(
+            WORKER_START_SPAN,
+            context=extract_trace_context(self._trace_context),
+            attributes={WORKER_ID_ATTRIBUTE: self._ident.decode()},
+            start_time=self._process_start_time_ns,
+        )
 
         self._backend = get_network_backend_from_env(io_threads=self._io_threads)
 
@@ -245,6 +299,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             garbage_collect_interval_seconds=self._garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=self._trim_memory_threshold_bytes,
             hard_processor_suspend=self._hard_processor_suspend,
+            otel_relay=self._otel_relay,
             logging_paths=self._logging_paths,
             logging_level=self._logging_level,
             security_config=self._security_config,
@@ -274,6 +329,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         if isinstance(message, WorkerHeartbeatEcho):
             self._connected_to_scheduler = True
+            self.__end_start_span(StatusCode.OK)
             await self._heartbeat_manager.on_heartbeat_echo(message)
             return
 
@@ -298,11 +354,16 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         if isinstance(message, UnitAdmit):
             self._manager_timeout_manager.update_last_seen_time()
+            if not self._admitted.is_set() and self._start_span is not None:
+                self._start_span.add_event(WORKER_ADMITTED_EVENT)
             self._admitted.set()
             return
 
         if isinstance(message, UnitShutdown) and not self._admitted.is_set():
             logger.info(f"{self.identity!r}: the worker manager refused this unit, quitting")
+            if self._start_span is not None:
+                self._start_span.add_event(WORKER_REFUSED_EVENT)
+            self.__end_start_span(StatusCode.UNSET)  # the manager's decision, not a fault
             self._task.cancel()
             return
 
@@ -347,6 +408,11 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             await self._connector_external.send(message, detached=True)
             return
 
+        if isinstance(message, OtelBatch):
+            assert self._connector_manager is not None
+            await self._connector_manager.send(message, detached=True)  # a processor's telemetry, relayed up
+            return
+
         if isinstance(message, TaskResult):
             await self._processor_manager.on_task_result(processor_id, message)
             return
@@ -362,6 +428,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         await asyncio.gather(
             create_async_loop_routine(self._connector_manager.routine, 0),
             create_async_loop_routine(self._manager_timeout_manager.routine, 1),
+            *relay_routines(self._connector_manager),
             self.__serve_once_admitted(),
         )
 
@@ -392,9 +459,20 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
             create_async_loop_routine(self._profiling_manager.routine, PROFILING_INTERVAL_SECONDS),
         )
 
+    def __end_start_span(self, status: StatusCode) -> None:
+        if self._start_span is None:
+            return
+        self._start_span.set_status(Status(status))
+        self._start_span.end()
+        self._start_span = None
+
     async def __teardown(self) -> None:
         # Guarded with `is not None` throughout: this runs even when __initialize failed partway
         # through, so some of these may never have been created.
+        self.__end_start_span(StatusCode.ERROR)  # still open: the worker never reached the scheduler
+        if self._task_manager is not None:
+            self._task_manager.end_task_spans()
+
         # The scheduler re-dispatches our tasks on this notification instead of waiting out the heartbeat timeout.
         # A unit never admitted never dialed the scheduler.
         if self._admitted.is_set():
@@ -417,6 +495,8 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         if self._connector_storage is not None:
             destroyables.append(("connector_storage", self._connector_storage.destroy))
         failed_to_destroy += self.__destroy_each(destroyables)
+
+        await send_remaining_otel_batches(self._connector_manager)  # ahead of the exit notification, on the same socket
 
         # The manager reaps this process on this notification, so it goes last: on Windows the reap is
         # TerminateProcess, which would orphan processors still running.
