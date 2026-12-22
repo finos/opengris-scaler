@@ -232,35 +232,6 @@ class TestOtel(unittest.TestCase):
         client_task_end = nested_client_task.span.end_time_unix_nano
         self.assertGreaterEqual(client_task_end, nested_scheduler_task.span.end_time_unix_nano)
 
-    def test_client_baggage_reaches_every_span_with_block_baggage_over_client_baggage(self) -> None:
-        """A client's baggage reaches every span of its tasks; a baggage() block adds to and overrides it."""
-        with Client(address=self.cluster.get_address(), baggage={"team": "rates", "job": "backtest-42"}) as client:
-            self.assertEqual(client.submit(traced_work, 1).result(), 2)
-            with client.baggage(job="rerun", stage="aggregate"):
-                self.assertEqual(client.submit(traced_work, 2).result(), 3)
-            self.assertEqual(client.submit(traced_work, 3).result(), 4)
-
-        span_names = ["scaler.scheduler.task", "scaler.worker.task", "scaler.processor.execute", "user.work"]
-        wait_for(lambda: all(len(self.receiver.spans_named(name)) == 3 for name in span_names), "3 tasks' spans")
-
-        expected = [("rates", "backtest-42", None), ("rates", "rerun", "aggregate"), ("rates", "backtest-42", None)]
-        for name in span_names:
-            span_baggage = sorted(
-                (span.attributes.get("team"), span.attributes.get("job"), span.attributes.get("stage"))
-                for span in self.receiver.spans_named(name)
-            )
-            self.assertEqual(span_baggage, sorted(expected, key=str), name)
-
-    def test_baggage_keys_under_the_scaler_prefix_are_refused(self) -> None:
-        """Baggage may not spoof one of Scaler's own attributes, on the client or in a block."""
-        with self.assertRaises(ValueError):
-            Client(address=self.cluster.get_address(), baggage={"scaler.client.id": "spoofed"})
-
-        with Client(address=self.cluster.get_address()) as client:
-            with self.assertRaises(ValueError):
-                with client.baggage(**{"scaler.task.id": "spoofed"}):
-                    pass
-
     def test_queue_waits_are_spans_under_the_scheduler_and_worker_spans(self) -> None:
         """Each wait for a worker or a processor is a queued span that ends before the next stage starts."""
         with Client(address=self.cluster.get_address()) as client:

@@ -210,21 +210,21 @@ A worker manager reconciles its units toward the desired task concurrency on its
 Baggage
 -------
 
-Give a client's tasks `baggage <https://opentelemetry.io/docs/concepts/signals/baggage/>`_, and every span of those tasks carries it as attributes:
+Baggage current when a task is submitted reaches every span of that task as attributes, as strings. Set it with the OpenTelemetry `baggage <https://opentelemetry.io/docs/concepts/signals/baggage/>`_ API:
 
 .. code-block:: python
 
-    with Client(address=address, baggage={"team": "rates", "job": "backtest-42"}) as client:
+    from opentelemetry import baggage, context
+
+    token = context.attach(baggage.set_baggage("job", "backtest-42"))
+    try:
         results = client.map(simulate, range(1000))
+    finally:
+        context.detach(token)
 
-        with client.baggage(stage="aggregate"):
-            client.submit(aggregate, results)
-
-- ``baggage`` on the client applies to everything it submits; a ``client.baggage()`` block adds baggage to the submits inside it.
-- A task's baggage is, lowest first: the baggage current when it is submitted, the client's baggage, its ``baggage()`` blocks with the innermost winning, and ``scaler.client.id``.
-- A ``baggage()`` block applies to that client only, in the thread or asyncio task that entered it.
-- Values are sent as strings, and keys starting with ``scaler.`` are reserved.
-- A client created inside a task inherits the task's baggage, and adds its own over it.
+- Baggage is per thread and asyncio task: a thread that submits attaches its own.
+- ``scaler.client.id`` replaces any baggage of that key.
+- A client created inside a task inherits the task's baggage.
 - Baggage travels in the W3C ``baggage`` header: user code that calls other services through instrumented HTTP libraries sends it on, so baggage must never hold a secret.
 
 Spans in task code
