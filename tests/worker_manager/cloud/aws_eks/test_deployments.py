@@ -52,7 +52,7 @@ class TestReadDeployments(unittest.TestCase):
         self.api.add_deployment("no-probe", replicas=0, readiness_probe=False)
         self.api.add_deployment("negative-cap", replicas=0, max_units="-1")
         self.api.add_deployment("word-cap", replicas=0, max_units="ten")
-        self.api.add_deployment("capability-value", replicas=0, capabilities="gpu=1")
+        self.api.add_deployment("bad-capability", replicas=0, capabilities="gpu/a100")
 
         deployments, refused = read_deployments(self.api, make_config())
         self.assertEqual(deployments, {})
@@ -64,7 +64,7 @@ class TestReadDeployments(unittest.TestCase):
         self.assertIn("no readiness probe", refused["no-probe"])
         self.assertIn("scaler/max-units must be at least 0", refused["negative-cap"])
         self.assertIn("scaler/max-units must be a number, got 'ten'", refused["word-cap"])
-        self.assertIn("Invalid capability name 'gpu=1'", refused["capability-value"])
+        self.assertIn("Invalid capability name 'gpu/a100'", refused["bad-capability"])
 
     def test_a_second_deployment_with_the_same_capabilities_is_refused(self) -> None:
         """A second Deployment with the same capabilities would never get a request, whatever their order."""

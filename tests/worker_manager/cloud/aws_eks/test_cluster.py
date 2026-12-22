@@ -86,7 +86,7 @@ import sys, time
 from scaler import Client
 from tests.worker_manager.cloud.aws_eks.test_cluster import _submit
 address, recorder_port, capability, tag = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
-with Client(address=address) as client:
+with Client(scheduler_address=address) as client:
     future = _submit(client, tag, capability, 0, recorder_port)
     print("submitted", flush=True)
     time.sleep(3600)
@@ -230,7 +230,7 @@ def _run_tasks(
     scheduler_address: str, tasks: Dict[str, int], task_seconds: float, recorder_port: int
 ) -> Dict[str, str]:
     """Runs `tasks[capability]` tasks per capability, and returns the pod of each, by tag."""
-    with Client(address=scheduler_address) as client:
+    with Client(scheduler_address=scheduler_address) as client:
         futures = {
             f"{capability}-{index}": _submit(client, f"{capability}-{index}", capability, task_seconds, recorder_port)
             for capability, count in tasks.items()
@@ -572,7 +572,7 @@ class TestEKSWorkerManager(unittest.TestCase):
         self.start_manager(scale_down_cooldown_seconds=5)
         tags = ["first", *(f"second-{index}" for index in range(TASKS_FOR_TWO_WORKERS - 1))]
         self.recorder.hold(tags)
-        with Client(address=self.scheduler_address) as client:
+        with Client(scheduler_address=self.scheduler_address) as client:
             futures = {"first": _submit(client, "first", "capB", 0, self.recorder.port)}
             _wait_for(lambda: "first" in self.task_runs(), UNITS_TIMEOUT_SECONDS, "a first pod to run a task")
             first_pod = self.recorder.runs()["first"][0]
@@ -619,7 +619,7 @@ class TestEKSWorkerManager(unittest.TestCase):
         _run_tasks(self.scheduler_address, {"capA": 2, "capB": 1}, 1, self.recorder.port)
         self.assertGreater(self.replicas("capa"), 0)
 
-        with Client(address=self.scheduler_address) as client:
+        with Client(scheduler_address=self.scheduler_address) as client:
             client.shutdown()
         self.assertEqual(manager.wait(UNITS_TIMEOUT_SECONDS), 0)
         self.assertEqual([self.replicas(name) for name in ("capa", "capb")], [0, 0])
