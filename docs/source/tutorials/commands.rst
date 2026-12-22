@@ -294,6 +294,11 @@ Scheduler arguments
      - No
      - ``1``
      - I/O backend thread count.
+   * - ``-oe``, ``--otel-endpoint``
+     - No
+     - ``OTEL_EXPORTER_OTLP_ENDPOINT``
+     - OTLP/HTTP endpoint the scheduler exports telemetry to, and forwards relayed telemetry to; worker managers and
+       workers without an endpoint relay to it (see :doc:`telemetry`).
    * - ``-sri``, ``--status-report-interval-seconds``
      - No
      - ``1``
@@ -485,6 +490,22 @@ Arguments (shared by all subcommands)
      - ``--children-address``
      - Only for ``orb_aws_ec2``, ``aws_ecs``, ``oci_instance``: address the units dial, when they reach the worker
        manager through NAT (e.g. an EC2 public IP). On port 0, the units dial the port ``--children-address`` bound.
+   * - ``-oe``, ``--otel-endpoint``
+     - No
+     - ``OTEL_EXPORTER_OTLP_ENDPOINT``
+     - OTLP/HTTP endpoint the worker manager exports telemetry to, and its workers too unless
+       ``--otel-advertised-endpoint`` is set (see :doc:`telemetry`).
+   * - ``-or``, ``--otel-relay``
+     - No
+     - ``true``
+     - Relay the telemetry of the worker manager, its workers, and their processors up to the scheduler when they have
+       no endpoint of their own; ``false`` exports nothing instead (see :doc:`telemetry`).
+   * - ``-oae``, ``--otel-advertised-endpoint``
+     - No
+     - ``--otel-endpoint``
+     - OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local or in cloud
+       units, e.g. the collector's address as the units reach it through NAT; cloud units then also get the worker
+       manager's ``OTEL_EXPORTER_OTLP_HEADERS`` (see :ref:`telemetry-cloud-units`).
    * - ``-pwc``, ``--per-worker-capabilities``
      - No
      - Empty
@@ -1100,6 +1121,10 @@ Object storage arguments
    * - ``-c``, ``--config``
      - No
      - TOML config file path (uses ``[object_storage_server]`` section).
+   * - ``-oe``, ``--otel-endpoint``
+     - No
+     - OTLP/HTTP endpoint the server exports telemetry to, in place of ``OTEL_EXPORTER_OTLP_ENDPOINT``; without one,
+       it relays through the scheduler (see :doc:`telemetry`).
 
 
 .. _cmd-scaler-top:

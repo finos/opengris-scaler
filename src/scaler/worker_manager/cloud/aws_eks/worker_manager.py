@@ -41,6 +41,7 @@ class EKSWorkerManager:
             create_unit_controller=lambda _children_address: EKSUnitController(config, api, deployments, refused),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:

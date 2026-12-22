@@ -224,9 +224,11 @@ class EKSUnitController(UnitController):
             active_task_concurrency=sum(unit.active_task_concurrency for unit in serving),
             assigned_tasks=sum(unit.assigned_tasks for unit in self._units.values()),
             units=UnitCounts(
+                creating=0,
                 pending=not_dialed + len(self._units_in(UnitState.waiting)),
                 active=len(serving),
                 draining=len(self._units_in(UnitState.leaving)),
+                abandoned=0,
                 stopping=0,
             ),
         )

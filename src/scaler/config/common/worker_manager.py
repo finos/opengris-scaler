@@ -90,6 +90,39 @@ class WorkerManagerConfig(ConfigClass):
         ),
     )
 
+    otel_endpoint: Optional[str] = dataclasses.field(
+        default=None,
+        metadata=dict(
+            short="-oe",
+            help=(
+                "OTLP/HTTP endpoint this worker manager exports telemetry to, in place of OTEL_EXPORTER_OTLP_ENDPOINT; "
+                "its workers use it too, unless otel_advertised_endpoint is set"
+            ),
+        ),
+    )
+
+    otel_relay: bool = dataclasses.field(
+        default=True,
+        metadata=dict(
+            short="-or",
+            help=(
+                "relay the telemetry of this worker manager, its workers, and their processors up to the scheduler, "
+                "when they have no OTLP endpoint of their own and the scheduler has one; false exports nothing instead"
+            ),
+        ),
+    )
+
+    otel_advertised_endpoint: Optional[str] = dataclasses.field(
+        default=None,
+        metadata=dict(
+            short="-oae",
+            help=(
+                "OTLP/HTTP endpoint the workers and processors this worker manager starts export telemetry to, local "
+                "or in cloud units, in place of the worker manager's own; e.g. the collector's address seen through NAT"
+            ),
+        ),
+    )
+
     @property
     def effective_advertised_scheduler_address(self) -> AddressConfig:
         if self.advertised_scheduler_address is None:
