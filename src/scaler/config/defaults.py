@@ -51,8 +51,8 @@ DEFAULT_WORKER_MANAGER_SCALE_DOWN_COOLDOWN_SECONDS = 30
 # seconds a unit may take to finish its running tasks once told to drain, before its worker manager destroys it
 DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS = NO_LIMIT
 
-# a unit that sent no heartbeat for this long is lost: its worker manager destroys and replaces it
-DEFAULT_WORKER_MANAGER_UNIT_TIMEOUT_SECONDS = 60
+# a unit, or a parent, silent for this long is lost: 10 minutes ride out a network cut
+DEFAULT_WORKER_MANAGER_UNIT_TIMEOUT_SECONDS = 600
 
 # a cloud unit boots and installs scaler before its first heartbeat: it is lost if that takes longer than this
 DEFAULT_WORKER_MANAGER_UNIT_STARTUP_TIMEOUT_SECONDS = 600

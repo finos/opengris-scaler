@@ -61,7 +61,7 @@ public:
         // Connect the client to the binder using ConnectClient (transport-agnostic)
         auto onConnect = [this](std::expected<scaler::ymq::internal::Client, scaler::ymq::Error> result) {
             ASSERT_TRUE(result.has_value());
-            _client.connect(std::move(result.value()));
+            _client.connect(std::move(result.value()), scaler::ymq::tcpKeepAliveDelaySeconds);
         };
 
         _connectClient = scaler::ymq::internal::ConnectClient::init(_loop, boundAddress, onConnect).value();

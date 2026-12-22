@@ -470,8 +470,9 @@ Arguments (shared by all subcommands)
      - Seconds a unit may take to finish its running tasks after it is told to drain, before it is destroyed by force. ``0`` ends a drain at once: the worker manager starts to destroy the unit within a second; ``-1`` lets a drain run until the running tasks finish.
    * - ``-uts``, ``--unit-timeout-seconds``
      - No
-     - ``60``
+     - ``600``
      - Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it.
+       Also how long a worker manager keeps its units while its parent answers no heartbeat.
    * - ``-usts``, ``--unit-startup-timeout-seconds``
      - No
      - ``600``

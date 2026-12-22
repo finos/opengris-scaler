@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import enum
+import logging
 from typing import Callable, Dict, List, Optional
 
 from opentelemetry import trace
@@ -24,6 +25,8 @@ from scaler.utility.otel.semantic_conventions import (
 )
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
 from scaler.worker.agent.mixins import ProcessorManager, TaskManager
+
+logger = logging.getLogger(__name__)
 
 tracer = trace.get_tracer(__name__)
 
@@ -157,6 +160,12 @@ class VanillaTaskManager(Looper, TaskManager):
         self._processor_manager = processor_manager
 
     async def on_task_new(self, task: Task) -> None:
+        held = self._tasks.get(task.taskId)
+        if held is not None:
+            # a scheduler that declared this worker dead takes it back as a new one, and sends its tasks again
+            logger.warning(f"the scheduler sent task_id={task.taskId.hex()} again, keeping it ({held.state.name})")
+            return
+
         parent_context = extract_trace_context(task.traceContext)
         span = tracer.start_span(
             WORKER_TASK_SPAN,
