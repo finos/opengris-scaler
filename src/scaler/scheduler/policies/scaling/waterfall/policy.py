@@ -1,6 +1,6 @@
 import logging
 from math import ceil
-from typing import Dict, FrozenSet, List, Tuple
+from typing import Dict, List, Tuple
 
 from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
@@ -9,6 +9,7 @@ from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.policies.scaling.waterfall.types import Tier, WaterfallRule
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.identifiers import WorkerManagerID
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
 
     def _compute_desired_per_capset(
         self, current_rule: WaterfallRule, cluster_state: ClusterState
-    ) -> List[Tuple[FrozenSet[str], int]]:
+    ) -> List[Tuple[FrozenCapabilities, int]]:
         """Compute desired worker count per capability set for this manager only.
 
         Generic (empty-cap) tasks fill higher-priority managers first; this manager's share is
@@ -54,7 +55,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
         Capability-specific requests are emitted only for capsets this manager owns: the
         highest-priority manager whose advertised capabilities are a superset of the capset.
         """
-        result: List[Tuple[FrozenSet[str], int]] = []
+        result: List[Tuple[FrozenCapabilities, int]] = []
 
         generic_desired = self._allocate_generic_desired(current_rule, cluster_state)
         result.append((frozenset(), generic_desired))
@@ -97,7 +98,7 @@ class WaterfallScalingPolicy(ScalingPolicy):
         return tiers
 
     def _allocate_capset_desired(
-        self, current_rule: WaterfallRule, capset: FrozenSet[str], cluster_state: ClusterState
+        self, current_rule: WaterfallRule, capset: FrozenCapabilities, cluster_state: ClusterState
     ) -> int:
         """Allocate this manager's share of the target for one capability set."""
         task_count = cluster_state.n_tasks_by_capset.get(capset, 0)

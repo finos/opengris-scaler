@@ -2,7 +2,7 @@ import logging
 import multiprocessing
 import sys
 import warnings
-from typing import AbstractSet, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import psutil
 
@@ -38,6 +38,7 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.io.ymq import YMQException
 from scaler.protocol.capnp import UnitShutdown
+from scaler.utility.capability import Capabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.utility.process_bootstrap import bootstrap_process
@@ -63,7 +64,7 @@ class SchedulerClusterCombo:
         scheduler_address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
-        per_worker_capabilities: Optional[AbstractSet[str]] = None,
+        per_worker_capabilities: Optional[Capabilities] = None,
         worker_io_threads: int = DEFAULT_IO_THREADS,
         scheduler_io_threads: int = DEFAULT_IO_THREADS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,

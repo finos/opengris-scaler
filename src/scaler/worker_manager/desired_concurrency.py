@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, AbstractSet, List
+from typing import TYPE_CHECKING, List
+
+from scaler.utility.capability import Capabilities
 
 if TYPE_CHECKING:
     from scaler.protocol.capnp import WorkerManagerCommand
 
 
 def extract_desired_count(
-    requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest], own_capabilities: AbstractSet[str]
+    requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest], own_capabilities: Capabilities
 ) -> int:
     """Return the desired worker count for this provisioner from a declarative scaling command.
 
@@ -22,5 +24,5 @@ def extract_desired_count(
     return total
 
 
-def serves(own_capabilities: AbstractSet[str], requested_capabilities: AbstractSet[str]) -> bool:
+def serves(own_capabilities: Capabilities, requested_capabilities: Capabilities) -> bool:
     return requested_capabilities <= own_capabilities

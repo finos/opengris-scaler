@@ -5,10 +5,11 @@ import psutil
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.config.types.capability import CapabilitiesConfig, capabilities_to_list
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
 from scaler.protocol.helpers import to_capnp_cpu
+from scaler.utility.capability import capabilities_to_list
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper

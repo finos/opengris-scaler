@@ -1,9 +1,9 @@
 from types import MappingProxyType
-from typing import Dict, FrozenSet, Iterable, Mapping, Sequence, Tuple, TypeVar
+from typing import Dict, Iterable, Mapping, Sequence, Tuple, TypeVar
 
-from scaler.config.types.capability import capabilities_to_list
 from scaler.protocol.capnp import Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities, capabilities_to_list
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 
 StateT = TypeVar("StateT")
@@ -24,7 +24,7 @@ def forget_departed_managers(
         del state_by_manager[departed_id]
 
 
-def build_set_desired_command(desired_per_capset: Sequence[Tuple[FrozenSet[str], int]]) -> WorkerManagerCommand:
+def build_set_desired_command(desired_per_capset: Sequence[Tuple[FrozenCapabilities, int]]) -> WorkerManagerCommand:
     """Build a declarative setDesiredTaskConcurrency command.
 
     Each entry in desired_per_capset pairs a capability set with a desired worker count. An empty list is valid and
@@ -46,7 +46,7 @@ def build_cluster_state(
 ) -> ClusterState:
     """Build an immutable ClusterState from live observations."""
 
-    n_tasks_by_capset: Dict[FrozenSet[str], int] = {}
+    n_tasks_by_capset: Dict[FrozenCapabilities, int] = {}
     for task in tasks.values():
         capset = frozenset(task.capabilities)
         n_tasks_by_capset[capset] = n_tasks_by_capset.get(capset, 0) + 1

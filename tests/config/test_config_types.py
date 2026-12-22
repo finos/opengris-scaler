@@ -3,9 +3,10 @@ import pickle
 import unittest
 
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.capability import CapabilitiesConfig, capabilities_to_list
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.config.types.http import HTTPConfig
 from scaler.config.types.worker import WorkerNames
+from scaler.utility.capability import capabilities_to_list
 
 
 class TestConfigTypes(unittest.TestCase):

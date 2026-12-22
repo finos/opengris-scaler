@@ -1,7 +1,7 @@
 import dataclasses
 import logging
 import time
-from typing import Dict, FrozenSet, List, Mapping
+from typing import Dict, List, Mapping
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
@@ -21,6 +21,7 @@ from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
@@ -35,7 +36,7 @@ class _WorkerManagerHolder:
     manager_id: WorkerManagerID
     source: bytes  # network identity (ZMQ/YMQ socket address)
     last_seen_at: float  # time.monotonic() of last heartbeat
-    capabilities: FrozenSet[str]
+    capabilities: FrozenCapabilities
     max_task_concurrency: int  # NO_LIMIT = unlimited
     units: UnitCounts
 

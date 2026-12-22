@@ -18,6 +18,7 @@ from scaler.scheduler.policies.scaling.waterfall.policy import (
 from scaler.scheduler.policies.scaling.waterfall.types import Tier
 from scaler.scheduler.policies.utility import create_policies
 from scaler.scheduler.types import WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 
@@ -30,7 +31,7 @@ def _generic_request(command: WorkerManagerCommand) -> WorkerManagerCommand.Desi
     raise AssertionError("the command has no generic DesiredTaskConcurrencyRequest")
 
 
-def _capability_requests(command: WorkerManagerCommand) -> List[Tuple[frozenset[str], int]]:
+def _capability_requests(command: WorkerManagerCommand) -> List[Tuple[FrozenCapabilities, int]]:
     return [
         (frozenset(r.capabilities), r.taskConcurrency)
         for r in command.setDesiredTaskConcurrencyRequests
