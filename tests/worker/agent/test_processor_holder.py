@@ -95,7 +95,8 @@ class TestProcessorHolderKill(unittest.IsolatedAsyncioTestCase):
         start = time.monotonic()
         holder.kill()
 
-        self.assertFalse(holder.process().is_running())
+        # psutil's is_running() can be True after the exit: Windows lists an exited process for a moment
+        self.assertNotIn(holder.exitcode(), (None, 0), "it did not kill the processor")
         self.assertLess(time.monotonic() - start, DEFAULT_PROCESSOR_KILL_DELAY_SECONDS, "it waited for an exit")
 
     def __relayed_log_bodies(self) -> List[str]:
