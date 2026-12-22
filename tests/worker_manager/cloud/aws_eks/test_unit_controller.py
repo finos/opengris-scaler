@@ -30,6 +30,14 @@ COOLDOWN_SECONDS = 60
 SYNC_POLL_SECONDS = 0.001
 
 
+def _request(
+    task_concurrency: int, capabilities: Capabilities = frozenset()
+) -> WorkerManagerCommand.DesiredTaskConcurrencyRequest:
+    return WorkerManagerCommand.DesiredTaskConcurrencyRequest(
+        taskConcurrency=task_concurrency, capabilities=capabilities_to_list(capabilities)
+    )
+
+
 class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
@@ -49,10 +57,7 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
         self.controller.on_unit_heartbeat(unit_id, WORKERS_PER_UNIT, assigned_tasks)
 
     def _command(self, task_concurrency: int, capabilities: Capabilities = frozenset()) -> None:
-        request = WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-            taskConcurrency=task_concurrency, capabilities=capabilities_to_list(capabilities)
-        )
-        self.controller.on_command([request])
+        self.controller.on_command([_request(task_concurrency, capabilities)])
 
     async def _sync(self) -> None:
         """Run one routine as if the sync interval had passed, and wait for the sync it starts."""
@@ -158,30 +163,71 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
         self._command(WORKERS_PER_UNIT, {"gpu"})
         self.assertEqual(self.controller._targets, {"gpu-fpga": 1, "gpu-memory": 0})
 
+    async def test_deployments_with_the_same_capabilities_fill_up_in_the_order_of_their_names(self) -> None:
+        """The next one gets what exceeds the max_units of the one before, and the demand above both caps waits."""
+        self.api.add_deployment("a", replicas=0, capabilities="gpu,linux", max_units="2")
+        self.api.add_deployment("b", replicas=0, capabilities="linux,gpu", max_units="2")
+        self.api.add_deployment("c", replicas=0, capabilities="gpu,memory")
+        self._start()
+
+        self._command(2 * WORKERS_PER_UNIT, {"gpu"})
+        self.assertEqual(self.controller._targets, {"a": 2, "b": 0, "c": 0})
+
+        self.controller.on_command([_request(2 * WORKERS_PER_UNIT, {"gpu"}), _request(WORKERS_PER_UNIT, {"linux"})])
+        self.assertEqual(self.controller._targets, {"a": 2, "b": 1, "c": 0})
+
+        self._command(5 * WORKERS_PER_UNIT, {"gpu"})
+        self.assertEqual(self.controller._targets, {"a": 2, "b": 2, "c": 0})
+
+    async def test_a_new_deployment_with_the_same_capabilities_and_an_earlier_name_takes_over(self) -> None:
+        """The Deployment that ran the demand until then drains its pods, and goes to 0 replicas."""
+        self.api.add_deployment("b", replicas=2, capabilities="gpu")
+        self._start()
+        units = [replica_pod("b", "aaaaa"), replica_pod("b", "bbbbb")]
+        for unit in units:
+            self._heartbeat(unit)
+
+        self.api.add_deployment("a", replicas=0, capabilities="gpu")
+        self._age_last_read()
+        self._command(2 * WORKERS_PER_UNIT, {"gpu"})
+        await self._sync()  # finds the new Deployment
+        self._command(2 * WORKERS_PER_UNIT, {"gpu"})
+        await self._sync()
+        self.assertEqual(self.api.replicas("a"), 2)
+        self.assertEqual([self._state(unit) for unit in units], [UnitState.leaving] * 2)
+
+        for unit in units:
+            self.controller.on_unit_disconnect(unit)
+        self.api.set_pods("b", pods=2, ready=0)
+        self._age_last_read()
+        await self._sync()
+        self.assertEqual(self.api.replicas("b"), 0)
+
     async def test_max_task_concurrency_is_shared_a_unit_at_a_time(self) -> None:
         """A Deployment over its share keeps its units for the cooldown, and the other one grows only into the room."""
         self.api.add_deployment("a", replicas=4)
         self.api.add_deployment("b", replicas=0, capabilities="gpu")
         self._start(make_config(max_task_concurrency=4 * WORKERS_PER_UNIT, scale_down_cooldown_seconds=60))
 
-        def command() -> None:
-            self.controller.on_command(
-                [
-                    WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                        taskConcurrency=4 * WORKERS_PER_UNIT, capabilities=[]
-                    ),
-                    WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                        taskConcurrency=4 * WORKERS_PER_UNIT, capabilities=["gpu"]
-                    ),
-                ]
-            )
-
-        command()
+        requests = [_request(4 * WORKERS_PER_UNIT), _request(4 * WORKERS_PER_UNIT, {"gpu"})]
+        self.controller.on_command(requests)
         self.assertEqual(self.controller._targets, {"a": 4, "b": 0})
 
         self.controller._cooldowns["a"]._started_at -= COOLDOWN_SECONDS + 1  # type: ignore[operator]
-        command()
+        self.controller.on_command(requests)
         self.assertEqual(self.controller._targets, {"a": 2, "b": 2})
+
+    async def test_deployments_with_the_same_capabilities_get_one_share_of_max_task_concurrency(self) -> None:
+        """The second one gets no unit while the first has room, so other capabilities keep their share."""
+        self.api.add_deployment("gpu-a", replicas=0, capabilities="gpu", max_units="2")
+        self.api.add_deployment("gpu-b", replicas=0, capabilities="gpu")
+        self.api.add_deployment("memory", replicas=0, capabilities="memory")
+        self._start(make_config(max_task_concurrency=4 * WORKERS_PER_UNIT))
+
+        self.controller.on_command(
+            [_request(4 * WORKERS_PER_UNIT, {"gpu"}), _request(4 * WORKERS_PER_UNIT, {"memory"})]
+        )
+        self.assertEqual(self.controller._targets, {"gpu-a": 2, "gpu-b": 0, "memory": 2})
 
     async def test_max_units_caps_a_deployment_whose_extra_demand_waits(self) -> None:
         """The demand over the cap stays with its Deployment, and does not go to one that offers more."""

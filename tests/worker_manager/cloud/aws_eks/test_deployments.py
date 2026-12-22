@@ -66,15 +66,6 @@ class TestReadDeployments(unittest.TestCase):
         self.assertIn("scaler/max-units must be a number, got 'ten'", refused["word-cap"])
         self.assertIn("Invalid capability name 'gpu/a100'", refused["bad-capability"])
 
-    def test_a_second_deployment_with_the_same_capabilities_is_refused(self) -> None:
-        """A second Deployment with the same capabilities would never get a request, whatever their order."""
-        self.api.add_deployment("a", replicas=0, capabilities="gpu,linux")
-        self.api.add_deployment("b", replicas=0, capabilities="linux,gpu")
-
-        deployments, refused = read_deployments(self.api, make_config())
-        self.assertEqual(list(deployments), ["a"])
-        self.assertEqual(refused, {"b": "it has the capabilities of Deployment 'a'"})
-
     def test_job_mode_counts_the_unfinished_jobs_and_refuses_running_replicas(self) -> None:
         self.api.add_deployment("jobs", replicas=0, readiness_probe=False)
         self.api.add_deployment("replicas", replicas=1, capabilities="gpu")

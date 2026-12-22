@@ -96,7 +96,7 @@ class EKSUnitController(UnitController):
         self._scale_down_cooldown_seconds = config.worker_manager_config.scale_down_cooldown_seconds
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
 
-        self._deployments: Dict[str, UnitDeployment] = {}  # by name, as the last read found them
+        self._deployments: Dict[str, UnitDeployment] = {}  # by name and sorted by it, as the last read found them
         self._refused: Dict[str, str] = {}  # why each Deployment with the annotation runs no unit, by name
         self._read_at = 0.0  # time.monotonic() at the start of the last read that succeeded
         self._read_requested = False
@@ -268,26 +268,38 @@ class EKSUnitController(UnitController):
     def _route(self, requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest]) -> Dict[str, int]:
         """The task concurrency asked of each Deployment.
 
-        Each request goes to one Deployment, so it is provisioned once.
-        Of the Deployments that serve it, the request goes to:
+        Of the Deployments that serve it, a request goes to:
 
         1. the one with the fewest capabilities
         2. then the first by name
+
+        What exceeds its max_units goes to the next one by name with the same capabilities.
+        What exceeds the max_units of the last one waits.
         """
         task_concurrencies = dict.fromkeys(self._deployments, 0)
         for request in requests:
             requested = set(request.capabilities)
-            candidates = [d for d in self._deployments.values() if serves(d.capabilities, requested)]
-            if not candidates:
-                continue
+            candidates = sorted(
+                (deployment for deployment in self._deployments.values() if serves(deployment.capabilities, requested)),
+                key=lambda deployment: (len(deployment.capabilities), deployment.name),
+            )
+            remaining = request.taskConcurrency
+            for deployment in candidates:
+                if deployment.capabilities != candidates[0].capabilities:
+                    continue
 
-            chosen = min(candidates, key=lambda deployment: (len(deployment.capabilities), deployment.name))
-            task_concurrencies[chosen.name] += request.taskConcurrency
+                share = remaining
+                if deployment.max_units != NO_LIMIT:
+                    room = deployment.max_units * deployment.workers_per_unit - task_concurrencies[deployment.name]
+                    share = min(remaining, room)
+                task_concurrencies[deployment.name] += share
+                remaining -= share
         return task_concurrencies
 
     def _limit(self, units: Dict[str, int]) -> Dict[str, int]:
         """Share max_task_concurrency out a whole unit at a time, in turn, among the Deployments that want more.
 
+        Those with the same capabilities take one turn together: the first by name that wants more gets the unit.
         The last unit may go past it: as the other worker managers do, the cap is rounded up to whole units.
         """
         if self._max_task_concurrency == NO_LIMIT:
@@ -296,14 +308,14 @@ class EKSUnitController(UnitController):
         granted = dict.fromkeys(units, 0)
         remaining = self._max_task_concurrency
         while True:
-            granted_one = False
+            served: Set[FrozenCapabilities] = set()
             for name, wanted in units.items():
-                workers_per_unit = self._deployments[name].workers_per_unit
-                if granted[name] < wanted and remaining > 0:
+                deployment = self._deployments[name]
+                if granted[name] < wanted and remaining > 0 and deployment.capabilities not in served:
                     granted[name] += 1
-                    remaining -= workers_per_unit
-                    granted_one = True
-            if not granted_one:
+                    remaining -= deployment.workers_per_unit
+                    served.add(deployment.capabilities)
+            if not served:
                 return granted
 
     def _wanted_units(self, deployment: UnitDeployment, task_concurrency: int) -> int:

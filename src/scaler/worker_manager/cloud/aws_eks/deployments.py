@@ -43,7 +43,7 @@ def deployment_of_unit(unit_id: str) -> str:
 def read_deployments(
     api: KubernetesAPI, config: EKSWorkerManagerConfig
 ) -> Tuple[Dict[str, UnitDeployment], Dict[str, str]]:
-    """The accepted Deployments of the namespace that carry the deployment annotation, by name.
+    """The accepted Deployments of the namespace that carry the deployment annotation, by name and sorted by it.
 
     The second item maps the name of each refused Deployment to the reason.
     """
@@ -61,7 +61,6 @@ def read_deployments(
 
     deployments: Dict[str, UnitDeployment] = {}
     refused: Dict[str, str] = {}
-    names_by_capabilities: Dict[FrozenCapabilities, str] = {}
     for item in sorted(items, key=lambda item: item["metadata"]["name"]):
         annotations = item["metadata"].get("annotations") or {}
         if annotations.get(annotation_key) != annotation_value:
@@ -69,18 +68,9 @@ def read_deployments(
 
         name = item["metadata"]["name"]
         try:
-            deployment = _parse_deployment(item, annotations, config, unfinished_jobs.get(name, 0))
+            deployments[name] = _parse_deployment(item, annotations, config, unfinished_jobs.get(name, 0))
         except ValueError as error:
             refused[name] = str(error)
-            continue
-
-        # Each request goes to the first Deployment with its capabilities, so a second one would never scale.
-        if deployment.capabilities in names_by_capabilities:
-            refused[name] = f"it has the capabilities of Deployment {names_by_capabilities[deployment.capabilities]!r}"
-            continue
-
-        names_by_capabilities[deployment.capabilities] = name
-        deployments[name] = deployment
 
     return deployments, refused
 

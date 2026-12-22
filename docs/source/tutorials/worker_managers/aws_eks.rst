@@ -14,6 +14,7 @@ How It Works
 * The scheduler asks for workers by capabilities, and each request goes to one Deployment that serves it: the one with the fewest capabilities, then the first by name.
   So tasks without capabilities go to the Deployment with the fewest capabilities, such as one with none.
   A Deployment serves a request when it offers every capability that the request asks for.
+  The demand above the ``scaler/max-units`` of a Deployment goes to the next one by name with the same capabilities.
 * One unit is one pod:
 
   * ``unit_kind = "replica"`` (the default): the worker manager sets the replica count of the Deployment.
@@ -45,9 +46,9 @@ Each Deployment that runs units needs:
 * The annotation of ``deployment_annotation``, such as ``scaler/worker-manager: prod``.
 * ``scaler/workers-per-unit``: the number of workers in each pod, at least 1.
 * ``scaler/capabilities`` (optional): the capabilities of the workers, in the format of ``--per-worker-capabilities``.
-  A second Deployment with the same capabilities is refused.
+  Of two Deployments with the same capabilities, the second by name stays at 0 pods until the first is at its ``scaler/max-units``.
 * ``scaler/max-units`` (optional): the most pods of the Deployment that serve at once, at least 0, such as a cap on the pods of an expensive image.
-  The demand above it waits: it does not go to another Deployment.
+  The demand above it waits, unless another Deployment has the same capabilities.
   Pods that drain their tasks after a scale-down, and the extra pods of a rolling update, may run beyond it.
 * ``scaler/scale-down-hysteresis-units`` (optional): a pod is shed only when the pods left can run the demand with this fraction of a pod to spare, from ``0`` (the default) to below ``1``.
 * A name of at most 46 characters: Kubernetes adds 17 characters to name a pod, and a pod name has at most 63.
