@@ -1,4 +1,5 @@
-#!/bin/bash -e
+#!/bin/bash
+set -e
 #
 # This script installs the apt packages that building and testing Scaler needs on Linux.
 # CI and the devcontainer both run it, so their toolchains match. Run it as root.

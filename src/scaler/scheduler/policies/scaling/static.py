@@ -36,4 +36,4 @@ class StaticScalingPolicy(ScalingPolicy):
         desired = info.max_task_concurrency
         if task_concurrency is not None:
             desired = task_concurrency if desired == NO_LIMIT else min(task_concurrency, desired)
-        return [build_set_desired_command([({}, desired)])]
+        return [build_set_desired_command([(frozenset(), desired)])]

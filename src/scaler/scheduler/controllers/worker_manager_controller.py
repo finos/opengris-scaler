@@ -1,12 +1,16 @@
 import dataclasses
 import logging
 import time
-from types import MappingProxyType
 from typing import Dict, List, Mapping
+
+from opentelemetry import trace
+from opentelemetry.trace import SpanKind
+from opentelemetry.util.types import AttributeValue
 
 from scaler.config.defaults import DEFAULT_WORKER_MANAGER_TIMEOUT_SECONDS
 from scaler.io.mixins import AsyncBinder
 from scaler.protocol.capnp import (
+    OtelTraceContext,
     ScalingManagerStatus,
     UnitCounts,
     UnitShutdown,
@@ -16,18 +20,28 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeatEcho,
     WorkerState,
 )
-from scaler.protocol.helpers import capabilities_to_dict
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import TaskController, WorkerController
 from scaler.scheduler.controllers.worker_manager_utilities import build_scaling_manager_status
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.exceptions import ClientShutdownException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.otel import empty_trace_context, inject_trace_context, is_export_configured
+from scaler.utility.otel.semantic_conventions import (
+    DESIRED_TASK_CONCURRENCY_ATTRIBUTE,
+    PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE,
+    SCHEDULER_SCALING_DECISION_SPAN,
+    WORKER_MANAGER_ID_ATTRIBUTE,
+)
+from scaler.worker_manager.desired_concurrency import extract_desired_count
 
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
 
 UINT16_MAX = 2**16 - 1
 
@@ -37,9 +51,10 @@ class _WorkerManagerHolder:
     manager_id: WorkerManagerID
     source: bytes  # network identity (ZMQ/YMQ socket address)
     last_seen_at: float  # time.monotonic() of last heartbeat
-    capabilities: Dict[str, int]
+    capabilities: FrozenCapabilities
     max_task_concurrency: int  # NO_LIMIT = unlimited
     units: UnitCounts
+    last_desired_total: int = 0
 
 
 class WorkerManagerController(Looper, Reporter):
@@ -79,7 +94,7 @@ class WorkerManagerController(Looper, Reporter):
             del self._source_to_manager[source]
             logger.info(f"{previous_holder.manager_id!r} replaced by {manager_id!r} from source {source!r}")
 
-        capabilities = capabilities_to_dict(heartbeat.capabilities)
+        capabilities = frozenset(heartbeat.capabilities)
 
         if holder is None:
             holder = _WorkerManagerHolder(
@@ -99,7 +114,9 @@ class WorkerManagerController(Looper, Reporter):
             holder.max_task_concurrency = heartbeat.maxTaskConcurrency
             holder.units = heartbeat.units
 
-        await self._binder.send(source, WorkerManagerHeartbeatEcho(), detached=True)
+        await self._binder.send(
+            source, WorkerManagerHeartbeatEcho(forwardsOtelBatches=is_export_configured()), detached=True
+        )
 
         if self._shutting_down:
             # Every heartbeat, not once: a manager that connects during the shutdown must drain too.
@@ -110,8 +127,14 @@ class WorkerManagerController(Looper, Reporter):
 
         commands = self._scaling_policy.get_scaling_commands(worker_manager_id=manager_id, cluster_state=cluster_state)
 
+        requests = [request for command in commands for request in command.setDesiredTaskConcurrencyRequests]
+        desired_total = extract_desired_count(requests, capabilities)
+        trace_context = self.__trace_scaling_decision(manager_id, holder.last_desired_total, desired_total)
         for command in commands:
+            command.traceContext = trace_context
             await self._send_command(source, command)
+
+        holder.last_desired_total = desired_total
 
     async def begin_shutdown(self) -> None:
         """Drain every worker manager, then quit. The scheduler stays up to cancel the queued tasks of draining
@@ -136,13 +159,33 @@ class WorkerManagerController(Looper, Reporter):
         if self._shutting_down and not self._managers:
             raise ClientShutdownException("every worker manager is gone, quitting")
 
+    def __trace_scaling_decision(
+        self, worker_manager_id: WorkerManagerID, previous_total: int, desired_total: int
+    ) -> OtelTraceContext:
+        """A span for a change of a manager's desired concurrency; the manager's unit creates and destroys link to it.
+
+        Commands repeat on every manager heartbeat, so an unchanged desired concurrency starts no span.
+        """
+        if desired_total == previous_total:
+            return empty_trace_context()
+
+        attributes: Dict[str, AttributeValue] = {
+            WORKER_MANAGER_ID_ATTRIBUTE: worker_manager_id.decode(errors="replace"),
+            DESIRED_TASK_CONCURRENCY_ATTRIBUTE: desired_total,
+            PREVIOUS_TASK_CONCURRENCY_ATTRIBUTE: previous_total,
+        }
+        with tracer.start_as_current_span(
+            SCHEDULER_SCALING_DECISION_SPAN, kind=SpanKind.PRODUCER, attributes=attributes
+        ):
+            return inject_trace_context()
+
     def get_status(self) -> ScalingManagerStatus:
         managed_workers = self.get_managed_workers()
 
         now = time.monotonic()
         details = []
         for manager_id, holder in self._managers.items():
-            caps_str = " ".join(sorted(holder.capabilities.keys())) if holder.capabilities else ""
+            caps_str = " ".join(sorted(holder.capabilities))
             details.append(
                 {
                     "worker_manager_id": manager_id,
@@ -169,7 +212,7 @@ class WorkerManagerController(Looper, Reporter):
     def _build_worker_manager_infos(
         self, workers: Mapping[WorkerID, WorkerHeartbeat]
     ) -> Dict[WorkerManagerID, WorkerManagerInfo]:
-        """Build frozen manager summaries with read-only views of the holders' shared capability dictionaries."""
+        """Build frozen manager summaries."""
         return {
             manager_id: WorkerManagerInfo(
                 manager_id=manager_id,
@@ -179,7 +222,7 @@ class WorkerManagerController(Looper, Reporter):
                     for worker_id in self._worker_controller.get_workers_by_manager_id(manager_id)
                     if workers[worker_id].state != WorkerState.draining
                 ),
-                capabilities=MappingProxyType(holder.capabilities),
+                capabilities=holder.capabilities,
             )
             for manager_id, holder in self._managers.items()
         }

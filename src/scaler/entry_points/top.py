@@ -161,9 +161,11 @@ def show_status(status: BaseMessage, screen: curses.window) -> None:
         screen.addstr(new_row + 1, 0, "Shortcuts: " + " ".join([f"{v}[{chr(k)}]" for k, v in SORT_BY_OPTIONS.items()]))
         details = status.scalingManager.workerManagerDetails
         units = UnitCounts(
+            creating=sum(d.units.creating for d in details),
             pending=sum(d.units.pending for d in details),
             active=sum(d.units.active for d in details),
             draining=sum(d.units.draining for d in details),
+            abandoned=sum(d.units.abandoned for d in details),
             stopping=sum(d.units.stopping for d in details),
         )
         screen.addstr(

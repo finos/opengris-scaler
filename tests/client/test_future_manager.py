@@ -6,6 +6,7 @@ import unittest
 from typing import List, Optional
 from unittest.mock import Mock
 
+from opentelemetry import trace
 from typing_extensions import override
 
 from scaler.client.agent.agent_future import AgentFuture
@@ -157,7 +158,7 @@ class TestClientFutureManager(unittest.IsolatedAsyncioTestCase):
                 metadata=b"",
                 funcObjectId=ObjectID.generate_object_id(client_id),
                 functionArgs=[],
-                capabilities={},
+                capabilities=[],
             ),
             is_delayed=True,
             group_task_id=group_task_id,
@@ -165,6 +166,7 @@ class TestClientFutureManager(unittest.IsolatedAsyncioTestCase):
             connector_agent=connector or Mock(spec=SyncConnector),
             object_buffer=Mock(spec=ObjectBuffer),
             bridge=Mock(spec=ClientAgentBridge),
+            span=trace.INVALID_SPAN,
         )
 
 

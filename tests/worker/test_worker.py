@@ -16,6 +16,7 @@ from unittest import mock
 
 import scaler.worker.worker as worker_module
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io import ymq
 from scaler.io.ymq import (
     ConnectionLostError,
@@ -25,6 +26,7 @@ from scaler.io.ymq import (
 )
 from scaler.protocol.capnp import WorkerDisconnectNotification
 from scaler.utility.identifiers import WorkerManagerID
+from scaler.utility.otel import empty_trace_context
 from scaler.worker.worker import Worker
 
 
@@ -58,6 +60,9 @@ class _StubCollaborator:
     def destroy(self, *args: object) -> None:
         self.destroyed = True
 
+    def end_task_spans(self) -> None:
+        return None
+
     def is_draining(self) -> bool:
         return False
 
@@ -80,7 +85,7 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             address=AddressConfig.from_string("tcp://127.0.0.1:2345"),
             object_storage_address=None,
             preload=None,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             io_threads=1,
             task_queue_size=10,
             heartbeat_interval_seconds=1,
@@ -88,11 +93,14 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             trim_memory_threshold_bytes=0,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
+            otel_relay=False,
+            otel_endpoint=None,
             logging_paths=(),
             logging_level="INFO",
             worker_manager_id=WorkerManagerID(b"wm"),
             worker_manager_address=AddressConfig.from_string("tcp://127.0.0.1:2347"),
             unit_id="unit",
+            trace_context=empty_trace_context(),
         )
 
         worker._backend = None  # only used as a collaborator factory, which __initialize skips below

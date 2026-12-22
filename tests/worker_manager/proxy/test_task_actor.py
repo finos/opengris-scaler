@@ -27,7 +27,7 @@ def _make_task(priority: int = 0, source: Optional[ClientID] = None, task_id: Op
         metadata=TaskFlags(priority=priority).serialize(),
         funcObjectId=ObjectID.generate_object_id(source),
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
 
 
@@ -550,6 +550,6 @@ class TestTaskActorGetTaskPriority(unittest.TestCase):
             metadata=b"",
             funcObjectId=ObjectID.generate_object_id(source),
             functionArgs=[],
-            capabilities={},
+            capabilities=[],
         )
         self.assertEqual(TaskActor._get_task_priority(task), 0)
