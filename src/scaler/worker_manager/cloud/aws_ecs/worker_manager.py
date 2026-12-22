@@ -10,11 +10,11 @@ from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._children_address = children_address
         self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._object_storage_address = config.worker_manager_config.object_storage_address
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
         self._io_threads = config.worker_config.io_threads
         self._per_worker_task_queue_size = config.worker_config.per_worker_task_queue_size
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
@@ -131,8 +131,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
         if self._object_storage_address:
             command += f" --object-storage-address {self._object_storage_address!r}"
 
-        if format_capabilities(self._capabilities).strip():
-            command += f" --per-worker-capabilities {format_capabilities(self._capabilities)}"
+        capabilities = str(self._capabilities)
+        if capabilities:
+            command += f" --per-worker-capabilities={capabilities}"
 
         command += f" --worker-manager-id {self._worker_manager_id}"
 
@@ -210,8 +211,11 @@ class ECSWorkerManager:
             name="worker_manager_ecs",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: ECSWorkerProvisioner(config, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                ECSWorkerProvisioner(config, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
+            ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
         )

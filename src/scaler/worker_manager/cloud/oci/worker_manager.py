@@ -14,11 +14,11 @@ from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         self._config = config
         self._max_instances = max_instances
         self._children_address = children_address
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
         self._container_instances_client: Any = None
         self._initialize_oci_client()
 
@@ -112,9 +112,9 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         if object_storage_address is not None:
             command += f" --object-storage-address {object_storage_address}"
 
-        capabilities_str = format_capabilities(self._capabilities).strip()
+        capabilities_str = str(self._capabilities)
         if capabilities_str:
-            command += f" --per-worker-capabilities {capabilities_str}"
+            command += f" --per-worker-capabilities={capabilities_str}"
 
         image_pull_secrets = None
         if container_instance_config.image_pull_username and container_instance_config.image_pull_password:
@@ -203,9 +203,10 @@ class OCIInstanceWorkerManager:
             name="worker_manager_oci_instance",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIInstanceWorkerProvisioner(
-                config, max_instances, children_address
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                OCIInstanceWorkerProvisioner(config, max_instances, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,

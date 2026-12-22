@@ -17,7 +17,7 @@ CAPABILITY_LOGGER = "scaler.scheduler.policies.scaling.capability"
 
 def _info(manager_id: WorkerManagerID = MANAGER_ID, worker_count: int = 1) -> WorkerManagerInfo:
     return WorkerManagerInfo(
-        manager_id=manager_id, max_task_concurrency=NO_LIMIT, worker_count=worker_count, capabilities={}
+        manager_id=manager_id, max_task_concurrency=NO_LIMIT, worker_count=worker_count, capabilities=frozenset()
     )
 
 
@@ -25,15 +25,14 @@ def _cluster_state(
     task_count: int,
     worker_count: int,
     managers: Dict[WorkerManagerID, WorkerManagerInfo],
-    capabilities: Optional[Dict[str, int]] = None,
+    capabilities: Optional[set[str]] = None,
 ) -> ClusterState:
-    capset = frozenset(capabilities or {})
+    capset = frozenset(capabilities or ())
     return ClusterState(
         n_tasks=task_count,
         n_workers=worker_count,
         n_draining_workers=0,
         n_tasks_by_capset={capset: task_count} if task_count else {},
-        capset_representatives={capset: capabilities or {}} if task_count else {},
         managers=managers,
     )
 
@@ -82,30 +81,30 @@ class TestCapabilityScalingPolicyLogging(unittest.TestCase):
         self.policy = CapabilityScalingPolicy()
         self.workers = [WorkerID(b"worker")]
 
-    def __decide(self, capabilities: Dict[str, int], task_count: int) -> None:
+    def __decide(self, capabilities: set[str], task_count: int) -> None:
         cluster_state = _cluster_state(task_count, 0, {MANAGER_ID: _info(worker_count=len(self.workers))}, capabilities)
         self.policy.get_scaling_commands(worker_manager_id=MANAGER_ID, cluster_state=cluster_state)
 
     def test_a_standing_request_is_logged_once_per_capability_set(self) -> None:
         with self.assertLogs(CAPABILITY_LOGGER) as logs:
             for _ in range(5):
-                self.__decide({"gpu": 1}, task_count=20)
+                self.__decide({"gpu"}, task_count=20)
 
         self.assertEqual(len(logs.output), 1, logs.output)
         self.assertIn("desired=4", logs.output[0])
 
     def test_a_changed_request_is_logged(self) -> None:
         with self.assertLogs(CAPABILITY_LOGGER) as logs:
-            self.__decide({"gpu": 1}, task_count=20)  # asks for 4
-            self.__decide({"gpu": 1}, task_count=20)  # same request
-            self.__decide({"gpu": 1}, task_count=50)  # asks for 10
+            self.__decide({"gpu"}, task_count=20)  # asks for 4
+            self.__decide({"gpu"}, task_count=20)  # same request
+            self.__decide({"gpu"}, task_count=50)  # asks for 10
 
         self.assertEqual(len(logs.output), 2, logs.output)
 
     def test_a_request_for_a_different_capability_set_is_logged(self) -> None:
         with self.assertLogs(CAPABILITY_LOGGER) as logs:
-            self.__decide({"gpu": 1}, task_count=20)
-            self.__decide({"fpga": 1}, task_count=20)
+            self.__decide({"gpu"}, task_count=20)
+            self.__decide({"fpga"}, task_count=20)
 
         self.assertEqual(len(logs.output), 2, logs.output)
 
@@ -140,13 +139,13 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         policy = CapabilityScalingPolicy()
 
         policy.get_scaling_commands(
-            worker_manager_id=MANAGER_ID, cluster_state=_cluster_state(1, 0, self._infos(MANAGER_ID), {"gpu": 1})
+            worker_manager_id=MANAGER_ID, cluster_state=_cluster_state(1, 0, self._infos(MANAGER_ID), {"gpu"})
         )
         self.assertEqual(set(policy._logged_desired_by_manager), {MANAGER_ID})
 
         policy.get_scaling_commands(
             worker_manager_id=OTHER_MANAGER_ID,
-            cluster_state=_cluster_state(1, 0, self._infos(OTHER_MANAGER_ID), {"gpu": 1}),
+            cluster_state=_cluster_state(1, 0, self._infos(OTHER_MANAGER_ID), {"gpu"}),
         )
         self.assertEqual(set(policy._logged_desired_by_manager), {OTHER_MANAGER_ID})
 
@@ -154,9 +153,9 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         policy = CapabilityScalingPolicy()
         known = self._infos(MANAGER_ID, OTHER_MANAGER_ID)
 
-        policy.get_scaling_commands(worker_manager_id=MANAGER_ID, cluster_state=_cluster_state(1, 0, known, {"gpu": 1}))
+        policy.get_scaling_commands(worker_manager_id=MANAGER_ID, cluster_state=_cluster_state(1, 0, known, {"gpu"}))
         policy.get_scaling_commands(
-            worker_manager_id=OTHER_MANAGER_ID, cluster_state=_cluster_state(1, 0, known, {"gpu": 1})
+            worker_manager_id=OTHER_MANAGER_ID, cluster_state=_cluster_state(1, 0, known, {"gpu"})
         )
 
         self.assertEqual(set(policy._logged_desired_by_manager), {MANAGER_ID, OTHER_MANAGER_ID})
