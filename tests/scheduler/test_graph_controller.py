@@ -16,6 +16,7 @@ from scaler.protocol.capnp import (
 from scaler.scheduler.controllers.client_controller import VanillaClientController
 from scaler.scheduler.controllers.graph_controller import VanillaGraphTaskController
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
+from scaler.utility.otel import empty_trace_context
 from tests.scheduler.controllers.task_state_graph_harness import (
     CLIENT_ID,
     FUNCTION_OBJECT_ID,
@@ -105,7 +106,8 @@ class TestGraphControllerCleanUp(unittest.TestCase):
                     metadata=b"",
                     funcObjectId=ObjectID.generate_object_id(client_id),
                     functionArgs=[],
-                    capabilities={},
+                    capabilities=[],
+                    traceContext=empty_trace_context(),
                 )
                 for subtask_id in subtask_ids
             ],
@@ -169,7 +171,8 @@ class TestGraphControllerCancelWithUnreadyTarget(unittest.TestCase):
                     metadata=b"",
                     funcObjectId=ObjectID.generate_object_id(client_id),
                     functionArgs=[],
-                    capabilities={},
+                    capabilities=[],
+                    traceContext=empty_trace_context(),
                 ),
                 Task(
                     taskId=waiting_task_id,
@@ -177,7 +180,8 @@ class TestGraphControllerCancelWithUnreadyTarget(unittest.TestCase):
                     metadata=b"",
                     funcObjectId=ObjectID.generate_object_id(client_id),
                     functionArgs=[Task.Argument(type=Task.Argument.ArgumentType.task, data=running_task_id)],
-                    capabilities={},
+                    capabilities=[],
+                    traceContext=empty_trace_context(),
                 ),
             ],
         )
@@ -286,7 +290,8 @@ class TestGraphControllerCancelOfQueuedNodes(unittest.IsolatedAsyncioTestCase):
                 functionArgs=[
                     Task.Argument(type=Task.Argument.ArgumentType.task, data=TaskID(parent)) for parent in parents
                 ],
-                capabilities={},
+                capabilities=[],
+                traceContext=empty_trace_context(),
             )
             for node, parents in parents_by_node.items()
         ]

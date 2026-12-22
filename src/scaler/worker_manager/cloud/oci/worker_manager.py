@@ -13,12 +13,14 @@ from scaler.config.types.address import AddressConfig
 from scaler.config.types.oci_auth_type import OCIAuthType
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
+    check_unit_requirements_support_otel,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
+    unit_environment,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,12 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         self._config = config
         self._max_instances = max_instances
         self._children_address = children_address
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        requirements_txt = config.python_worker_environment.requirements_txt
+        check_unit_requirements_support_otel(
+            load_requirements_content(requirements_txt) if requirements_txt is not None else None,
+            config.worker_manager_config,
+        )
+        self._capabilities = config.worker_config.per_worker_capabilities
         self._container_instances_client: Any = None
         self._initialize_oci_client()
 
@@ -107,13 +114,16 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
         if worker_config.hard_processor_suspend:
             command += " --hard-processor-suspend"
 
+        if not config.worker_manager_config.otel_relay:
+            command += " --otel-relay false"
+
         object_storage_address = config.worker_manager_config.object_storage_address
         if object_storage_address is not None:
             command += f" --object-storage-address {object_storage_address}"
 
-        capabilities_str = format_capabilities(self._capabilities).strip()
+        capabilities_str = str(self._capabilities)
         if capabilities_str:
-            command += f" --per-worker-capabilities {capabilities_str}"
+            command += f" --per-worker-capabilities={capabilities_str}"
 
         image_pull_secrets = None
         if container_instance_config.image_pull_username and container_instance_config.image_pull_password:
@@ -142,6 +152,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
                         "COMMAND": command,
                         "PYTHON_REQUIREMENTS": requirements_content,
                         "PYTHON_VERSION": config.python_worker_environment.python_version,
+                        **unit_environment(config.worker_manager_config),
                     },
                 )
             ],
@@ -202,12 +213,14 @@ class OCIInstanceWorkerManager:
             name="worker_manager_oci_instance",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIInstanceWorkerProvisioner(
-                config, max_instances, children_address
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                OCIInstanceWorkerProvisioner(config, max_instances, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:

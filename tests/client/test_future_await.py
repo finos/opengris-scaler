@@ -13,6 +13,7 @@ import unittest
 from typing import Any
 from unittest.mock import Mock
 
+from opentelemetry import trace
 from typing_extensions import override
 
 from scaler.client.agent.mixins import ClientAgentBridge
@@ -32,7 +33,7 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture[Any]:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
     bridge = Mock(spec=ClientAgentBridge)
     bridge.run_callbacks.side_effect = operator.call
@@ -44,6 +45,7 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture[Any]:
         connector_agent=Mock(spec=SyncConnector),
         object_buffer=Mock(spec=ObjectBuffer),
         bridge=bridge,
+        span=trace.INVALID_SPAN,
     )
     fut.set_running_or_notify_cancel()
     return fut

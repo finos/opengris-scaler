@@ -17,7 +17,6 @@ from scaler.protocol.capnp import (
     TaskResultType,
     TaskState,
 )
-from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import (
     ClientController,
@@ -44,6 +43,7 @@ from scaler.scheduler.task.task_state_manager import TaskStateManager
 from scaler.utility.exceptions import SchedulerError
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.otel import attached
 from scaler.utility.serialization import serialize_failure
 
 logger = logging.getLogger(__name__)
@@ -138,7 +138,6 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         return self._object_task_counts.get(object_id, 0)
 
     async def on_task_new(self, task: Task) -> None:
-        task.capabilities = capabilities_to_dict(task.capabilities)
         if self._task_state_manager.get_state_machine(task.taskId) is not None:
             logger.error(
                 f"{task.taskId!r}: state machine already exists: "
@@ -147,7 +146,11 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             return
 
         # the first entry into inactive takes no transition, the machine starts there by construction
-        self._task_state_manager.add_state_machine(task.taskId)
+        self._task_state_manager.add_state_machine(
+            task.taskId,
+            task.traceContext,
+            self._object_controller.get_object_name(task.funcObjectId).decode(errors="replace"),
+        )
 
         self._client_controller.on_task_begin(task.source, task.taskId)
         self.__hold_task(task)
@@ -214,6 +217,10 @@ class VanillaTaskController(TaskController, Looper, Reporter):
     async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID) -> None:
         await self.__route(WorkerDisconnected(task_id=task_id, worker_id=worker_id))
 
+    def end_task_spans(self) -> None:
+        """End the span of every task still held, as the scheduler exits."""
+        self._task_state_manager.end_task_spans()
+
     def get_status(self) -> TaskManagerStatus:
         statistics = self._task_state_manager.get_statistics()
 
@@ -276,57 +283,59 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             if state_machine is None:
                 return
 
-            source = state_machine.current_state()  # read inside the lock, never before it
+            # what is logged while the event is handled belongs to the task's trace
+            with attached(self._task_state_manager.context(event.task_id)):
+                await self.__transition(state_machine, event)
 
-            if isinstance(event, WORKER_REPORTED_TASK_EVENTS) and not self.__is_task_owned_by_worker(event):
-                return
+    async def __transition(self, state_machine: TaskStateMachine, event: TaskEvent) -> None:
+        source = state_machine.current_state()  # read inside the lock, never before it
 
-            target: Optional[TaskState]
-            try:
-                match event:
-                    case HasCapacity():
-                        target = await self.__on_has_capacity(source, event)
-                    case TaskCancelRequested():
-                        target = await self.__on_task_cancel(source, event)
-                    case BalanceCancelRequested():
-                        target = await self.__on_balance_task_cancel(source, event)
-                    case TaskResultReceived():
-                        target = await self.__on_task_result(source, event)
-                    case CancelConfirmCanceled():
-                        target = await self.__on_cancel_confirm_canceled(source, event)
-                    case CancelConfirmFailed():
-                        target = await self.__on_cancel_confirm_failed(source, event)
-                    case CancelConfirmNotFound():
-                        target = await self.__on_cancel_confirm_not_found(source, event)
-                    case WorkerDisconnected():
-                        target = await self.__on_worker_disconnect(source, event)
-                    case _:
-                        assert_never(event)
+        if isinstance(event, WORKER_REPORTED_TASK_EVENTS) and not self.__is_task_owned_by_worker(event):
+            return
 
-                # inside the try, so a monitor send that fails faults the task like any other step of the transition
-                if target is not None:
-                    await self.__send_monitor(
-                        event.task_id, target, type(event).__name__, self.__result_metadata(event)
-                    )
-            except Exception:
-                # the exception is not re-raised: __route runs from both timer loops and message handlers, and an
-                # exception that escapes either one propagates through asyncio.gather and stops the scheduler
-                logger.exception(
-                    f"{event.task_id!r}: exception happened, event: {type(event).__name__} from {source.name}, "
-                    f"path: {state_machine.get_path()}"
-                )
-                await self.__fail_task_to_client(event, source)
-                return
+        target: Optional[TaskState]
+        try:
+            match event:
+                case HasCapacity():
+                    target = await self.__on_has_capacity(source, event)
+                case TaskCancelRequested():
+                    target = await self.__on_task_cancel(source, event)
+                case BalanceCancelRequested():
+                    target = await self.__on_balance_task_cancel(source, event)
+                case TaskResultReceived():
+                    target = await self.__on_task_result(source, event)
+                case CancelConfirmCanceled():
+                    target = await self.__on_cancel_confirm_canceled(source, event)
+                case CancelConfirmFailed():
+                    target = await self.__on_cancel_confirm_failed(source, event)
+                case CancelConfirmNotFound():
+                    target = await self.__on_cancel_confirm_not_found(source, event)
+                case WorkerDisconnected():
+                    target = await self.__on_worker_disconnect(source, event)
+                case _:
+                    assert_never(event)
 
-            if target is None:
-                logger.info(f"{event.task_id!r}: {type(event).__name__} is not permitted from {source.name}")
-                return
+            # inside the try, so a monitor send that fails faults the task like any other step of the transition
+            if target is not None:
+                await self.__send_monitor(event.task_id, target, type(event).__name__, self.__result_metadata(event))
+        except Exception:
+            # not re-raised: __route runs from timer loops and message handlers, and an escape stops the scheduler
+            logger.exception(
+                f"{event.task_id!r}: exception happened, event: {type(event).__name__} from {source.name}, "
+                f"path: {state_machine.get_path()}"
+            )
+            await self.__fail_task_to_client(event, source)
+            return
 
-            self._task_state_manager.commit(event.task_id, type(event), target)
+        if target is None:
+            logger.info(f"{event.task_id!r}: {type(event).__name__} is not permitted from {source.name}")
+            return
 
-            if target in TERMINAL_TASK_STATES:
-                self._task_state_manager.remove_state_machine(event.task_id)
-                self.__release_task(event.task_id)
+        self._task_state_manager.commit(event.task_id, type(event), target)
+
+        if target in TERMINAL_TASK_STATES:
+            self._task_state_manager.remove_state_machine(event.task_id)
+            self.__release_task(event.task_id)
 
     def __is_task_owned_by_worker(self, event: WorkerReportedTaskEvent) -> bool:
         """Answer whether the worker that reported on a task is the worker that holds it.
@@ -666,14 +675,15 @@ class VanillaTaskController(TaskController, Looper, Reporter):
     async def __send_task_to_worker(self, worker_id: WorkerID, task_id: TaskID) -> None:
         task = self._task_id_to_task[task_id]
 
-        # on_task_new made capabilities a dict, which capnp serializes as empty entries
+        # the worker's spans parent to the scheduler's task span, not to the client's span the stored task carries
         task_message = Task(
             taskId=task.taskId,
             source=task.source,
             metadata=task.metadata,
             funcObjectId=task.funcObjectId,
             functionArgs=task.functionArgs,
-            capabilities=dict_to_capabilities(task.capabilities),
+            capabilities=task.capabilities,
+            **self._task_state_manager.trace_context_field(task_id),
         )
         await self._binder.send(worker_id, task_message, detached=True)
 
@@ -731,7 +741,7 @@ class VanillaTaskController(TaskController, Looper, Reporter):
                 functionName=self._object_controller.get_object_name(task.funcObjectId) if task is not None else b"",
                 state=task_state,
                 worker=worker,
-                capabilities=dict_to_capabilities(task.capabilities if task is not None else []),
+                capabilities=task.capabilities if task is not None else [],
                 metadata=metadata,
                 objectBytes=self.__task_object_bytes(task_id),
                 client=task.source if task is not None else ClientID(b""),

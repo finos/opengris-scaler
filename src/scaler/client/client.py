@@ -10,6 +10,10 @@ from contextlib import suppress
 from types import TracebackType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
+from opentelemetry import baggage, trace
+from opentelemetry.context import Context, attach, detach, get_current
+from opentelemetry.trace import Span, SpanKind
+
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.future import ScalerFuture
@@ -24,20 +28,31 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse, GraphTask, Task
-from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
+from scaler.utility.capability import Capabilities, capabilities_to_list, validate_capabilities
 from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.graph.optimization import cull_graph
 from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.metadata.task_flags import TaskFlags, retrieve_task_flags_from_task
+from scaler.utility.otel import trace_context_field
+from scaler.utility.otel.semantic_conventions import (
+    CLIENT_GRAPH_SPAN,
+    CLIENT_ID_ATTRIBUTE,
+    CLIENT_TASK_SPAN,
+    TASK_ID_ATTRIBUTE,
+)
 
 if sys.platform != "emscripten":
     from scaler.worker.agent.processor.processor import Processor
 else:
     Processor = None  # type: ignore[assignment]
 
+
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
+
 
 _T = TypeVar("_T")
 
@@ -81,7 +96,7 @@ class Client:
         stream_output: bool = False,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[Capabilities] = None,
         address: Optional[str] = None,
     ) -> None:
         """
@@ -104,10 +119,10 @@ class Client:
                                        its worker's address. Any other client uses the address the
                                        scheduler advertises.
         :type object_storage_address: Optional[str]
-        :param capabilities: Capabilities of every task this client submits, e.g. `{"gpu": 1}`. A submission's own
+        :param capabilities: Capabilities of every task this client submits, e.g. `{"gpu"}`. A submission's own
                              `capabilities` replaces them. If None, a client inside a worker takes the capabilities of
-                             the task it runs in, and any other client uses `{}`.
-        :type capabilities: Optional[Dict[str, int]]
+                             the task it runs in, and any other client uses `set()`.
+        :type capabilities: Optional[Capabilities]
         :param address: Deprecated name of `scheduler_address`.
         :type address: Optional[str]
         """
@@ -140,7 +155,7 @@ class Client:
         stream_output: bool = False,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[Capabilities] = None,
     ) -> None:
         check_browser_runtime()
 
@@ -271,7 +286,7 @@ class Client:
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
         *,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[Capabilities] = None,
     ) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future. Possibly route the task to
@@ -281,19 +296,20 @@ class Client:
         :type fn: Callable
         :param args: positional arguments will be passed to function
         :param kwargs: keyword arguments will be passed to function
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[Dict[str, int]]
+        :type capabilities: Optional[Capabilities]
         :return: future of the submitted task
         :rtype: ScalerFuture
         """
 
         self.__assert_client_not_stopped()
 
+        task_capabilities = self.__task_capabilities(capabilities)
         call_cache: Dict[int, ObjectCache] = {}
         function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
         task, future = self.__build_task(
-            function_object_id, args, kwargs, call_cache, delayed=True, capabilities=capabilities
+            function_object_id, args, kwargs, call_cache, delayed=True, capabilities=task_capabilities
         )
 
         self._object_buffer.commit_send_objects()
@@ -305,7 +321,7 @@ class Client:
         return future
 
     def map(
-        self, fn: Callable[..., _T], *iterables: Iterable[Any], capabilities: Optional[Dict[str, int]] = None
+        self, fn: Callable[..., _T], *iterables: Iterable[Any], capabilities: Optional[Capabilities] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterables, collecting the results in a list.
@@ -322,9 +338,9 @@ class Client:
         :type fn: Callable[..., _T]
         :param iterables: one or more iterables, each providing one argument to the function
         :type iterables: Iterable[Any]
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[Dict[str, int]]
+        :type capabilities: Optional[Capabilities]
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
@@ -334,7 +350,7 @@ class Client:
         return self.starmap(fn, zip(*iterables), capabilities=capabilities)
 
     def starmap(
-        self, fn: Callable[..., _T], iterable: Iterable[Iterable[Any]], *, capabilities: Optional[Dict[str, int]] = None
+        self, fn: Callable[..., _T], iterable: Iterable[Iterable[Any]], *, capabilities: Optional[Capabilities] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterable, where each item is an iterable of arguments to unpack.
@@ -351,12 +367,13 @@ class Client:
         :type fn: Callable[..., _T]
         :param iterable: iterable of argument iterables to unpack and pass to the function
         :type iterable: Iterable[Iterable[Any]]
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[Dict[str, int]]
+        :type capabilities: Optional[Capabilities]
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
+        task_capabilities = self.__task_capabilities(capabilities)
         iterable_list = [tuple(args) for args in iterable]
 
         self.__assert_client_not_stopped()
@@ -364,7 +381,7 @@ class Client:
         call_cache: Dict[int, ObjectCache] = {}
         function_object_id = self._object_buffer.buffer_send_function(fn, call_cache).object_id
         submissions = [
-            self.__build_task(function_object_id, args, {}, call_cache, delayed=False, capabilities=capabilities)
+            self.__build_task(function_object_id, args, {}, call_cache, delayed=False, capabilities=task_capabilities)
             for args in iterable_list
         ]
 
@@ -389,7 +406,7 @@ class Client:
         keys: Iterable[str],
         *,
         block: bool = True,
-        capabilities: Optional[Dict[str, int]] = None,
+        capabilities: Optional[Capabilities] = None,
     ) -> Dict[str, Any]:
         """
         .. code-block:: python
@@ -408,16 +425,15 @@ class Client:
         :type keys: Iterable[str]
         :param block: if True, it will directly return a dictionary that maps from keys to results
         :return: dictionary of mapping keys to futures, or map to results if block=True is specified
-        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu": 1}`.
+        :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[Dict[str, int]]
+        :type capabilities: Optional[Capabilities]
         :rtype: Dict[str, Any]
         """
 
         self.__assert_client_not_stopped()
 
-        if capabilities is None:
-            capabilities = self._capabilities
+        task_capabilities = self.__task_capabilities(capabilities)
 
         keys = list(keys)
         graph = cull_graph(graph, keys)
@@ -426,8 +442,8 @@ class Client:
         node_name_to_argument, call_graph = self.__split_data_and_graph(graph, call_cache)
         self.__check_graph(node_name_to_argument, call_graph, keys)
 
-        graph_task, compute_futures, finished_futures = self.__construct_graph(
-            node_name_to_argument, call_graph, keys, call_cache, block, capabilities
+        graph_task, graph_span, compute_futures, finished_futures = self.__construct_graph(
+            node_name_to_argument, call_graph, keys, call_cache, block, task_capabilities
         )
 
         self._object_buffer.commit_send_objects()
@@ -441,10 +457,11 @@ class Client:
                     metadata=b"",
                     funcObjectId=b"",
                     functionArgs=[],
-                    capabilities=dict_to_capabilities(capabilities),
+                    capabilities=task_capabilities,
                 ),
                 is_delayed=not block,
                 group_task_id=graph_task.taskId,
+                span=graph_span,
             )
         )
         for future in compute_futures.values():
@@ -564,12 +581,9 @@ class Client:
         kwargs: Dict[str, Any],
         call_cache: Dict[int, ObjectCache],
         delayed: bool,
-        capabilities: Optional[Dict[str, int]],
+        capabilities: list[str],
     ) -> Tuple[Task, ScalerFuture[Any]]:
         task_id = TaskID.generate_task_id()
-
-        if capabilities is None:
-            capabilities = self._capabilities
 
         function_args: List[Task.Argument] = []
         for keyword, arg in [*(("", arg) for arg in args), *kwargs.items()]:
@@ -587,17 +601,20 @@ class Client:
 
         task_flags_bytes = self.__get_task_flags().serialize()
 
+        span, span_context = self.__start_span(CLIENT_TASK_SPAN, task_id)
+
         task = Task(
             taskId=task_id,
             source=self._identity,
             metadata=task_flags_bytes,
             funcObjectId=function_object_id,
             functionArgs=function_args,
-            capabilities=dict_to_capabilities(capabilities),
+            capabilities=capabilities,
+            **trace_context_field(span_context),
         )
 
         # the caller registers the future, once every task of the call is built
-        return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
+        return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None, span=span)
 
     def __get_object_id(self, arg: Any, name: Optional[str], call_cache: Dict[int, ObjectCache]) -> ObjectID:
         """Buffers the argument for the next upload, unless it refers to an object that the client has sent already."""
@@ -662,8 +679,8 @@ class Client:
         keys: List[str],
         call_cache: Dict[int, ObjectCache],
         block: bool,
-        capabilities: Dict[str, int],
-    ) -> Tuple[GraphTask, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
+        capabilities: list[str],
+    ) -> Tuple[GraphTask, Span, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
         graph_task_id = TaskID.generate_task_id()
 
         node_name_to_task_id = {node_name: TaskID.generate_task_id() for node_name in call_graph.keys()}
@@ -671,6 +688,7 @@ class Client:
         task_flags_bytes = self.__get_task_flags().serialize()
 
         task_id_to_tasks = dict()
+        graph_span, graph_context = self.__start_span(CLIENT_GRAPH_SPAN, graph_task_id)
 
         for node_name, node in call_graph.items():
             task_id = node_name_to_task_id[node_name]
@@ -697,7 +715,8 @@ class Client:
                 metadata=task_flags_bytes,
                 funcObjectId=function_cache.object_id,
                 functionArgs=arguments,
-                capabilities=dict_to_capabilities(capabilities),
+                capabilities=capabilities,
+                **trace_context_field(graph_context),
             )
 
         result_task_ids = [node_name_to_task_id[key] for key in keys if key in call_graph]
@@ -710,7 +729,10 @@ class Client:
         for key in keys:
             if key in call_graph:
                 compute_futures[key] = self._future_factory(
-                    task=task_id_to_tasks[node_name_to_task_id[key]], is_delayed=not block, group_task_id=graph_task_id
+                    task=task_id_to_tasks[node_name_to_task_id[key]],
+                    is_delayed=not block,
+                    group_task_id=graph_task_id,
+                    span=trace.INVALID_SPAN,  # the graph's span covers its tasks
                 )
 
             elif key in node_name_to_arguments:
@@ -726,6 +748,7 @@ class Client:
                     ),
                     is_delayed=False,
                     group_task_id=graph_task_id,
+                    span=trace.INVALID_SPAN,
                 )
                 future.set_result(data, ProfileResult())
                 ready_futures[key] = future
@@ -733,7 +756,30 @@ class Client:
             else:
                 raise ValueError(f"cannot find {key=} in graph")
 
-        return graph_task, compute_futures, ready_futures
+        return graph_task, graph_span, compute_futures, ready_futures
+
+    def __start_span(self, name: str, task_id: TaskID) -> Tuple[Span, Context]:
+        """Start the span a task or graph's future ends, and the context its tasks carry: the span, with the baggage.
+
+        The span starts under the current context, not with it as an argument: its own context takes its baggage from
+        the current one.
+        """
+        token = attach(self.__submit_context())
+        try:
+            span = tracer.start_span(name, kind=SpanKind.PRODUCER, attributes={TASK_ID_ATTRIBUTE: task_id.hex()})
+            return span, trace.set_span_in_context(span)
+        finally:
+            detach(token)
+
+    def __submit_context(self) -> Context:
+        """The current context, with this client's ID in its baggage over a parent client's."""
+        return baggage.set_baggage(CLIENT_ID_ATTRIBUTE, self._identity.decode(), get_current())
+
+    def __task_capabilities(self, capabilities: Optional[Capabilities]) -> list[str]:
+        if capabilities is None:
+            return capabilities_to_list(self._capabilities)
+        validate_capabilities(capabilities)
+        return capabilities_to_list(capabilities)
 
     def __get_task_flags(self) -> TaskFlags:
         parent_task_priority = self.__get_parent_task_priority()
@@ -776,19 +822,20 @@ class Client:
         return retrieve_task_flags_from_task(current_task).priority
 
     @staticmethod
-    def __resolve_capabilities(capabilities: Optional[Dict[str, int]]) -> Dict[str, int]:
+    def __resolve_capabilities(capabilities: Optional[Capabilities]) -> set[str]:
         """The capabilities of the client's tasks: a client inside a worker given none takes its task's."""
         if capabilities is not None:
-            return dict(capabilities)
+            validate_capabilities(capabilities)
+            return set(capabilities)
 
         current_processor = Processor.get_current_processor() if Processor is not None else None
         if current_processor is None:
-            return {}
+            return set()
 
         current_task = current_processor.current_task()
         assert current_task is not None
 
-        return capabilities_to_dict(current_task.capabilities)
+        return set(current_task.capabilities)
 
     def __resolve_scheduler_address(self, scheduler_address: Optional[str]) -> AddressConfig:
         """Resolve the scheduler address based on the provided address and worker context."""

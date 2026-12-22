@@ -5,14 +5,15 @@ import pathlib
 import signal
 import sys
 import tempfile
-from typing import Callable, Dict, Optional, assert_never
+from typing import Callable, Optional, assert_never
+
+from opentelemetry.context import attach, detach
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
-    NO_LIMIT,
+    OTEL_RELAY_SEND_INTERVAL_SECONDS,
     WORKER_MANAGER_PARENT_TIMEOUT_SECONDS,
-    WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
 )
 from scaler.config.defaults import WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS
@@ -23,6 +24,7 @@ from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.protocol.capnp import (
     BaseMessage,
+    OtelBatch,
     UnitAdmit,
     UnitDraining,
     UnitHello,
@@ -35,13 +37,20 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
 )
-from scaler.protocol.helpers import dict_to_capabilities
+from scaler.utility.capability import capabilities_to_list
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
+from scaler.utility.otel import (
+    accepts_relayed_otel_batches,
+    extract_trace_context,
+    process_start_context,
+    relay_buffer,
+    relay_to_parent,
+    send_remaining_otel_batches,
+)
+from scaler.utility.otel.forwarder import OtelForwarder
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
-from scaler.worker_manager.desired_concurrency import extract_desired_count
-from scaler.worker_manager.mixins import UnitProvisioner
-from scaler.worker_manager.unit_controller import HelloAnswer, UnitController
+from scaler.worker_manager.mixins import HelloAnswer, UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +63,7 @@ class WorkerManagerRunner:
     A unit that must drain is told so again on every heartbeat, so a lost message costs one heartbeat.
     A unit says hello on every heartbeat until it is admitted or refused, for the same reason.
     On SIGTERM, a unit (a manager with a unit id) drains its fleet and sends UnitDraining now and with every heartbeat.
-    The provisioner is created once the children address is bound, so its units dial the port the binder got.
+    The unit controller is created once the children address is bound, so its units dial the port the binder got.
     """
 
     def __init__(
@@ -62,9 +71,9 @@ class WorkerManagerRunner:
         name: str,
         worker_manager_config: WorkerManagerConfig,
         heartbeat_interval_seconds: int,
-        capabilities: Dict[str, int],
-        create_provisioner: Callable[[AddressConfig], UnitProvisioner],
+        create_unit_controller: Callable[[AddressConfig], UnitController],
         children_address: AddressConfig,
+        otel_relay: bool,
         io_threads: int = 1,
         security_config: Optional[SecurityConfig] = None,
         parent_address: Optional[AddressConfig] = None,
@@ -75,22 +84,23 @@ class WorkerManagerRunner:
         self._parent_address = parent_address or worker_manager_config.scheduler_address
         self._unit_id = unit_id
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
-        self._capabilities = capabilities
         self._worker_manager_id = worker_manager_config.worker_manager_id
-        self._create_provisioner = create_provisioner
-        self._provisioner: UnitProvisioner
+        self._unit_controller_factory = create_unit_controller
         self._unit_controller: UnitController
         self._children_address = children_address
         self._io_threads = io_threads
         self._security_config = security_config
-        self._scale_down_cooldown_seconds = worker_manager_config.scale_down_cooldown_seconds
-        self._unit_timeout_seconds = worker_manager_config.unit_timeout_seconds
-        self._drain_timeout_seconds = worker_manager_config.drain_timeout_seconds
         self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
         self._parent_timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
         )
         self._sigterm_drain_task: Optional[asyncio.Task[None]] = None  # set on SIGTERM; the loop holds tasks weakly
+
+        # relay to the parent when it forwards and this manager has no endpoint of its own, decided on its first echo
+        self._otel_relay = otel_relay
+        self._parent_echoed = False
+        # exports what the units relay, when this manager has an endpoint of its own
+        self._otel_forwarder = OtelForwarder()
 
         self._backend: Optional[NetworkBackend] = None
         self._connector_parent: Optional[AsyncConnector] = None
@@ -158,14 +168,10 @@ class WorkerManagerRunner:
             await self._connector_parent.send(UnitDraining(), detached=True)
 
         status = self._unit_controller.get_status()
-        max_units = self._provisioner.max_units()
-        max_task_concurrency = (
-            NO_LIMIT if max_units == NO_LIMIT else max_units * self._provisioner.task_concurrency_per_unit()
-        )
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
-                maxTaskConcurrency=max_task_concurrency,
-                capabilities=dict_to_capabilities(self._capabilities),
+                maxTaskConcurrency=status.max_task_concurrency,
+                capabilities=capabilities_to_list(status.capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,
@@ -201,6 +207,7 @@ class WorkerManagerRunner:
             create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True),
             create_async_loop_routine(self._send_heartbeat, self._heartbeat_interval_seconds),
             create_async_loop_routine(self._parent_timeout_manager.routine, 1),
+            create_async_loop_routine(self._relay_otel_batches, OTEL_RELAY_SEND_INTERVAL_SECONDS),
             create_async_loop_routine(
                 self._unit_controller.routine,
                 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS,
@@ -209,8 +216,9 @@ class WorkerManagerRunner:
             self._quit_when_shut_down(),
         ]
 
+        loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
         try:
-            await asyncio.gather(*loops)
+            await asyncio.gather(*loop_tasks)
         except asyncio.CancelledError:
             pass
         except ymq.YMQException as e:
@@ -218,19 +226,34 @@ class WorkerManagerRunner:
         except Exception:
             logger.exception(f"{self._ident!r}: failed with unhandled exception")
 
+        # gather re-raises the first error but leaves the other loops running: stop them before the units stop
+        for loop_task in loop_tasks:
+            loop_task.cancel()
+        await asyncio.gather(*loop_tasks, return_exceptions=True)
+
         self._remove_ready_file()  # before terminate(), which a second signal cuts short
-        # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
-        await self._unit_controller.terminate()
+        # keep receiving while the units stop, so the telemetry they send on the way out is relayed or exported
+        receiving = asyncio.ensure_future(
+            create_async_loop_routine(self._binder_children.routine, 0, swallow_routine_errors=True)
+        )
+        try:
+            # Nothing is left after a drain. After a signal, whatever still runs is destroyed without one.
+            await self._unit_controller.terminate()
+        finally:
+            receiving.cancel()
+        await send_remaining_otel_batches(self._connector_parent)
+        self._otel_forwarder.stop()
+
+    async def _relay_otel_batches(self) -> None:
+        buffer = relay_buffer()
+        if buffer is None:
+            return
+        assert self._connector_parent is not None
+        for batch in buffer.drain():
+            await self._connector_parent.send(batch, detached=True)
 
     def _create_unit_controller(self, children_address: AddressConfig) -> None:
-        self._provisioner = self._create_provisioner(children_address)
-        self._unit_controller = UnitController(
-            self._provisioner,
-            scale_down_cooldown_seconds=self._scale_down_cooldown_seconds,
-            unit_timeout_seconds=self._unit_timeout_seconds,
-            drain_timeout_seconds=self._drain_timeout_seconds,
-            restart_backoff_seconds=WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
-        )
+        self._unit_controller = self._unit_controller_factory(children_address)
 
     async def _receive_from_parent(self) -> None:
         """Receive from the parent until it closes the link, then drain the fleet."""
@@ -284,6 +307,7 @@ class WorkerManagerRunner:
                 await self._handle_command(message)
             elif isinstance(message, WorkerManagerHeartbeatEcho):
                 self._parent_timeout_manager.update_last_seen_time()
+                self._on_parent_echo(message)
             elif isinstance(message, UnitAdmit):
                 self._admitted = True
             elif isinstance(message, UnitShutdown):
@@ -293,12 +317,32 @@ class WorkerManagerRunner:
         except Exception:
             logger.exception(f"Unhandled exception while processing message {type(message).__name__}")
 
+    def _on_parent_echo(self, echo: WorkerManagerHeartbeatEcho) -> None:
+        """Relay to the parent if it forwards: it says so in every echo, fixed for its lifetime, so the first decides.
+
+        The parent echoes before it sends a command, so this manager decides before it creates a unit.
+        """
+        if self._parent_echoed:
+            return
+        self._parent_echoed = True
+        if echo.forwardsOtelBatches and self._otel_relay:
+            relay_to_parent()
+
     async def _handle_command(self, command: WorkerManagerCommand) -> None:
         requests = getattr(command, "setDesiredTaskConcurrencyRequests", None)
         if requests is None:
             logger.warning("Unknown action: received WorkerManagerCommand with no recognized payload")
             return
-        self._unit_controller.set_desired_task_concurrency(extract_desired_count(list(requests), self._capabilities))
+        # unit creates and destroys link to the span current here: the scaling decision, or a unit's parent create_unit
+        if command.traceContext.traceparent:
+            command_context = extract_trace_context(command.traceContext)
+        else:
+            command_context = process_start_context()
+        token = attach(command_context)
+        try:
+            self._unit_controller.on_command(list(requests))
+        finally:
+            detach(token)
         self._write_ready_file()
 
     def _write_ready_file(self) -> None:
@@ -340,7 +384,7 @@ class WorkerManagerRunner:
             assert self._binder_children is not None
             busy_processors = sum(processor.hasTask for processor in message.processors)
             self._unit_controller.on_unit_heartbeat(
-                unit_id, self._provisioner.task_concurrency_per_unit(), message.queuedTasks + busy_processors
+                unit_id, self._unit_controller.get_unit_task_concurrency(unit_id), message.queuedTasks + busy_processors
             )
             await self._binder_children.send(source, WorkerHeartbeatEcho(), detached=True)
             if not self._unit_controller.is_unit_serving(unit_id):
@@ -350,7 +394,8 @@ class WorkerManagerRunner:
         if isinstance(message, WorkerManagerHeartbeat):
             assert self._binder_children is not None
             self._unit_controller.on_unit_heartbeat(unit_id, message.activeTaskConcurrency, message.assignedTasks)
-            await self._binder_children.send(source, WorkerManagerHeartbeatEcho(), detached=True)
+            echo = WorkerManagerHeartbeatEcho(forwardsOtelBatches=accepts_relayed_otel_batches())
+            await self._binder_children.send(source, echo, detached=True)
             instruction = self._instruction_for(unit_id)
             if instruction is not None:
                 await self._binder_children.send(source, instruction, detached=True)
@@ -360,12 +405,24 @@ class WorkerManagerRunner:
             self._unit_controller.on_unit_draining(unit_id)
             return
 
+        if isinstance(message, OtelBatch):
+            self._on_relayed_otel_batch(message)
+            return
+
         if isinstance(message, (WorkerDisconnectNotification, WorkerManagerDisconnectNotification)):
             self._unit_controller.on_unit_disconnect(unit_id)
             await self._unit_controller.routine()  # reap the unit now, not on the next routine
             return
 
         logger.error(f"unknown message from unit {unit_id!r}: {message}")
+
+    def _on_relayed_otel_batch(self, batch: OtelBatch) -> None:
+        """Pass a unit's telemetry up when this manager relays, or export it when it has an endpoint of its own."""
+        buffer = relay_buffer()
+        if buffer is None:
+            self._otel_forwarder.forward(batch)
+            return
+        buffer.put(OtelBatch.Signal(batch.signal), bytes(batch.payload))
 
     def _instruction_for(self, unit_id: str) -> Optional[BaseMessage]:
         """What a child manager runs: nothing until it is admitted, so it starts no worker."""
@@ -377,7 +434,7 @@ class WorkerManagerRunner:
         return WorkerManagerCommand(
             setDesiredTaskConcurrencyRequests=[
                 WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                    taskConcurrency=self._provisioner.task_concurrency_per_unit(), capabilities=[]
+                    taskConcurrency=self._unit_controller.get_unit_task_concurrency(unit_id), capabilities=[]
                 )
             ]
         )

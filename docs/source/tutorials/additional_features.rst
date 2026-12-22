@@ -45,7 +45,7 @@ Which will show an interface similar to the standard Linux `top` command:
 * `task_manager` section shows the status of tasks
 * `scheduler_sent` section counts the number of each type of message sent by the scheduler
 * `scheduler_received` section counts the number of each type of message received by the scheduler
-* the `Total` line sums the units the worker managers report, naming the non-zero states: `pending`, `active`, `draining` and `stopping`
+* the `Total` line sums the units the worker managers report, naming the non-zero states: `creating`, `pending`, `active`, `draining`, `abandoned` and `stopping`
 * `worker` section shows worker details, you can use shortcuts to sort by columns, and the * in the column header shows which column is being used for sorting
 
   * `agt_cpu/agt_rss` means cpu/memory usage of the worker agent
@@ -82,7 +82,7 @@ Open ``http://127.0.0.1:50001`` in your browser.
 
 What the web GUI shows:
 
-* **Overview**: scheduler metrics, worker manager summary with each manager's pending, active, draining and stopping units, and worker-level metrics (state/CPU/PSS/free/sent/queued/lag/ITL). Click a worker for its tasks, or a host for the workers on that host.
+* **Overview**: scheduler metrics, worker manager summary with each manager's creating, pending, active, draining, abandoned and stopping units, and worker-level metrics (state/CPU/PSS/free/sent/queued/lag/ITL). Click a worker for its tasks, or a host for the workers on that host.
 * **Tasks**: one row per task, with its client, worker, status, duration, peak memory and capabilities. Click a column header to sort the whole retained list by it, a client, worker or status to show only the tasks sharing it, and a task ID for its trail.
   A task on a worker reads queued, running or suspended as that worker's processors last reported it, so a task shorter than a status report may never read running.
 * **Events**: one row per state change in the order it happened, including a processor starting or suspending the task, so a task that is rebalanced or retried leaves its whole trail. Click a row to see one task's trail alone.

@@ -28,7 +28,7 @@ policy_content = "allocate=even_load; scaling=vanilla"
 type = "native"
 max_task_concurrency = 8
 worker_manager_id = "my-manager"
-per_worker_capabilities = "linux,cpu=8"
+per_worker_capabilities = "linux,cpu"
 death_timeout_seconds = 600
 logging_level = "INFO"
 logging_paths = ["/dev/stdout", "/var/log/scaler/worker.log"]
@@ -79,7 +79,7 @@ class TestReadmeConfig(unittest.TestCase):
         self.assertEqual(config.worker_manager_config.max_task_concurrency, 8)
         self.assertEqual(config.worker_manager_config.worker_manager_id, WorkerManagerID.from_string("my-manager"))
         self.assertEqual(config.worker_config.death_timeout_seconds, 600)
-        self.assertIn("linux", config.worker_config.per_worker_capabilities.capabilities)
+        self.assertEqual(config.worker_config.per_worker_capabilities.capabilities, {"linux", "cpu"})
         self.assertEqual(config.logging_config.level, "INFO")
         self.assertIn("/dev/stdout", config.logging_config.paths)
         self.assertIn("/var/log/scaler/worker.log", config.logging_config.paths)

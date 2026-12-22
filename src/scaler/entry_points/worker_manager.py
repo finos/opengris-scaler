@@ -16,6 +16,7 @@ from scaler.config.section.oci_job_worker_manager import OCIJobWorkerManagerConf
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.section.symphony_worker_manager import SymphonyWorkerManagerConfig
 from scaler.utility.event_loop import register_event_loop
+from scaler.utility.otel import worker_manager_service
 from scaler.utility.process_bootstrap import bootstrap_process
 
 _AnyWorkerManagerConfig = Union[
@@ -95,6 +96,10 @@ def main() -> None:
         wm_config.logging_config.config_file,
         wm_config.logging_config.level,
         process_name=wm_type,
+        otel_service=worker_manager_service(
+            wm_config.worker_manager_config,
+            wm_config.unit_id if isinstance(wm_config, NativeWorkerManagerConfig) else None,
+        ),
     )
     register_event_loop(wm_config.worker_config.event_loop)
 

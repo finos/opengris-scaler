@@ -1,21 +1,20 @@
 """Which capabilities the tasks of a client carry: the client's, a submission's own, or the parent task's."""
 
 import unittest
-from typing import Dict, Optional
+from typing import Optional
 
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.section.scheduler import PolicyConfig
-from scaler.protocol.helpers import capabilities_to_dict
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor.processor import Processor
 from tests.utility.utility import logging_test_name
 
-GPU = {"gpu": 1}
+GPU = {"gpu"}
 
 
-def task_capabilities(_: int = 0) -> Dict[str, int]:
+def task_capabilities(_: int = 0) -> set[str]:
     """The capabilities of the running task, as its worker received them."""
     current_processor = Processor.get_current_processor()
     assert current_processor is not None
@@ -23,15 +22,17 @@ def task_capabilities(_: int = 0) -> Dict[str, int]:
     current_task = current_processor.current_task()
     assert current_task is not None
 
-    return capabilities_to_dict(current_task.capabilities)
+    names = set(current_task.capabilities)
+    assert list(current_task.capabilities) == sorted(names)
+    return names
 
 
-def nested_task_capabilities(capabilities: Optional[Dict[str, int]]) -> Dict[str, int]:
+def nested_task_capabilities(capabilities: Optional[set[str]]) -> set[str]:
     with Client(capabilities=capabilities) as client:
         return client.submit(task_capabilities).result()
 
 
-def serialized_client_task_capabilities(client: Client) -> Dict[str, int]:
+def serialized_client_task_capabilities(client: Client) -> set[str]:
     return client.submit(task_capabilities).result()
 
 
@@ -42,7 +43,7 @@ class TestClientCapabilities(unittest.TestCase):
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(
             n_workers=3,
-            per_worker_capabilities={"gpu": -1},
+            per_worker_capabilities={"gpu", "linux"},
             event_loop="builtin",
             scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
         )
@@ -53,25 +54,45 @@ class TestClientCapabilities(unittest.TestCase):
         self.combo.shutdown()
 
     def test_every_submission_takes_the_client_capabilities(self) -> None:
-        with Client(self.address, capabilities=GPU) as client:
+        names = frozenset({"linux", "gpu"})
+        with Client(self.address, capabilities=names) as client:
+            self.assertEqual(client.submit(task_capabilities).result(), names)
+            self.assertEqual(client.map(task_capabilities, [1, 2]), [names, names])
+            self.assertEqual(client.get({"a": 1, "b": (task_capabilities, "a")}, keys=["b"]), {"b": names})
+
+    def test_client_snapshots_capability_keys_at_construction(self) -> None:
+        workers = {"gpu": 1}
+        names = workers.keys()
+        with Client(self.address, capabilities=names) as client:
+            workers.clear()
             self.assertEqual(client.submit(task_capabilities).result(), GPU)
-            self.assertEqual(client.map(task_capabilities, [1, 2]), [GPU, GPU])
-            self.assertEqual(client.get({"a": 1, "b": (task_capabilities, "a")}, keys=["b"]), {"b": GPU})
+            self.assertEqual(client.map(task_capabilities, [1], capabilities=names), [set()])
+
+    def test_capabilities_require_sets(self) -> None:
+        with Client(self.address) as client:
+            for value in (dict[str, int](), {"gpu": 1}, ["gpu"], "gpu"):
+                with self.subTest(value=value):
+                    with self.assertRaises(TypeError):
+                        Client(self.address, capabilities=value)  # type: ignore[arg-type]
+                    with self.assertRaises(TypeError):
+                        client.map(task_capabilities, [], capabilities=value)  # type: ignore[arg-type]
+                    with self.assertRaises(TypeError):
+                        client.get({"a": 1}, keys=["a"], capabilities=value)  # type: ignore[arg-type]
 
     def test_a_submission_capabilities_replace_the_client_ones(self) -> None:
         with Client(self.address, capabilities=GPU) as client:
-            future = client.submit_verbose(task_capabilities, args=(), kwargs={}, capabilities={})
-            self.assertEqual(future.result(), {})
+            future = client.submit_verbose(task_capabilities, args=(), kwargs={}, capabilities=frozenset())
+            self.assertEqual(future.result(), set())
 
     def test_a_client_outside_a_worker_defaults_to_no_capabilities(self) -> None:
         with Client(self.address) as client:
-            self.assertEqual(client.submit(task_capabilities).result(), {})
+            self.assertEqual(client.submit(task_capabilities).result(), set())
 
     def test_a_serialized_client_keeps_its_capabilities(self) -> None:
         """The parent task carries none, so the nested task's capabilities can only come from the client."""
         with Client(self.address, capabilities=GPU) as client:
             future = client.submit_verbose(
-                serialized_client_task_capabilities, args=(client,), kwargs={}, capabilities={}
+                serialized_client_task_capabilities, args=(client,), kwargs={}, capabilities=set()
             )
             self.assertEqual(future.result(), GPU)
 
@@ -82,8 +103,8 @@ class TestClientCapabilities(unittest.TestCase):
 
     def test_a_client_inside_a_worker_given_no_capabilities_drops_its_task_ones(self) -> None:
         with Client(self.address) as client:
-            future = client.submit_verbose(nested_task_capabilities, args=({},), kwargs={}, capabilities=GPU)
-            self.assertEqual(future.result(), {})
+            future = client.submit_verbose(nested_task_capabilities, args=(set(),), kwargs={}, capabilities=GPU)
+            self.assertEqual(future.result(), set())
 
 
 if __name__ == "__main__":

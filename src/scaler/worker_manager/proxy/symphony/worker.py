@@ -1,8 +1,9 @@
 import uuid
 from functools import partial
-from typing import Dict, Optional
+from typing import Optional
 
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.proxy.symphony.execution_backend import SymphonyExecutionBackend
 from scaler.worker_manager.proxy.symphony.processor_status import SymphonyProcessorStatusProvider
@@ -13,7 +14,7 @@ def create_symphony_worker(
     address: AddressConfig,
     object_storage_address: Optional[AddressConfig],
     service_name: str,
-    capabilities: Dict[str, int],
+    capabilities: CapabilitiesConfig,
     base_concurrency: int,
     heartbeat_interval_seconds: int,
     death_timeout_seconds: int,
@@ -23,6 +24,8 @@ def create_symphony_worker(
     worker_manager_id: WorkerManagerID,
     worker_manager_address: AddressConfig,
     unit_id: str,
+    otel_relay: bool,
+    otel_endpoint: Optional[str],
 ) -> WorkerProcess:
     return WorkerProcess(
         name=f"SYM|{uuid.uuid4().hex}",
@@ -38,6 +41,8 @@ def create_symphony_worker(
         worker_manager_id=worker_manager_id,
         worker_manager_address=worker_manager_address,
         unit_id=unit_id,
+        otel_relay=otel_relay,
+        otel_endpoint=otel_endpoint,
         processor_status_provider_factory=SymphonyProcessorStatusProvider,
         execution_backend_factory=partial(SymphonyExecutionBackend, service_name=service_name),
     )
