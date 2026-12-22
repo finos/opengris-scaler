@@ -1,9 +1,8 @@
-from typing import Optional
-
 import psutil
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
-from scaler.protocol.capnp import InformationRequest, Resource, StateScheduler
+from scaler.protocol.capnp import InformationRequest, Resource, StateObject, StateScheduler
+from scaler.protocol.helpers import to_capnp_cpu
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import (
     ClientController,
@@ -18,18 +17,18 @@ from scaler.utility.mixins import Looper
 
 
 class VanillaInformationController(InformationController, Looper):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
 
         self._process = psutil.Process()
 
-        self._monitor_binder: Optional[AsyncPublisher] = None
-        self._binder: Optional[AsyncBinder] = None
-        self._client_controller: Optional[ClientController] = None
-        self._object_controller: Optional[ObjectController] = None
-        self._task_controller: Optional[TaskController] = None
-        self._worker_controller: Optional[WorkerController] = None
-        self._worker_manager_controller: Optional[WorkerManagerController] = None
+        self._monitor_binder: AsyncPublisher
+        self._binder: AsyncBinder
+        self._client_controller: ClientController
+        self._object_controller: ObjectController
+        self._task_controller: TaskController
+        self._worker_controller: WorkerController
+        self._worker_manager_controller: WorkerManagerController
 
     def register_managers(
         self,
@@ -40,7 +39,7 @@ class VanillaInformationController(InformationController, Looper):
         task_controller: TaskController,
         worker_controller: WorkerController,
         worker_manager_controller: WorkerManagerController,
-    ):
+    ) -> None:
         self._monitor_binder = monitor_binder
         self._binder = binder
         self._client_controller = client_controller
@@ -49,16 +48,42 @@ class VanillaInformationController(InformationController, Looper):
         self._worker_controller = worker_controller
         self._worker_manager_controller = worker_manager_controller
 
-    async def on_request(self, request: InformationRequest):
+    async def on_request(self, request: InformationRequest) -> None:
         # TODO: implement commands
         pass
 
-    async def routine(self):
+    async def routine(self) -> None:
+        await self.__send_scheduler_state()
+        await self.__send_object_state()
+
+    async def __send_object_state(self) -> None:
+        """The biggest objects, and how many tasks hold each one, which is what a full store is made of."""
+        details = self._object_controller.get_largest_objects(self._config_controller.get_config("object_report_limit"))
+
+        objects = [
+            StateObject.ObjectDetail(
+                objectId=detail.object_id,
+                name=detail.name,
+                objectType=detail.content_type,
+                size=detail.size,
+                creator=detail.creator,
+                taskCount=self._task_controller.get_task_count(detail.object_id),
+            )
+            for detail in details
+        ]
+
+        await self._monitor_binder.send(
+            StateObject(objects=objects, totalObjects=self._object_controller.object_count())
+        )
+
+    async def __send_scheduler_state(self) -> None:
         _, mem_available = get_memory_limit_and_available()
         await self._monitor_binder.send(
             StateScheduler(
                 binder=self._binder.get_status(),
-                scheduler=Resource(cpu=int(self._process.cpu_percent() * 10), rss=get_process_memory(self._process)),
+                scheduler=Resource(
+                    cpu=to_capnp_cpu(self._process.cpu_percent()), rss=get_process_memory(self._process)
+                ),
                 rssFree=mem_available,
                 clientManager=self._client_controller.get_status(),
                 objectManager=self._object_controller.get_status(),

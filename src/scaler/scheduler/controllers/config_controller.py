@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 
 
 class VanillaConfigController(ConfigController):
-    def __init__(self, config: SchedulerConfig):
+    def __init__(self, config: SchedulerConfig) -> None:
         self._config: Dict[str, Any] = {}
 
         for key, value in config.__dict__.items():
@@ -20,7 +20,7 @@ class VanillaConfigController(ConfigController):
 
         return self._config[path]
 
-    def update_config(self, path: str, value: Any):
+    def update_config(self, path: str, value: Any) -> None:
         # TODO: please add update config message and let config able to handle update config on the fly
 
         if path not in self._config:

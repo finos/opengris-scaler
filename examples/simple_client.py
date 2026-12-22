@@ -6,10 +6,10 @@ from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         futures = [client.submit(math.sqrt, value) for value in range(100)]
         total = sum(future.result() for future in futures)
         print(total)

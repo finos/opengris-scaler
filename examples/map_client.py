@@ -6,14 +6,14 @@ from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 
 
-def add(x, y):
+def add(x: int, y: int) -> int:
     return x + y
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=10)
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         results = client.map(math.sqrt, range(100))
         print(sum(results))
 

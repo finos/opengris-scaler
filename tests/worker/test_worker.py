@@ -11,13 +11,21 @@ nonzero exit code.
 
 import asyncio
 import unittest
-from typing import Any, Awaitable, Callable, Tuple
+from typing import Any, Awaitable, Callable, List, Tuple
 from unittest import mock
 
 import scaler.worker.worker as worker_module
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io import ymq
-from scaler.io.ymq import ConnectorSocketClosedByRemoteEndError, SocketStopRequestedError, SysCallError
+from scaler.io.ymq import (
+    ConnectionLostError,
+    ConnectorSocketClosedByRemoteEndError,
+    SocketStopRequestedError,
+    SysCallError,
+)
+from scaler.protocol.capnp import WorkerDisconnectNotification
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker.worker import Worker
 
 
@@ -31,6 +39,7 @@ class _StubCollaborator:
     def __init__(self, routine_behavior: Callable[[], Awaitable[None]] = _hang) -> None:
         self._routine_behavior = routine_behavior
         self.destroyed = False
+        self.sent_messages: List[object] = []
 
     async def routine(self) -> None:
         await self._routine_behavior()
@@ -41,10 +50,23 @@ class _StubCollaborator:
     async def bind(self, *args: object, **kwargs: object) -> None:
         return None
 
+    async def send(self, message: object, *args: object, **kwargs: object) -> None:
+        self.sent_messages.append(message)
+
     async def initialize(self, *args: object, **kwargs: object) -> None:
         await _hang()
 
     def destroy(self, *args: object) -> None:
+        self.destroyed = True
+
+    def is_draining(self) -> bool:
+        return False
+
+
+class _StubProcessorManager(_StubCollaborator):
+    """The processor manager's destroy() is async: it awaits sending ProcessorStop to each processor."""
+
+    async def destroy(self, *args: object) -> None:  # type: ignore[override]
         self.destroyed = True
 
 
@@ -59,21 +81,22 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             address=AddressConfig.from_string("tcp://127.0.0.1:2345"),
             object_storage_address=None,
             preload=None,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             io_threads=1,
             task_queue_size=10,
             heartbeat_interval_seconds=1,
             garbage_collect_interval_seconds=1,
             trim_memory_threshold_bytes=0,
-            task_timeout_seconds=10,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
             logging_paths=(),
             logging_level="INFO",
-            worker_manager_id=b"wm",
+            worker_manager_id=WorkerManagerID(b"wm"),
+            worker_manager_address=AddressConfig.from_string("tcp://127.0.0.1:2347"),
+            unit_id="unit",
         )
 
-        worker._backend = None  # not a ZMQ backend -> no graceful-shutdown handshake on teardown
+        worker._backend = None  # only used as a collaborator factory, which __initialize skips below
         worker._address_internal = AddressConfig.from_string("tcp://127.0.0.1:2346")  # tcp -> no ipc unlink
 
         # __initialize would overwrite the stubs below with real backend collaborators; skip it and
@@ -84,15 +107,18 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
             raise task_routine_error
 
         worker._connector_external = _StubCollaborator()
+        worker._connector_manager = _StubCollaborator()
+        worker._manager_timeout_manager = _StubCollaborator()
         worker._connector_storage = _StubCollaborator()
         worker._binder_internal = _StubCollaborator()
         worker._heartbeat_manager = _StubCollaborator()
         worker._timeout_manager = _StubCollaborator()
         worker._profiling_manager = _StubCollaborator()
-        worker._processor_manager = _StubCollaborator()
+        worker._processor_manager = _StubProcessorManager()
         # The task loop is what drives processor_manager.on_task -> binder_internal.send; model that
         # send raising the YMQ error by having the task routine raise it directly into the gather.
         worker._task_manager = _StubCollaborator(_raise)
+        worker._admitted.set()  # the stub manager answers no hello: these tests start from an admitted worker
 
         return worker
 
@@ -208,6 +234,64 @@ class WorkerTeardownYMQErrorTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(exit_code, 1, "the original nonzero exit code should be preserved")
         quit_logged = [c for c in mock_logger.info.call_args_list if "quit" in str(c)]
         self.assertTrue(quit_logged, "the 'quit' log line was lost when teardown failed")
+
+    async def test_worker_disconnect_notification_sent_during_teardown(self) -> None:
+        # A worker that stops tells the scheduler on the way out, so its tasks are re-dispatched
+        # immediately instead of waiting for the heartbeat timeout to expire. The notification is
+        # one-way: the scheduler never replies, so teardown does not wait for an acknowledgement.
+        # Teardown runs on every exit path and for every backend, so this needs no backend set up.
+        error = SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "binder socket shut down mid-send")
+        worker = self._build_worker(error)
+        worker._loop = asyncio.get_running_loop()
+
+        await worker._Worker__teardown()  # name-mangled private method
+
+        sent = worker._connector_external.sent_messages
+        self.assertEqual(len(sent), 1, "WorkerDisconnectNotification was not sent during teardown")
+        self.assertIsInstance(sent[0], WorkerDisconnectNotification)
+
+        # The manager learns of the exit from the same message, and reaps the process at once.
+        sent_to_manager = worker._connector_manager.sent_messages
+        self.assertEqual(len(sent_to_manager), 1, "the manager was not notified during teardown")
+        self.assertIsInstance(sent_to_manager[0], WorkerDisconnectNotification)
+
+    async def test_teardown_completes_when_the_notification_send_loses_its_connection(self) -> None:
+        # A connection lost under the notification is the expected case of a scheduler that went away.
+        error = SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "binder socket shut down mid-send")
+        worker = self._build_worker(error)
+        worker._loop = asyncio.get_running_loop()
+
+        async def lose_connection(*_args: Any, **_kwargs: Any) -> None:
+            raise ConnectionLostError(ymq.ErrorCode.ConnectionLost, "connection aborted mid-write")
+
+        worker._connector_external.send = lose_connection
+
+        with mock.patch.object(worker_module, "logger") as mock_logger:
+            await worker._Worker__teardown()
+
+        self.assertTrue(worker._binder_internal.destroyed, "teardown stopped at the failed notification")
+        notified = [c for c in mock_logger.info.call_args_list if "could not notify the scheduler" in str(c)]
+        self.assertTrue(notified, "the lost connection was not logged as an expected condition")
+
+    async def test_teardown_completes_when_the_notification_send_hangs(self) -> None:
+        # The notification only saves the scheduler from waiting out the heartbeat timeout, so a
+        # connection that is wedged rather than closed must not keep the worker alive forever.
+        error = SocketStopRequestedError(ymq.ErrorCode.SocketStopRequested, "binder socket shut down mid-send")
+        worker = self._build_worker(error)
+        worker._loop = asyncio.get_running_loop()
+
+        async def hang_on_send(*_args: object, **_kwargs: object) -> None:
+            await _hang()
+
+        worker._connector_external.send = hang_on_send
+
+        with mock.patch.object(worker_module, "WORKER_EXIT_NOTIFICATION_TIMEOUT_SECONDS", 0.05):
+            with mock.patch.object(worker_module, "logger") as mock_logger:
+                await asyncio.wait_for(worker._Worker__teardown(), timeout=5)
+
+        self.assertTrue(worker._binder_internal.destroyed, "teardown stopped at the hung notification")
+        timed_out = [c for c in mock_logger.warning.call_args_list if "quitting anyway" in str(c)]
+        self.assertTrue(timed_out, "a notification that never sent was not reported")
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ from scaler.protocol.capnp import BaseMessage
 
 
 class ZMQNetworkBackend(NetworkBackend):
-    def __init__(self, io_threads: int):
+    def __init__(self, io_threads: int) -> None:
         try:
             import zmq
             import zmq.asyncio
@@ -45,10 +45,10 @@ class ZMQNetworkBackend(NetworkBackend):
 
         self._destroyed = False
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._destroyed:
             return
 
@@ -58,12 +58,9 @@ class ZMQNetworkBackend(NetworkBackend):
         self._object_storage_context = None
 
     @staticmethod
-    def create_internal_address(name: str, same_process: bool) -> AddressConfig:
-        if same_process:
-            return AddressConfig(SocketType.inproc, host=name)
-        else:
-            ipc_path = os.path.join(tempfile.gettempdir(), name)
-            return AddressConfig(SocketType.ipc, host=ipc_path)
+    def create_internal_address(name: str) -> AddressConfig:
+        ipc_path = os.path.join(tempfile.gettempdir(), name)
+        return AddressConfig(SocketType.ipc, host=ipc_path)
 
     def create_async_binder(
         self, identity: bytes, callback: Callable[[bytes, BaseMessage], Awaitable[None]]
@@ -139,21 +136,21 @@ class ZMQNetworkBackend(NetworkBackend):
 
 
 class YMQNetworkBackend(NetworkBackend):
-    def __init__(self, num_threads: int):
+    def __init__(self, num_threads: int) -> None:
         self._context: Optional[ymq.IOContext] = ymq.IOContext(num_threads=num_threads)
 
         self._destroyed = False
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         self._destroyed = True
 
         self._context = None
 
     @staticmethod
-    def create_internal_address(name: str, same_process: bool) -> AddressConfig:
+    def create_internal_address(name: str) -> AddressConfig:
         if sys.platform == "win32":
             # libuv's uv_pipe_bind on Windows expects a Windows named-pipe path. Filesystem-style
             # paths under TEMP are rejected with EACCES because named pipes do not live on disk.
@@ -240,6 +237,4 @@ def get_network_backend_from_env(io_threads: int = 1) -> NetworkBackend:
     elif backend == NetworkBackendType.ymq:
         return YMQNetworkBackend(num_threads=io_threads)
 
-    raise ValueError(
-        f"Invalid SCALER_NETWORK_BACKEND value." f"Expected one of: {[e.name for e in NetworkBackendType]}"
-    )
+    raise ValueError(f"Invalid SCALER_NETWORK_BACKEND value.Expected one of: {[e.name for e in NetworkBackendType]}")

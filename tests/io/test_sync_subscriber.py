@@ -31,7 +31,7 @@ _POLL_TIMEOUT = timedelta(seconds=1)
 
 
 class TestSyncSubscriberReceivesPublishedMessages(unittest.TestCase):
-    def test_subscriber_receives_published_message(self):
+    def test_subscriber_receives_published_message(self) -> None:
         backend = get_network_backend_from_env(io_threads=1)
         loop = asyncio.new_event_loop()
         publisher = backend.create_async_publisher(identity=b"test-publisher")

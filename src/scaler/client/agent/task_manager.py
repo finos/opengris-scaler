@@ -1,4 +1,4 @@
-from typing import Optional, Set
+from typing import Set
 
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.agent.mixins import ObjectManager, TaskManager
@@ -7,25 +7,25 @@ from scaler.protocol.capnp import GraphTask, Task, TaskCancel, TaskCancelConfirm
 
 
 class ClientTaskManager(TaskManager):
-    def __init__(self):
+    def __init__(self) -> None:
         self._task_ids: Set[bytes] = set()
 
-        self._connector_external: Optional[AsyncConnector] = None
-        self._object_manager: Optional[ObjectManager] = None
-        self._future_manager: Optional[ClientFutureManager] = None
+        self._connector_external: AsyncConnector
+        self._object_manager: ObjectManager
+        self._future_manager: ClientFutureManager
 
     def register(
         self, connector_external: AsyncConnector, object_manager: ObjectManager, future_manager: ClientFutureManager
-    ):
+    ) -> None:
         self._connector_external = connector_external
         self._object_manager = object_manager
         self._future_manager = future_manager
 
-    async def on_new_task(self, task: Task):
+    async def on_new_task(self, task: Task) -> None:
         self._task_ids.add(task.taskId)
         await self._connector_external.send(task, detached=True)
 
-    async def on_cancel_task(self, task_cancel: TaskCancel):
+    async def on_cancel_task(self, task_cancel: TaskCancel) -> None:
         # We might receive a cancel task event on a previously finished task if:
         # -	The scheduler sends a TaskResult message to the client agent
         # - The client sends a TaskCancel message to the client agent, as it's not yet aware the task finished.
@@ -38,12 +38,12 @@ class ClientTaskManager(TaskManager):
 
         await self._connector_external.send(task_cancel, detached=True)
 
-    async def on_new_graph_task(self, task: GraphTask):
+    async def on_new_graph_task(self, task: GraphTask) -> None:
         self._task_ids.add(task.taskId)
         self._task_ids.update(set(task.targets))
         await self._connector_external.send(task, detached=True)
 
-    async def on_task_result(self, result: TaskResult):
+    async def on_task_result(self, result: TaskResult) -> None:
         # All task result objects must be propagated to the object manager, even if we do not track the task anymore
         # (e.g. if it got cancelled). If we don't, we might lose track of these result objects and not properly clear
         # them.
@@ -56,7 +56,7 @@ class ClientTaskManager(TaskManager):
 
         self._future_manager.on_task_result(result)
 
-    async def on_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm):
+    async def on_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm) -> None:
         if task_cancel_confirm.taskId not in self._task_ids:
             return
 

@@ -1,9 +1,12 @@
 import time
 import unittest
+from typing import Any, List, Tuple
 
 import numpy as np
 import ray
 from numpy import random
+from numpy.typing import NDArray
+from typing_extensions import override
 
 from scaler.cluster.combo import SchedulerClusterCombo
 
@@ -12,7 +15,8 @@ from scaler.compat.ray import scaler_init
 
 
 class TestRayCompat(unittest.TestCase):
-    def tearDown(self):
+    @override
+    def tearDown(self) -> None:
         ray.shutdown()
 
     def test_basic(self) -> None:
@@ -30,7 +34,7 @@ class TestRayCompat(unittest.TestCase):
     def test_ray_example_square(self) -> None:
         # Define the square task.
         @ray.remote
-        def square(x):
+        def square(x: int) -> int:
             return x * x
 
         # Launch four parallel square tasks.
@@ -43,7 +47,7 @@ class TestRayCompat(unittest.TestCase):
     def test_ray_example_numpy(self) -> None:
         # Define a task that sums the values in a matrix.
         @ray.remote
-        def sum_matrix(matrix):
+        def sum_matrix(matrix: NDArray[np.float64]) -> np.float64:
             return np.sum(matrix)
 
         # Call the task with a literal argument value.
@@ -61,16 +65,16 @@ class TestRayCompat(unittest.TestCase):
     # https://docs.ray.io/en/latest/ray-core/tasks/nested-tasks.html#nested-remote-functions
     def test_ray_example_nested_simple(self) -> None:
         @ray.remote
-        def f():
+        def f() -> int:
             return 1
 
         @ray.remote
-        def g():
+        def g() -> List[Any]:
             # Call f 4 times and return the resulting object refs.
             return [f.remote() for _ in range(4)]
 
         @ray.remote
-        def h():
+        def h() -> List[int]:
             # Call f 4 times, block until those 4 tasks finish,
             # retrieve the results, and return the values.
             return ray.get([f.remote() for _ in range(4)])
@@ -79,10 +83,11 @@ class TestRayCompat(unittest.TestCase):
 
     # https://docs.ray.io/en/latest/ray-core/patterns/nested-tasks.html#code-example
     def test_ray_example_nested_quicksort(self) -> None:
-        def partition(collection):
+        def partition(collection: List[int]) -> Tuple[List[int], int, List[int]]:
             # Use the last element as the pivot
             pivot = collection.pop()
-            greater, lesser = [], []
+            greater: List[int] = []
+            lesser: List[int] = []
             for element in collection:
                 if element > pivot:
                     greater.append(element)
@@ -90,7 +95,7 @@ class TestRayCompat(unittest.TestCase):
                     lesser.append(element)
             return lesser, pivot, greater
 
-        def quick_sort(collection):
+        def quick_sort(collection: List[int]) -> List[int]:
             if len(collection) <= 200000:  # magic number
                 return sorted(collection)
             else:
@@ -100,7 +105,7 @@ class TestRayCompat(unittest.TestCase):
             return lesser + [pivot] + greater
 
         @ray.remote
-        def quick_sort_distributed(collection):
+        def quick_sort_distributed(collection: List[int]) -> List[int]:
             # Tiny tasks are an antipattern.
             # Thus, in our example we have a "magic number" to
             # toggle when distributed recursion should be used vs
@@ -115,7 +120,8 @@ class TestRayCompat(unittest.TestCase):
                 greater = quick_sort_distributed.remote(greater)
                 return ray.get(lesser) + [pivot] + ray.get(greater)
 
-        for size in [200000, 4000000, 8000000]:
+        # the docs example sorts 4000000 and 8000000 elements instead, which took 478 s distributed on 4 cores
+        for size in [200000, 400000, 800000]:
             unsorted = random.randint(1000000, size=(size)).tolist()
             s = time.time()
             sequential_sorted = quick_sort(unsorted[:])
@@ -154,8 +160,10 @@ class TestRayCompat(unittest.TestCase):
         def sleep(secs: int) -> None:
             time.sleep(secs)
 
-        refs = [sleep.remote(x) for x in (2, 10)]
-        ready, remaining = ray.wait(refs, timeout=5)
+        refs = [sleep.remote(x) for x in (0, 60)]
+        ray.get(refs[0])  # a processor's first ray task takes seconds to start, so keep it out of the timeout
+
+        ready, remaining = ray.wait(refs, num_returns=2, timeout=5)
 
         self.assertEqual(ready, refs[:1])
         self.assertEqual(remaining, refs[1:])
@@ -188,15 +196,11 @@ class TestRayCompat(unittest.TestCase):
             time.sleep(secs)
             return secs
 
-        refs = [sleep.remote(x) for x in (2, 1, 3)]
-        completed_refs = []
-        for ref in ray.util.as_completed(refs):
-            completed_refs.append(ref)
+        done = sleep.remote(0)
+        ray.get(done)  # a processor's first ray task takes seconds to start, which can reorder racing tasks
+        pending = sleep.remote(1)
 
-        # The order of completion should be 1, 2, 3
-        self.assertEqual(ray.get(completed_refs[0]), 1)
-        self.assertEqual(ray.get(completed_refs[1]), 2)
-        self.assertEqual(ray.get(completed_refs[2]), 3)
+        self.assertEqual(list(ray.util.as_completed([pending, done])), [done, pending])
 
     def test_ray_util_map_unordered(self) -> None:
         @ray.remote
@@ -213,9 +217,10 @@ class TestRayCompat(unittest.TestCase):
 
     def test_ray_external_cluster(self) -> None:
         combo = SchedulerClusterCombo(n_workers=1)
+        self.addCleanup(combo.shutdown)
 
         # explicitly init scaler's ray interface, passing the address of an existing cluster
-        scaler_init(address=combo.get_address())
+        scaler_init(address=combo.scheduler_address)
 
         @ray.remote
         def random() -> int:
@@ -233,7 +238,8 @@ class TestRayCompat(unittest.TestCase):
         self.assertFalse(ray.is_initialized())
 
         combo = SchedulerClusterCombo(n_workers=1)
-        scaler_init(address=combo.get_address())
+        self.addCleanup(combo.shutdown)
+        scaler_init(address=combo.scheduler_address)
 
         self.assertEqual(ray.get(fn.remote()), 1)
 

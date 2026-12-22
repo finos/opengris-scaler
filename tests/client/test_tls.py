@@ -1,10 +1,11 @@
 import pathlib
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.security import SecurityConfig
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.network_util import get_available_tcp_port
 from tests.utility.utility import logging_test_name
 
 # Reuse the self-signed certificate/key pair shipped for the C++ OpenSSL tests.
@@ -18,27 +19,25 @@ def increment(value: int) -> int:
 
 
 class TestClientTLS(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-        scheduler_address = f"tls://127.0.0.1:{get_available_tcp_port()}"
-        object_storage_address = f"tls://127.0.0.1:{get_available_tcp_port()}"
-
         self.combo = SchedulerClusterCombo(
             n_workers=1,
-            address=scheduler_address,
-            object_storage_address=object_storage_address,
+            scheduler_address="tls://127.0.0.1:0",
+            object_storage_address="tls://127.0.0.1:0",
             event_loop="builtin",
             security_config=SecurityConfig(tls_cert=_CERT_CHAIN, tls_key=_PRIVATE_KEY),
         )
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
 
+    @override
     def tearDown(self) -> None:
         self.combo.shutdown()
 
-    @unittest.skip("OSS fail with EPROTO when started as a Combo")
-    def test_submit(self):
+    def test_submit(self) -> None:
         self.assertTrue(self.address.startswith("tls://"))
 
         with Client(self.address) as client:

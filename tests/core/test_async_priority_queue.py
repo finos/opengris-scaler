@@ -1,18 +1,21 @@
 import asyncio
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.queues.async_priority_queue import AsyncPriorityQueue
 from tests.utility.utility import logging_test_name
 
 
 class TestAsyncPriorityQueue(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_async_priority_queue_basic(self):
-        async def async_test():
+    def test_async_priority_queue_basic(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
             await queue.put((5, 5))
             await queue.put((2, 2))
@@ -39,8 +42,8 @@ class TestAsyncPriorityQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_stable_insertion(self):
-        async def async_test():
+    def test_stable_insertion(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
 
             await queue.put((1, 4))
@@ -54,8 +57,8 @@ class TestAsyncPriorityQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_decrease_priority_reorders_correctly(self):
-        async def async_test():
+    def test_decrease_priority_reorders_correctly(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
 
             await queue.put((5, "x"))
@@ -73,8 +76,8 @@ class TestAsyncPriorityQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_remove(self):
-        async def async_test():
+    def test_remove(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
 
             await queue.put((1, "a"))
@@ -92,8 +95,8 @@ class TestAsyncPriorityQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_max_priority_item(self):
-        async def async_test():
+    def test_max_priority_item(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
 
             await queue.put((10, "low"))
@@ -109,8 +112,8 @@ class TestAsyncPriorityQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_interleaved_put_get(self):
-        async def async_test():
+    def test_interleaved_put_get(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
 
             await queue.put((2, "b"))
@@ -129,8 +132,8 @@ class TestAsyncPriorityQueue(unittest.TestCase):
 
         asyncio.run(async_test())
 
-    def test_len(self):
-        async def async_test():
+    def test_len(self) -> None:
+        async def async_test() -> None:
             queue = AsyncPriorityQueue()
 
             self.assertEqual(len(queue), 0)

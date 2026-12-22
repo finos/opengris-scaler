@@ -5,6 +5,7 @@ Like in `highly_parallel.py`, only minimal changes are needed for the example to
 """
 
 import os
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import ray
@@ -25,7 +26,7 @@ num_evaluations = 10
 
 
 # A function for generating random hyperparameters.
-def generate_hyperparameters():
+def generate_hyperparameters() -> Dict[str, Any]:
     return {
         "learning_rate": 10 ** np.random.uniform(-5, 1),
         "batch_size": np.random.randint(1, 100),
@@ -33,7 +34,7 @@ def generate_hyperparameters():
     }
 
 
-def get_data_loaders(batch_size):
+def get_data_loaders(batch_size: int) -> Tuple[torch.utils.data.DataLoader, torch.utils.data.DataLoader]:
     mnist_transforms = transforms.Compose([transforms.ToTensor(), transforms.Normalize((0.1307,), (0.3081,))])
 
     # We add FileLock here because multiple workers will want to
@@ -54,19 +55,24 @@ def get_data_loaders(batch_size):
 class ConvNet(nn.Module):
     """Simple two layer Convolutional Neural Network."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super(ConvNet, self).__init__()
         self.conv1 = nn.Conv2d(1, 3, kernel_size=3)
         self.fc = nn.Linear(192, 10)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = F.relu(F.max_pool2d(self.conv1(x), 3))
         x = x.view(-1, 192)
         x = self.fc(x)
         return F.log_softmax(x, dim=1)
 
 
-def train(model, optimizer, train_loader, device=torch.device("cpu")):
+def train(
+    model: nn.Module,
+    optimizer: optim.Optimizer,
+    train_loader: torch.utils.data.DataLoader,
+    device: torch.device = torch.device("cpu"),
+) -> None:
     """Optimize the model with one pass over the data.
 
     Cuts off at 1024 samples to simplify training.
@@ -83,7 +89,9 @@ def train(model, optimizer, train_loader, device=torch.device("cpu")):
         optimizer.step()
 
 
-def test(model, test_loader, device=torch.device("cpu")):
+def test(
+    model: nn.Module, test_loader: torch.utils.data.DataLoader, device: torch.device = torch.device("cpu")
+) -> float:
     """Checks the validation accuracy of the model.
 
     Cuts off at 512 samples for simplicity.
@@ -104,9 +112,9 @@ def test(model, test_loader, device=torch.device("cpu")):
     return correct / total
 
 
-def main():
+def main() -> None:
     @ray.remote
-    def evaluate_hyperparameters(config):
+    def evaluate_hyperparameters(config: Dict[str, Any]) -> float:
         model = ConvNet()
         train_loader, test_loader = get_data_loaders(config["batch_size"])
         optimizer = optim.SGD(model.parameters(), lr=config["learning_rate"], momentum=config["momentum"])
@@ -156,6 +164,7 @@ def main():
             best_accuracy = accuracy
 
     # Record the best performing set of hyperparameters.
+    assert best_hyperparameters is not None
     print(
         """Best accuracy over {} trials was {:.3} with
         learning_rate: {:.2}

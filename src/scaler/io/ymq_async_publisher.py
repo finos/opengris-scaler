@@ -10,8 +10,8 @@ from scaler.protocol.capnp import BaseMessage
 
 
 class YMQAsyncPublisher(AsyncPublisher):
-    def __init__(self, context: IOContext, identity: bytes):
-        self._ymq_context = context
+    def __init__(self, context: IOContext, identity: bytes) -> None:
+        self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
         self._socket: Optional[BinderSocket] = BinderSocket(self._ymq_context, self._identity.decode())
@@ -22,10 +22,10 @@ class YMQAsyncPublisher(AsyncPublisher):
         bound_address = await self._socket.bind_to(repr(address), to_tls_config(security_config))
         self._address = AddressConfig.from_string(repr(bound_address))
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -42,7 +42,7 @@ class YMQAsyncPublisher(AsyncPublisher):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def send(self, message: BaseMessage):
+    async def send(self, message: BaseMessage) -> None:
         if self._socket is None:
             return
 

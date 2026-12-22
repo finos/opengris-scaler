@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from typing import Awaitable, Callable, Optional, Set
 
 from scaler.config.common.security import SecurityConfig
@@ -10,21 +9,19 @@ from scaler.io.ymq import Bytes, ConnectorSocket, IOContext
 from scaler.io.ymq.utils import run_detached, to_tls_config
 from scaler.protocol.capnp import BaseMessage
 
-logger = logging.getLogger(__name__)
-
 
 class YMQAsyncConnector(AsyncConnector):
-    def __init__(self, context: IOContext, identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]):
-        self._ymq_context = context
+    def __init__(self, context: IOContext, identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]) -> None:
+        self._ymq_context: Optional[IOContext] = context
         self._identity = identity
         self._address: Optional[AddressConfig] = None
 
         self._callback: Callable[[BaseMessage], Awaitable[None]] = callback
         self._socket: Optional[ConnectorSocket] = None
 
-        self._pending_tasks: Set[asyncio.Task] = set()
+        self._pending_tasks: Set[asyncio.Task[None]] = set()
 
-    def __del__(self):
+    def __del__(self) -> None:
         self.destroy()
 
     async def connect(
@@ -32,23 +29,12 @@ class YMQAsyncConnector(AsyncConnector):
     ) -> None:
         assert self._ymq_context is not None
 
-        if remote_type not in {ConnectorRemoteType.Binder, ConnectorRemoteType.Connector}:
-            raise ValueError(f"unsupported remote_type={remote_type}")
-
         self._address = address
-        self._socket = ConnectorSocket.connect(
+        self._socket = await ConnectorSocket.async_connect(
             self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
         )
 
-    async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
-        assert self._ymq_context is not None
-
-        self._address = address
-        self._socket = ConnectorSocket.bind(
-            self._ymq_context, self._identity.decode(), repr(self._address), tls_config=to_tls_config(security_config)
-        )
-
-    def destroy(self):
+    def destroy(self) -> None:
         if self._socket is None:
             return
 
@@ -68,7 +54,7 @@ class YMQAsyncConnector(AsyncConnector):
     def address(self) -> Optional[AddressConfig]:
         return self._address
 
-    async def routine(self):
+    async def routine(self) -> None:
         message: Optional[BaseMessage] = await self.receive()
         if message is None:
             return
@@ -89,12 +75,11 @@ class YMQAsyncConnector(AsyncConnector):
 
         result: Optional[BaseMessage] = deserialize(payload_data)
         if result is None:
-            logger.error(f"received unknown message: {payload_data!r}")
             return None
 
         return result
 
-    async def send(self, message: BaseMessage, *, detached: bool):
+    async def send(self, message: BaseMessage, *, detached: bool) -> None:
         if self._socket is None:
             return
 

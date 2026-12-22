@@ -1,18 +1,24 @@
 import asyncio
 import concurrent.futures
 import sys
-from typing import Any, Callable, Optional
+import time
+from typing import Any, Callable, Generator, Optional, TypeVar, assert_never, cast
 
+from typing_extensions import override
+
+from scaler.client.agent.mixins import ClientAgentBridge
+from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.mixins import Serializer
-from scaler.io.mixins import SyncConnector, SyncObjectStorageConnector
-from scaler.protocol.capnp import Task, TaskCancel, TaskState
+from scaler.io.mixins import SyncConnector
+from scaler.protocol.capnp import Task, TaskCancel, TaskResultType
 from scaler.utility.event_list import EventList
 from scaler.utility.identifiers import ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
-from scaler.utility.serialization import deserialize_failure
+
+_T = TypeVar("_T")
 
 
-class ScalerFuture(concurrent.futures.Future):
+class ScalerFuture(concurrent.futures.Future[_T]):
     """
     A drop-in replacement for Python's `concurrent.futures.Future`.
 
@@ -20,7 +26,8 @@ class ScalerFuture(concurrent.futures.Future):
 
     - Delayed futures (`is_delayed` set to `True`) might not fetch the result data when the future is done.
       Instead, the result is lazily fetched when `result()` or `exception()` is called, or when a callback or waiter is
-      added. That is, `result()` might temporarily be blocking even if `done()` is `True`.
+      added. That is, `result()` might temporarily be blocking even if `done()` is `True`, whatever its timeout.
+      Callbacks, `concurrent.futures.wait()` and `as_completed()` see the future as done once it has its result.
 
     - `cancel()` may block until a cancellation confirmation is received from Scaler's scheduler.
     """
@@ -32,8 +39,9 @@ class ScalerFuture(concurrent.futures.Future):
         group_task_id: Optional[TaskID],
         serializer: Serializer,
         connector_agent: SyncConnector,
-        connector_storage: SyncObjectStorageConnector,
-    ):
+        object_buffer: ObjectBuffer,
+        bridge: ClientAgentBridge,
+    ) -> None:
         super().__init__()
 
         self._waiters = EventList(self._waiters)  # type: ignore[assignment]
@@ -44,11 +52,16 @@ class ScalerFuture(concurrent.futures.Future):
         self._group_task_id: Optional[TaskID] = group_task_id
         self._serializer: Serializer = serializer
         self._connector_agent: SyncConnector = connector_agent
-        self._connector_storage: SyncObjectStorageConnector = connector_storage
+        self._object_buffer: ObjectBuffer = object_buffer
+        self._bridge: ClientAgentBridge = bridge
 
+        # Set when the task ends. `_state` is FINISHED only with a result: the standard library reads both directly.
+        self._task_result_type: Optional[TaskResultType] = None
         self._result_object_id: Optional[ObjectID] = None
-        self._result_received = False
-        self._task_state: Optional[TaskState] = None
+
+        # Set as soon as the result object's fetching starts, ensuring the object is never fetched more than once.
+        self._result_object_future: Optional[concurrent.futures.Future[Any]] = None
+
         self._cancel_requested: bool = False
 
         self._profiling_info: Optional[ProfileResult] = None
@@ -57,139 +70,119 @@ class ScalerFuture(concurrent.futures.Future):
     def task_id(self) -> TaskID:
         return self._task_id
 
+    @property
+    def canceled_task_id(self) -> TaskID:
+        """The task that `cancel()` cancels: a graph can only be canceled as a whole."""
+        return self._task_id if self._group_task_id is None else self._group_task_id
+
     def profiling_info(self) -> ProfileResult:
-        with self._condition:  # type: ignore[attr-defined]
+        with self._condition:
             if self._profiling_info is None:
                 raise ValueError(f"didn't receive profiling info for {self} yet")
 
             return self._profiling_info
 
+    @override
+    def __repr__(self) -> str:
+        with self._condition:
+            if self.done() and not super().done():
+                return f"<{self.__class__.__name__} at {id(self):#x} state=finished, result not fetched yet>"
+
+            return super().__repr__()
+
+    @override
+    def running(self) -> bool:
+        with self._condition:
+            return super().running() and not self.done()
+
+    @override
+    def done(self) -> bool:
+        with self._condition:
+            return self._task_result_type is not None or super().done()
+
     def set_result_ready(
-        self, object_id: Optional[ObjectID], task_state: TaskState, profile_result: Optional[ProfileResult] = None
+        self,
+        object_id: Optional[ObjectID],
+        task_result_type: TaskResultType,
+        profile_result: Optional[ProfileResult] = None,
     ) -> None:
-        with self._condition:  # type: ignore[attr-defined]
+        with self._condition:
             if self.done():
                 raise concurrent.futures.InvalidStateError(f"invalid future state: {self._state}")
 
-            self._state = "FINISHED"
+            if object_id is None:  # umbrella graph tasks do not have a result object
+                self.set_result(cast(_T, None), profile_result)
+                return
 
+            self._object_buffer.add_result_object(object_id)
             self._result_object_id = object_id
 
-            self._task_state = task_state
+            self._task_result_type = task_result_type
 
-            if profile_result is not None:
-                self._profiling_info = profile_result
+            self._set_profiling_info(profile_result)
 
             # if it's not delayed future, or if there is any listener (waiter or callback), get the result immediately
             if not self._is_delayed or self._has_result_listeners():
-                self._get_result_object()
+                self._start_result_object_fetch()
 
-            self._condition.notify_all()  # type: ignore[attr-defined]
+            self._condition.notify_all()
 
-    def set_canceled(self):
-        with self._condition:
-            if self.done():
-                return
+    def set_canceled(self) -> None:
+        if not self.done():
+            self.force_set_canceled()
 
-            self._state = "CANCELLED_AND_NOTIFIED"
-            self._result_received = True
-            self._cancel_requested = True
+    def force_set_canceled(self) -> None:
+        """
+        Cancels the future, also if its task has ended, unless the future has its result or exception already.
 
-            for waiter in self._waiters:
-                waiter.add_cancelled(self)
-
-            self._condition.notify_all()  # type: ignore[attr-defined]
-
-        self._invoke_callbacks()  # type: ignore[attr-defined]
-
-    def force_set_canceled(self):
-        """Mark the future as cancelled regardless of its current state.
-
-        Unlike `set_canceled`, this also overrides FINISHED states (set_result_ready /
-        set_exception). Intended for `Client.disconnect`, where the network-driven cancel
-        round-trip can race with the agent thread setting an exception/result on the same
-        future; once the client is disconnecting, the original outcome is no longer reachable
-        to user code, so we collapse to CANCELLED for a consistent observable state.
+        For `Client.disconnect()` and `Client.clear()`, after which nobody can fetch the result anymore.
         """
         with self._condition:
-            if self.cancelled():
+            if super().done():
                 return
 
             self._state = "CANCELLED_AND_NOTIFIED"
-            self._result_received = True
             self._cancel_requested = True
 
             for waiter in self._waiters:
                 waiter.add_cancelled(self)
 
-            self._condition.notify_all()  # type: ignore[attr-defined]
+            self._condition.notify_all()
 
-        self._invoke_callbacks()  # type: ignore[attr-defined]
+        self._invoke_callbacks()
 
-    def _set_result_or_exception(
-        self,
-        result: Optional[Any] = None,
-        exception: Optional[BaseException] = None,
-        profiling_info: Optional[ProfileResult] = None,
-    ) -> None:
-        with self._condition:  # type: ignore[attr-defined]
-            if self.cancelled():
-                raise concurrent.futures.InvalidStateError(f"invalid future state: {self._state}")
+    @override
+    def set_result(self, result: _T, profiling_info: Optional[ProfileResult] = None) -> None:
+        self._set_profiling_info(profiling_info)
+        super().set_result(result)
 
-            if self._result_received:
-                raise concurrent.futures.InvalidStateError("future already received object data.")
+    @override
+    def set_exception(self, exception: Optional[BaseException], profiling_info: Optional[ProfileResult] = None) -> None:
+        self._set_profiling_info(profiling_info)
+        super().set_exception(exception)
 
+    def _set_profiling_info(self, profiling_info: Optional[ProfileResult]) -> None:
+        with self._condition:
             if profiling_info is not None:
-                if self._profiling_info is not None:
-                    raise concurrent.futures.InvalidStateError("cannot set profiling info twice.")
-
                 self._profiling_info = profiling_info
 
-            self._state = "FINISHED"
-            self._result_received = True
-
-            if exception is not None:
-                assert result is None
-                self._exception = exception
-                for waiter in self._waiters:
-                    waiter.add_exception(self)
-            else:
-                self._result = result
-                for waiter in self._waiters:
-                    waiter.add_result(self)
-
-            self._condition.notify_all()  # type: ignore[attr-defined]
-
-        self._invoke_callbacks()  # type: ignore[attr-defined]
-
-    def set_result(self, result: Any, profiling_info: Optional[ProfileResult] = None) -> None:
-        self._set_result_or_exception(result=result, profiling_info=profiling_info)
-
-    def set_exception(self, exception: Optional[BaseException], profiling_info: Optional[ProfileResult] = None) -> None:
-        self._set_result_or_exception(exception=exception, profiling_info=profiling_info)
-
-    def result(self, timeout: Optional[float] = None) -> Any:
-        with self._condition:  # type: ignore[attr-defined]
-            self._wait_result_ready(timeout)
-
-            # if it's delayed future, get the result when future.result() gets called
-            if self._is_delayed:
-                self._get_result_object()
+    @override
+    def result(self, timeout: Optional[float] = None) -> _T:
+        with self._condition:
+            self._wait_result_object(timeout)
 
             return super().result()
 
+    @override
     def exception(self, timeout: Optional[float] = None) -> Optional[BaseException]:
-        with self._condition:  # type: ignore[attr-defined]
-            self._wait_result_ready(timeout)
-
-            # if it's delayed future, get the result when future.exception() gets called
-            if self._is_delayed:
-                self._get_result_object()
+        with self._condition:
+            self._wait_result_object(timeout)
 
             return super().exception()
 
+    @override
     def cancel(self, timeout: Optional[float] = None) -> bool:
-        with self._condition:  # type: ignore[attr-defined]
+        with self._condition:
             if self.cancelled():
                 return True
 
@@ -199,12 +192,7 @@ class ScalerFuture(concurrent.futures.Future):
             if not self._cancel_requested:
                 # Send cancellation request to the server
                 cancel_flags = TaskCancel.TaskCancelFlags(force=True)
-
-                if self._group_task_id is not None:
-                    self._connector_agent.send(TaskCancel(taskId=self._group_task_id, flags=cancel_flags))
-                else:
-                    self._connector_agent.send(TaskCancel(taskId=self._task_id, flags=cancel_flags))
-
+                self._connector_agent.send(TaskCancel(taskId=self.canceled_task_id, flags=cancel_flags))
                 self._cancel_requested = True
 
             # Wait for the answer from the server, can either be a cancel confirmation, or the results if the task
@@ -213,7 +201,7 @@ class ScalerFuture(concurrent.futures.Future):
 
         return self.cancelled()
 
-    def __await__(self):
+    def __await__(self) -> Generator[Any, None, _T]:
         """Allow ``await scaler_future`` from any asyncio context.
 
         ``ScalerFuture`` is a :class:`concurrent.futures.Future` subclass, so
@@ -230,97 +218,145 @@ class ScalerFuture(concurrent.futures.Future):
         """
         return asyncio.wrap_future(self).__await__()
 
-    def add_done_callback(self, fn: Callable[["ScalerFuture"], Any]) -> None:
+    @override
+    def add_done_callback(self, fn: Callable[["ScalerFuture[_T]"], Any]) -> None:
         with self._condition:
             if self.done():
-                self._get_result_object()
-            else:
-                self._done_callbacks.append(fn)  # type: ignore[attr-defined]
-                return
+                self._start_result_object_fetch()
 
-        try:
-            fn(self)
-        except Exception:
-            concurrent.futures._base.LOGGER.exception(f"exception calling callback for {self!r}")
-            raise
+        super().add_done_callback(fn)  # type: ignore[arg-type]
 
-    def _on_waiters_updated(self, waiters: EventList):
-        with self._condition:  # type: ignore[attr-defined]
-            # if it's delayed future, get the result when waiter gets added
-            if self._is_delayed and len(self._waiters) > 0:
-                self._get_result_object()
+    def _invoke_callbacks(self) -> None:
+        if self._done_callbacks:  # type: ignore[attr-defined]
+            self._bridge.run_callbacks(super()._invoke_callbacks)  # type: ignore[misc]
+
+    def _on_waiters_updated(self, waiters: EventList[concurrent.futures._base._Waiter]) -> None:
+        with self._condition:
+            if len(self._waiters) > 0:
+                self._start_result_object_fetch()
 
     def _has_result_listeners(self) -> bool:
         return len(self._done_callbacks) > 0 or len(self._waiters) > 0  # type: ignore[attr-defined]
 
-    def _get_result_object(self):
-        with self._condition:  # type: ignore[attr-defined]
-            if self._result_object_id is None or self.cancelled() or self._result_received:
+    def _start_result_object_fetch(self) -> None:
+        """
+        Starts the fetching of the future's result object, at most once.
+
+        As it never blocks, this can be called from the client agent's event loop.
+        """
+
+        with self._condition:
+            if self._result_object_id is None or super().done():
                 return
 
-            object_bytes = bytes(self._connector_storage.get_object(self._result_object_id))
+            if self._result_object_future is not None:
+                return  # the object is already being fetched
 
-            if self._is_simple_task():
-                # immediately delete non graph result objects
-                # TODO: graph task results could also be deleted if these are not required by another task of the graph.
-                self._connector_storage.delete_object(self._result_object_id)
+            assert self._task_result_type is not None
 
-            if self._task_state == TaskState.success:
-                self.set_result(self._serializer.deserialize(object_bytes))
-            elif self._task_state == TaskState.failed:
-                self.set_exception(deserialize_failure(object_bytes))
+            match self._task_result_type:
+                case TaskResultType.success:
+                    is_exception = False
+                case TaskResultType.failed | TaskResultType.failedWorkerDied:
+                    is_exception = True
+                case _:
+                    assert_never(self._task_result_type)
+
+            # TODO: graph task results could also be deleted if these are not required by another task of the graph.
+            delete_after_fetch = self._is_simple_task()
+
+            self._result_object_future = self._object_buffer.fetch_object(
+                self._result_object_id, is_exception=is_exception, delete_after_fetch=delete_after_fetch
+            )
+
+        self._result_object_future.add_done_callback(lambda _: self.__on_result_object_fetched(is_exception))
+
+    def __on_result_object_fetched(self, is_exception: bool) -> None:
+        assert self._result_object_future is not None and self._result_object_future.done()
+
+        try:
+            result_object = self._result_object_future.result()
+        except Exception as exception:
+            # The result object could not be fetched, e.g. the object storage server is unreachable.
+            result_object = exception
+            is_exception = True
+
+        try:
+            if is_exception:
+                self.set_exception(result_object)
             else:
-                raise ValueError(f"unexpected task status: {self._task_state}")
+                self.set_result(cast(_T, result_object))
+        except concurrent.futures.InvalidStateError:
+            # The future got canceled while its result object was being fetched, e.g. by `Client.disconnect()`.
+            pass
 
-    def _wait_result_ready(self, timeout: Optional[float] = None):
+    def _wait_result_object(self, timeout: Optional[float] = None) -> None:
+        """
+        Blocks until the future's result object is fetched, starting its fetching if it did not start yet.
+
+        While waiting, this releases the future's condition lock, letting the fetching's callback set the future's
+        result.
+
+        Raises a `TimeoutError` if it blocks more than `timeout` seconds, unless the future is done already: callers
+        expect no `TimeoutError` from a done future.
+        """
+
+        assert self._condition._is_owned()  # type: ignore[attr-defined]
+
+        deadline = None if timeout is None or self.done() else time.monotonic() + timeout
+
+        self._wait_result_ready(timeout)
+
+        # if it's a delayed future, the result object gets fetched when result() or exception() gets called
+        self._start_result_object_fetch()
+
+        while not super().done():
+            if deadline is None:
+                remaining_seconds = None
+            else:
+                remaining_seconds = deadline - time.monotonic()
+                if remaining_seconds <= 0:
+                    raise TimeoutError
+
+            if sys.platform == "emscripten":
+                # The client agent runs on this very thread under Pyodide, so `Condition.wait()` would block the only
+                # thread that can complete the fetch. Suspend on the fetch's future instead, releasing the condition so
+                # that the fetch's callback can set this future's result.
+                #
+                # The fetch always started by now: the future is done, has a result object, and did not receive it yet.
+                assert self._result_object_future is not None
+                self.__jspi_wait_future_settled(self._result_object_future, remaining_seconds)
+                continue
+
+            self._condition.wait(remaining_seconds)
+
+    def _wait_result_ready(self, timeout: Optional[float] = None) -> None:
         """
         Blocks until the future is done (either successfully, or on failure/cancellation).
 
         Raises a `TimeoutError` if it blocks more than `timeout` seconds.
         """
+
+        assert self._condition._is_owned()  # type: ignore[attr-defined]
+
         if self.done():
             return
 
         if sys.platform == "emscripten":
-            # On Pyodide the agent task runs on the same single-threaded
-            # asyncio loop as this caller. ``threading.Condition.wait`` blocks
-            # the only thread, so the agent never gets a chance to run and
-            # signal completion -> deadlock. Instead, suspend the wasm stack
-            # via JSPI while the asyncio loop continues to drive the agent.
-            from pyodide.ffi import run_sync  # type: ignore[import-not-found]
+            # The client agent runs on this very thread under Pyodide, so `Condition.wait()` would block the only
+            # thread that can mark this future as done. Suspend on this future instead, releasing the condition so that
+            # the agent can acquire it in `set_result_ready()`.
+            self.__jspi_wait_future_settled(self, timeout)
 
-            async def _await_done() -> None:
-                fut: asyncio.Future = asyncio.wrap_future(self)
-                if timeout is None:
-                    await fut
-                else:
-                    await asyncio.wait_for(fut, timeout)
+            if not self.done():
+                raise TimeoutError
 
-            # ``self._condition`` is held by the caller; release it while we
-            # suspend so the agent (running on the same loop) can acquire it
-            # in ``set_result_ready`` to mark the future done.
-            self._condition.release()  # type: ignore[attr-defined]
-            try:
-                try:
-                    run_sync(_await_done())
-                except asyncio.TimeoutError as exc:
-                    raise concurrent.futures.TimeoutError() from exc
-                except (asyncio.CancelledError, concurrent.futures.CancelledError):
-                    # ``asyncio.wrap_future`` raises ``CancelledError`` once
-                    # the underlying ``ScalerFuture`` transitions to
-                    # cancelled. The native ``Condition.wait`` path also
-                    # returns silently in that case (it is just woken up by
-                    # ``notify_all``), so callers like ``cancel()`` only
-                    # care that the future has settled.
-                    pass
-            finally:
-                self._condition.acquire()  # type: ignore[attr-defined]
             return
 
         if not self._condition.wait(timeout):
-            raise concurrent.futures.TimeoutError()
+            raise TimeoutError
 
-    def _is_simple_task(self):
+    def _is_simple_task(self) -> bool:
         return self._group_task_id is None and self._task_id is not None
 
     def __task_type(self) -> str:
@@ -331,3 +367,29 @@ class ScalerFuture(concurrent.futures.Future):
             return "GraphUmbrellaTask"
         else:
             return "GraphSubTask"
+
+    def __jspi_wait_future_settled(self, future: concurrent.futures.Future[Any], timeout: Optional[float]) -> None:
+        """
+        Suspends the WebAssembly stack until `future` settles, or until `timeout` seconds elapsed.
+
+        On Pyodide, the client agent runs on this thread's asyncio event loop, so `threading.Condition.wait()` would
+        block the only thread able to settle `future`. `jspi_wait()` suspends the WebAssembly stack instead, letting
+        the event loop keep driving the agent.
+
+        Like `Condition.wait()`, this neither raises on timeout nor propagates `future`'s outcome (including its
+        cancellation): callers re-check their own predicate and deadline. It also never cancels `future`, as that
+        would abort what the future stands for, e.g. an in-flight object download.
+        """
+
+        assert self._condition._is_owned()  # type: ignore[attr-defined]
+
+        from scaler.client.agent.bridge import jspi_wait
+
+        # The condition is held by the caller; release it while suspended so that the agent (running on the same event
+        # loop) can acquire it. `_release_save()` drops the whole recursion count of the underlying re-entrant lock, as
+        # `Condition.wait()` does.
+        saved_state = self._condition._release_save()  # type: ignore[attr-defined]
+        try:
+            jspi_wait([future], timeout=timeout)
+        finally:
+            self._condition._acquire_restore(saved_state)  # type: ignore[attr-defined]

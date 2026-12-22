@@ -12,11 +12,13 @@ struct Task {
     metadata @2 :Data;
     funcObjectId @3 :Data;
     functionArgs @4 :List(Argument);
-    capabilities @5 :List(CommonType.TaskCapability);
+    capabilities @5 :List(Text);
 
     struct Argument {
         type @0 :ArgumentType;
         data @1 :Data;
+        keyword @2 :Text;   # the parameter that takes this argument, empty for a positional argument
+        shared @3 :Bool;    # the tasks of a processor get the same object, otherwise each gets its own copy
 
         enum ArgumentType {
             task @0;
@@ -66,7 +68,8 @@ struct GraphTask {
 
 struct ClientHeartbeat {
     resource @0 :Status.Resource;
-    latencyUS @1 :UInt32;
+    latencyMicroseconds @1 :UInt32;
+    hostname @2 :Text;   # machine the client runs on, so the UI can say where a task came from
 }
 
 struct ClientHeartbeatEcho {
@@ -78,12 +81,16 @@ struct WorkerHeartbeat {
     rssFree @1 :UInt64;
     queueSize @2 :UInt32;
     queuedTasks @3 :UInt32;
-    latencyUS @4 :UInt32;
+    latencyMicroseconds @4 :UInt32;
     taskLock @5 :Bool;
     processors @6 :List(Status.ProcessorStatus);
-    capabilities @7 :List(CommonType.TaskCapability);
+    capabilities @7 :List(Text);
     workerManagerID @8 :Data;
     memLimit @9 :UInt64;  # memory limit in bytes the worker runs under (cgroup if set, else system total); 0 if unknown
+    hostname @10 :Text;   # machine this worker runs on, so the monitor can group workers by host
+    netSentBytes @11 :UInt64;  # host-wide counters, identical for workers sharing a host; the monitor
+    netRecvBytes @12 :UInt64;  # reads them once per hostname rather than summing them
+    state @13 :CommonType.WorkerState;  # active or draining; draining is never cleared
 }
 
 struct WorkerHeartbeatEcho {
@@ -91,9 +98,12 @@ struct WorkerHeartbeatEcho {
 }
 
 struct WorkerManagerHeartbeat {
-    maxTaskConcurrency @0 :UInt32;
-    capabilities @1 :List(CommonType.TaskCapability);
+    maxTaskConcurrency @0 :Int32;      # -1 for no limit
+    capabilities @1 :List(Text);
     workerManagerID @2 :Data;
+    activeTaskConcurrency @3 :UInt32;  # task slots of the units that serve
+    assignedTasks @4 :UInt32;          # queued and running tasks across the fleet
+    units @5 :Status.UnitCounts;
 }
 
 struct WorkerManagerHeartbeatEcho {
@@ -102,7 +112,7 @@ struct WorkerManagerHeartbeatEcho {
 struct WorkerManagerCommand {
     struct DesiredTaskConcurrencyRequest {
         taskConcurrency @0 :UInt32;
-        capabilities @1 :List(CommonType.TaskCapability);
+        capabilities @1 :List(Text);
     }
 
     setDesiredTaskConcurrencyRequests @0 :List(DesiredTaskConcurrencyRequest);
@@ -120,12 +130,31 @@ struct ObjectInstruction {
     }
 }
 
-struct DisconnectRequest {
-    worker @0 :Data;
+# Carries no payload: the worker it refers to is the sender, which the binder already identifies.
+struct WorkerDisconnectNotification {
 }
 
-struct DisconnectResponse {
-    worker @0 :Data;
+# Parent -> unit (owner -> scheduler, scheduler -> worker manager, worker manager -> worker or child manager): finish
+# the running tasks, take no new one, then exit.
+struct UnitShutdown {
+}
+
+# Unit -> its worker manager, on every heartbeat interval until answered: admit me. A worker dials the scheduler only
+# once admitted. The manager answers UnitAdmit, UnitShutdown to refuse, or nothing while the unit's create is in flight.
+struct UnitHello {
+}
+
+# Worker manager -> unit: serve. Answers UnitHello.
+struct UnitAdmit {
+}
+
+# Child manager -> its parent manager, on SIGTERM: the child drains its fleet on its own, and the parent replaces it.
+# Sent again with every heartbeat, until WorkerManagerDisconnectNotification once the fleet is gone.
+struct UnitDraining {
+}
+
+# Child manager -> scheduler or parent manager: the fleet is gone and the child is about to exit.
+struct WorkerManagerDisconnectNotification {
 }
 
 struct ClientDisconnect {
@@ -145,6 +174,17 @@ struct StateClient {
 }
 
 struct StateObject {
+    objects @0 :List(ObjectDetail);
+    totalObjects @1 :UInt32;   # objects the scheduler tracks, of which `objects` is the largest few
+
+    struct ObjectDetail {
+        objectId @0 :Data;
+        name @1 :Data;
+        objectType @2 :CommonType.ObjectMetadata.ObjectContentType;
+        size @3 :UInt64;
+        creator @4 :Data;      # client that created it
+        taskCount @5 :UInt32;  # live tasks naming it as their function or an argument
+    }
 }
 
 struct StateBalanceAdvice {
@@ -166,7 +206,7 @@ struct StateScheduler {
 struct StateWorker {
     workerId @0 :Data;
     state@1 :CommonType.WorkerState;
-    capabilities @2 :List(CommonType.TaskCapability);
+    capabilities @2 :List(Text);
 }
 
 struct StateTask {
@@ -174,8 +214,11 @@ struct StateTask {
     functionName @1 :Data;
     state @2 :CommonType.TaskState;
     worker @3 :Data;
-    capabilities @4 :List(CommonType.TaskCapability);
+    capabilities @4 :List(Text);
     metadata @5 :Data;
+    objectBytes @6 :UInt64;  # payload bytes this task's arguments move, so a heavy task is visible
+    client @7 :Data;         # client that submitted the task
+    event @8 :Text;          # state machine event that moved the task into this state, empty for the state it starts in
 }
 
 struct StateGraphTask {
@@ -191,6 +234,9 @@ struct StateGraphTask {
 }
 
 struct ProcessorInitialized {
+}
+
+struct ProcessorStop {
 }
 
 struct InformationRequest {
@@ -219,27 +265,35 @@ struct Message {
         workerHeartbeat @9 :WorkerHeartbeat;
         workerHeartbeatEcho @10 :WorkerHeartbeatEcho;
 
-        disconnectRequest @11 :DisconnectRequest;
-        disconnectResponse @12 :DisconnectResponse;
+        stateClient @11 :StateClient;
+        stateObject @12 :StateObject;
+        stateBalanceAdvice @13 :StateBalanceAdvice;
+        stateScheduler @14 :StateScheduler;
+        stateWorker @15 :StateWorker;
+        stateTask @16 :StateTask;
+        stateGraphTask @17 :StateGraphTask;
 
-        stateClient @13 :StateClient;
-        stateObject @14 :StateObject;
-        stateBalanceAdvice @15 :StateBalanceAdvice;
-        stateScheduler @16 :StateScheduler;
-        stateWorker @17 :StateWorker;
-        stateTask @18 :StateTask;
-        stateGraphTask @19 :StateGraphTask;
+        clientDisconnect @18 :ClientDisconnect;
+        clientShutdownResponse @19 :ClientShutdownResponse;
 
-        clientDisconnect @20 :ClientDisconnect;
-        clientShutdownResponse @21 :ClientShutdownResponse;
+        processorInitialized @20 :ProcessorInitialized;
 
-        processorInitialized @22 :ProcessorInitialized;
+        informationRequest @21 :InformationRequest;
+        informationResponse @22 :InformationResponse;
 
-        informationRequest @23 :InformationRequest;
-        informationResponse @24 :InformationResponse;
+        workerManagerHeartbeat @23 :WorkerManagerHeartbeat;
+        workerManagerHeartbeatEcho @24 :WorkerManagerHeartbeatEcho;
+        workerManagerCommand @25 :WorkerManagerCommand;
 
-        workerManagerHeartbeat @25 :WorkerManagerHeartbeat;
-        workerManagerHeartbeatEcho @26 :WorkerManagerHeartbeatEcho;
-        workerManagerCommand @27 :WorkerManagerCommand;
+        workerDisconnectNotification @26 :WorkerDisconnectNotification;
+
+        unitShutdown @27 :UnitShutdown;
+        workerManagerDisconnectNotification @28 :WorkerManagerDisconnectNotification;
+
+        processorStop @29 :ProcessorStop;
+
+        unitHello @30 :UnitHello;
+        unitAdmit @31 :UnitAdmit;
+        unitDraining @32 :UnitDraining;
     }
 }

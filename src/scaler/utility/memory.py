@@ -30,8 +30,8 @@ def get_process_memory(process: psutil.Process) -> int:
     try:
         memory = process.memory_full_info()
     except (psutil.AccessDenied, PermissionError):
-        return int(process.memory_info().rss)
-    return int(getattr(memory, "pss", memory.rss))
+        return process.memory_info().rss
+    return getattr(memory, "pss", memory.rss)
 
 
 def _read_cgroup_int(path: str) -> Optional[int]:

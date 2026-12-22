@@ -10,7 +10,7 @@ from scaler.protocol.capnp import Message, StateTask, TaskState
 
 
 class TestCapnp(unittest.TestCase):
-    def test_struct_from_bytes_reads_from_original_buffer(self):
+    def test_struct_from_bytes_reads_from_original_buffer(self) -> None:
         # Prove zero-copy: deserialize from a bytearray, mutate the buffer
         # before accessing any field, then verify the field reflects the mutation.
         inactive_bytes = StateTask(state=TaskState.inactive, taskId=b"t", functionName=b"f", worker=b"w").to_bytes()
@@ -22,7 +22,7 @@ class TestCapnp(unittest.TestCase):
         buf[:] = success_bytes
         self.assertEqual(st.state, TaskState.success)
 
-    def test_lazy_struct_keeps_buffer_alive(self):
+    def test_lazy_struct_keeps_buffer_alive(self) -> None:
         # The lazy struct stores a memoryview of the source buffer as
         # _capnp_source, keeping the underlying bytes alive even after the
         # caller's reference is dropped.  Field access must still succeed.
@@ -32,7 +32,7 @@ class TestCapnp(unittest.TestCase):
         gc.collect()
         self.assertEqual(st.state, TaskState.success)
 
-    def test_lazy_union_to_bytes_round_trips(self):
+    def test_lazy_union_to_bytes_round_trips(self) -> None:
         # to_bytes() on a lazily-deserialized union (capnp_union_to_bytes path)
         # must produce a valid, re-deserializable payload identical to the
         # original wire bytes.
@@ -46,7 +46,7 @@ class TestCapnp(unittest.TestCase):
         self.assertEqual(result.functionName, original.functionName)
         self.assertEqual(result.worker, original.worker)
 
-    def test_union_which_is_lazy(self):
+    def test_union_which_is_lazy(self) -> None:
         # _variant_name must not be pre-set on the shell at from_bytes time.
         # which() resolves from the live buffer on first call, consistent with
         # how field values work.
@@ -56,7 +56,7 @@ class TestCapnp(unittest.TestCase):
         self.assertEqual(msg.which(), "stateTask")
         self.assertTrue(hasattr(msg, "_variant_name"))
 
-    def test_inactive_union_field_raises_attribute_error(self):
+    def test_inactive_union_field_raises_attribute_error(self) -> None:
         # Accessing a union field that is not the active variant must raise
         # AttributeError.  This exercises the load_struct_field inner check
         # that replaced the redundant outer check in capnp_union_get_attr.
@@ -66,7 +66,7 @@ class TestCapnp(unittest.TestCase):
         with self.assertRaises(AttributeError):
             _ = msg.task
 
-    def test_from_bytes_length_not_multiple_of_eight_raises(self):
+    def test_from_bytes_length_not_multiple_of_eight_raises(self) -> None:
         # A buffer whose length is not a multiple of 8 is not a valid Cap'n Proto
         # flat array; from_bytes must raise ValueError before touching the data.
         valid = StateTask(state=TaskState.success, taskId=b"t", functionName=b"f", worker=b"w").to_bytes()
@@ -74,7 +74,7 @@ class TestCapnp(unittest.TestCase):
         with self.assertRaises(ValueError):
             StateTask.from_bytes(valid[:-1])
 
-    def test_nested_lazy_path_traversal(self):
+    def test_nested_lazy_path_traversal(self) -> None:
         # Accessing a field on a nested lazy struct exercises two-level path
         # replay: Message shell (path=()), stateTask shell (path=("stateTask",)),
         # then field read navigates the full path from the root each time.
@@ -83,7 +83,7 @@ class TestCapnp(unittest.TestCase):
         self.assertEqual(msg.stateTask.taskId, b"task")
         self.assertEqual(msg.stateTask.functionName, b"func")
 
-    def test_union_init_does_not_leak_variant_name(self):
+    def test_union_init_does_not_leak_variant_name(self) -> None:
         # Constructing a union struct stamps _variant_name on the instance. The
         # string returned by PyUnicode_FromString must be handed to SetAttrString
         # without an extra reference: SetAttrString increfs (it does not steal), so
@@ -95,7 +95,7 @@ class TestCapnp(unittest.TestCase):
         # _variant_name is an internal runtime attribute (not in the type stub).
         self.assertEqual(sys.getrefcount(getattr(msg, "_variant_name")), 2)
 
-    def test_getattribute(self):
+    def test_getattribute(self) -> None:
         task = StateTask(state=TaskState.success, taskId=b"task", functionName=b"func", worker=b"w")
         self.assertTrue(callable(task.__getattribute__("to_bytes")))
         with self.assertRaises(AttributeError):

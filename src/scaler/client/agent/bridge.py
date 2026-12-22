@@ -2,93 +2,55 @@
 ``ClientAgent`` so that different execution environments can share the same
 ``Client`` code.
 
-On native CPython, the ``Client`` runs in the user's thread and the
-``ClientAgent`` runs its asyncio loop in a background thread. The two
-communicate over an "internal" IPC socket pair (``ipc://`` or ``tcp://`` on
-Windows) so the ``Client`` can submit tasks synchronously while the agent
-handles network I/O and manager state on its own loop.
+Both always live in the same process, and exchange their messages in memory.
 
-Browser / Pyodide environments cannot start threads and cannot create IPC
-sockets, but they can run the same ``ClientAgent`` logic directly on the single
-available asyncio loop (via JSPI's ``pyodide.ffi.run_sync`` to keep the
-``Client``'s sync API). This module defines the interface both paths must
-satisfy, and implements both the native (``IPCAgentBridge``) and browser
-(``InProcessAgentBridge``) paths.
+On native CPython, the ``Client`` runs in the user's thread and the
+``ClientAgent`` runs its asyncio loop in a background thread, so the ``Client``
+can submit tasks synchronously while the agent handles network I/O and manager
+state on its own loop.
+
+Browser / Pyodide environments cannot start threads, but they can run the same
+``ClientAgent`` logic directly on the single available asyncio loop (via JSPI's
+``pyodide.ffi.run_sync`` to keep the ``Client``'s sync API). This module defines
+the interface both paths must satisfy, and implements both the native
+(``ThreadAgentBridge``) and browser (``InProcessAgentBridge``) paths.
 """
 
-from __future__ import annotations
-
-import abc
 import asyncio
 import concurrent.futures
+import functools
+import queue
 import struct
 import sys
 import threading
 import time
-import uuid
-from typing import Any, Awaitable, Callable, Iterable, Iterator, Optional
+from typing import Any, Awaitable, Callable, Coroutine, Iterable, Iterator, Optional, TypeVar, Union
 
+from typing_extensions import override
+
+from scaler.client.agent.agent_future import AgentFuture
 from scaler.client.agent.client_agent import ClientAgent
 from scaler.client.agent.future_manager import ClientFutureManager
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.serializer.mixins import Serializer
 from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.io.mixins import AsyncConnector, ConnectorRemoteType, NetworkBackend, SyncConnector
+from scaler.io.mixins import (
+    AsyncConnector,
+    AsyncObjectStorageConnector,
+    ConnectorRemoteType,
+    NetworkBackend,
+    SyncConnector,
+)
 from scaler.io.utility import serialize as _capnp_serialize
 from scaler.protocol.capnp import BaseMessage, ClientHeartbeat, Resource
 from scaler.utility.identifiers import ClientID
 
-
-class ClientAgentBridge(abc.ABC):
-    """Bridges a synchronous ``Client`` to an asynchronous ``ClientAgent``.
-
-    Implementations encapsulate the lifecycle of the agent (start/stop/wait)
-    and expose a ``SyncConnector``-compatible handle that delivers messages
-    from the ``Client`` to the agent's receive handler.
-    """
-
-    @abc.abstractmethod
-    def start(self) -> None:
-        """Start the agent. Must be called exactly once, before any other method."""
-
-    @abc.abstractmethod
-    def get_object_storage_address(self) -> AddressConfig:
-        """Block until the object storage address is known and return it.
-
-        Called once after ``start()`` to resolve the address the client will
-        use for direct object-storage reads/writes.
-        """
-
-    @property
-    @abc.abstractmethod
-    def connector(self) -> SyncConnector:
-        """Return the ``SyncConnector`` the ``Client`` uses to talk to the agent.
-
-        Only valid after ``start()`` and ``get_object_storage_address()`` have
-        returned.
-        """
-
-    @abc.abstractmethod
-    def is_alive(self) -> bool:
-        """Return True if the agent is still running."""
-
-    @abc.abstractmethod
-    def join(self) -> None:
-        """Wait for the agent to fully stop. Safe to call multiple times."""
+T = TypeVar("T")
 
 
-class IPCAgentBridge(ClientAgentBridge):
-    """Native-CPython bridge that runs the ``ClientAgent`` on a background thread.
-
-    Creates a dedicated "internal" connector address, instantiates the agent
-    with that address on the bind side, and exposes a ``SyncConnector`` on the
-    connect side so the ``Client`` can ``send()``/``receive()`` synchronously
-    from the user's thread while the agent's loop runs concurrently.
-
-    This is the historical behavior of ``Client.__initialize__``; the class
-    only wraps it behind a common interface so the browser path can supply a
-    drop-in replacement.
-    """
+class ThreadAgentBridge(ClientAgentBridge):
+    """Native-CPython bridge that runs the ``ClientAgent`` on a background thread."""
 
     def __init__(
         self,
@@ -97,54 +59,47 @@ class IPCAgentBridge(ClientAgentBridge):
         scheduler_address: AddressConfig,
         network_backend: NetworkBackend,
         future_manager: ClientFutureManager,
-        stop_event: threading.Event,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
-        self._identity = identity
-        self._backend = network_backend
-        self._security_config = security_config
+        self._future_manager = future_manager
 
-        self._client_agent_address = self._backend.create_internal_address(
-            f"scaler_client_{uuid.uuid4().hex}", same_process=True
-        )
+        client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
+        agent_to_client: queue.SimpleQueue[Optional[BaseMessage]] = queue.SimpleQueue()
 
         self._agent = ClientAgent(
             identity=identity,
-            client_agent_address=self._client_agent_address,
             scheduler_address=scheduler_address,
             network_backend=network_backend,
             future_manager=future_manager,
-            stop_event=stop_event,
             timeout_seconds=timeout_seconds,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             serializer=serializer,
+            internal_connector_factory=functools.partial(
+                _InProcessAsyncConnector, incoming=client_to_agent, outgoing=agent_to_client
+            ),
             object_storage_address=object_storage_address,
             security_config=security_config,
         )
 
-        self._connector: Optional[SyncConnector] = None
+        self._connector = _ThreadSyncConnector(
+            identity=identity, agent=self._agent, incoming=client_to_agent, outgoing=agent_to_client
+        )
+
+        # One thread, which starts with the first callback: a client's callbacks run one after the other.
+        self._callback_thread_id: Optional[int] = None
+        self._callback_executor = concurrent.futures.ThreadPoolExecutor(
+            1, thread_name_prefix="client-callbacks", initializer=self.__note_callback_thread
+        )
 
     def start(self) -> None:
         self._agent.start()
 
-    def get_object_storage_address(self) -> AddressConfig:
-        return self._agent.get_object_storage_address()
-
     @property
     def connector(self) -> SyncConnector:
-        if self._connector is None:
-            # Lazily create the sync connector so we don't pay the cost until the
-            # agent has reported that the object-storage address is ready (which
-            # matches the ordering in the pre-refactor Client.__initialize__).
-            self._connector = self._backend.create_sync_connector(
-                identity=self._identity,
-                connector_remote_type=ConnectorRemoteType.Connector,
-                address=self._client_agent_address,
-            )
         return self._connector
 
     def is_alive(self) -> bool:
@@ -152,21 +107,38 @@ class IPCAgentBridge(ClientAgentBridge):
 
     def join(self) -> None:
         self._agent.join()
+        # a callback that disconnects the client cannot wait for its own thread
+        self._callback_executor.shutdown(wait=threading.get_ident() != self._callback_thread_id)
+
+    def run_callbacks(self, callbacks: Callable[[], None]) -> None:
+        try:
+            self._callback_executor.submit(callbacks)
+        except RuntimeError:  # no thread can start while the interpreter exits
+            callbacks()
+
+    def __note_callback_thread(self) -> None:
+        self._callback_thread_id = threading.get_ident()
+
+    def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
+        future = AgentFuture(coroutine)
+        self._future_manager.add_agent_future(future, self._agent.get_event_loop())
+        return future
+
+    async def object_storage_connector(self) -> AsyncObjectStorageConnector:
+        return await self._agent.get_object_storage_connector()
 
 
 # ---------------------------------------------------------------------------
 # In-process / browser bridge.
 #
-# Implements the same ``ClientAgentBridge`` interface without using threads or
-# real IPC sockets. The ``ClientAgent`` coroutine runs on the user's asyncio
-# loop (the only loop available under Pyodide) and the two connectors linking
-# the agent to the client are in-memory queues.
+# Implements the same ``ClientAgentBridge`` interface without using threads. The
+# ``ClientAgent`` coroutine runs on the user's asyncio loop, the only loop
+# available under Pyodide.
 #
 # The sync half of the connector pair blocks via ``pyodide.ffi.run_sync``
 # (JSPI), which suspends the current WebAssembly stack while the asyncio loop
 # continues to drive the coroutine. JSPI is required; see ``Client`` for the
-# preflight check. The queues exchange ``BaseMessage`` objects directly -- no
-# serialization round-trip is performed between client and agent.
+# preflight check.
 
 
 def _run_sync(coro: Awaitable[Any]) -> Any:
@@ -176,7 +148,7 @@ def _run_sync(coro: Awaitable[Any]) -> Any:
     time so this module is safely importable in any Python environment for
     unit-testing.
     """
-    from pyodide.ffi import run_sync  # type: ignore[import-not-found]
+    from pyodide.ffi import run_sync
 
     return run_sync(coro)
 
@@ -193,9 +165,9 @@ def _run_sync(coro: Awaitable[Any]) -> Any:
 # A previous attempt drove the heartbeat from ``sys.setprofile``. That works
 # for pure-Python heavy code (e.g. cloudpickle has many call/return events),
 # but breaks down when the wasm stack is JSPI-suspended inside a single
-# ``run_sync`` call (e.g. the Client's initial scheduler handshake waiting
-# on ``get_object_storage_address``): the user's Python stack has no frames
-# executing while suspended, so the profile callback never fires.
+# ``run_sync`` call (e.g. the Client's initial scheduler handshake):
+# the user's Python stack has no frames executing while suspended, so the
+# profile callback never fires.
 #
 # This implementation uses a JavaScript ``setInterval`` instead. The timer
 # fires from the browser's event loop, which runs even while wasm is
@@ -221,7 +193,7 @@ _YMQ_HEADER_FORMAT: str = "<Q"
 # ``client_timeout_seconds`` so a few missed ticks don't trip eviction.
 _HEARTBEAT_INTERVAL_MS: int = 5000
 
-_js_heartbeat_state: dict = {
+_js_heartbeat_state: dict[str, Any] = {
     # JS ``setInterval`` handle, returned by the install factory.
     "timer_id": None,
     # The ``ConnectorSocket`` instance the timer is attached to. Held so
@@ -248,7 +220,7 @@ _js_heartbeat_state: dict = {
 
 
 def _build_framed_heartbeat() -> bytes:
-    payload = _capnp_serialize(ClientHeartbeat(resource=Resource(cpu=0, rss=0), latencyUS=0))
+    payload = _capnp_serialize(ClientHeartbeat(resource=Resource(cpu=0, rss=0), latencyMicroseconds=0))
     return struct.pack(_YMQ_HEADER_FORMAT, len(payload)) + payload
 
 
@@ -267,8 +239,8 @@ def _install_js_heartbeat_timer(socket: Any) -> None:
     _uninstall_js_heartbeat_timer()
 
     try:
-        import js  # type: ignore[import-not-found]
-        from pyodide.code import run_js  # type: ignore[import-not-found]
+        import js
+        from pyodide.code import run_js
 
         framed = _build_framed_heartbeat()
         _js_heartbeat_state["framed_heartbeat_size"] = len(framed)
@@ -350,7 +322,7 @@ def _uninstall_js_heartbeat_timer() -> None:
     if timer_id is None:
         return
     try:
-        import js  # type: ignore[import-not-found]
+        import js
 
         js.clearInterval(timer_id)
     except BaseException as exc:
@@ -360,7 +332,7 @@ def _uninstall_js_heartbeat_timer() -> None:
     _js_heartbeat_state["js_state"] = None
 
 
-def heartbeat_diagnostic() -> dict:
+def heartbeat_diagnostic() -> dict[str, Any]:
     """Snapshot Python + JS heartbeat counters as a plain dict.
 
     Safe to call from any environment (returns just the Python state when
@@ -377,7 +349,7 @@ def heartbeat_diagnostic() -> dict:
     # Read every counter via attribute access. Any None or missing field
     # comes back as ``None`` rather than raising, so the snapshot is always
     # printable.
-    js_view: dict = {}
+    js_view: dict[str, Any] = {}
     for name in (
         "fire_count",
         "send_count",
@@ -405,7 +377,7 @@ def _setup_browser_websocket_heartbeat(agent: Any) -> None:
     Safe to call multiple times -- replaces the prior hook.
     """
     try:
-        from scaler.io.ymq._ymq_wasm import ConnectorSocket  # type: ignore[import-not-found]
+        from scaler.io.ymq._ymq_wasm import ConnectorSocket
     except ImportError:
         # Not running on emscripten; nothing to do.
         return
@@ -428,7 +400,7 @@ def _setup_browser_websocket_heartbeat(agent: Any) -> None:
             return
         _install_js_heartbeat_timer(socket)
 
-    ConnectorSocket._post_open_hook = staticmethod(post_open_hook)  # type: ignore[attr-defined]
+    ConnectorSocket._post_open_hook = staticmethod(post_open_hook)
 
     # If the socket is already open by the time we install (e.g. very fast
     # local loopback), fire the hook synchronously so we don't miss it.
@@ -442,9 +414,9 @@ def _teardown_browser_websocket_heartbeat() -> None:
     _uninstall_js_heartbeat_timer()
     _js_heartbeat_state["agent"] = None
     try:
-        from scaler.io.ymq._ymq_wasm import ConnectorSocket  # type: ignore[import-not-found]
+        from scaler.io.ymq._ymq_wasm import ConnectorSocket
 
-        ConnectorSocket._post_open_hook = None  # type: ignore[attr-defined]
+        ConnectorSocket._post_open_hook = None
     except ImportError:
         pass
 
@@ -511,15 +483,21 @@ def _uninstall_time_sleep_jspi_patch() -> None:
 # and is idempotent.
 
 _concurrent_futures_patched: bool = False
-_original_wait: Optional[Callable[..., concurrent.futures._base.DoneAndNotDoneFutures]] = None
-_original_as_completed: Optional[Callable[..., Iterator[concurrent.futures.Future]]] = None
+_original_wait: Optional[Callable[..., concurrent.futures._base.DoneAndNotDoneFutures[Any]]] = None
+_original_as_completed: Optional[Callable[..., Iterator[concurrent.futures.Future[Any]]]] = None
 
 
-def _jspi_wait(
-    fs: Iterable[concurrent.futures.Future],
+def _retrieve_exception(wrapper: asyncio.Future[Any]) -> None:
+    """The caller gets the exception from its own future: asyncio must not log that nobody retrieved it."""
+    if not wrapper.cancelled():
+        wrapper.exception()
+
+
+def jspi_wait(
+    fs: Iterable[concurrent.futures.Future[T]],
     timeout: Optional[float] = None,
     return_when: str = concurrent.futures.ALL_COMPLETED,
-) -> concurrent.futures._base.DoneAndNotDoneFutures:
+) -> concurrent.futures._base.DoneAndNotDoneFutures[T]:
     fs = list(fs)
     if not fs:
         return concurrent.futures._base.DoneAndNotDoneFutures(set(), set())
@@ -532,6 +510,9 @@ def _jspi_wait(
 
     async def _await() -> None:
         wrapped = [asyncio.wrap_future(f) for f in fs]
+        for wrapper in wrapped:
+            wrapper.add_done_callback(_retrieve_exception)
+
         # ``asyncio.wait`` registers callbacks on each wrapped future and
         # returns once ``return_when`` is satisfied (or ``timeout`` elapses).
         # We deliberately do NOT cancel the wrappers afterwards: cancelling
@@ -544,8 +525,8 @@ def _jspi_wait(
 
     _run_sync(_await())
 
-    done: set = set()
-    not_done: set = set()
+    done: set[concurrent.futures.Future[T]] = set()
+    not_done: set[concurrent.futures.Future[T]] = set()
     for f in fs:
         if f.done():
             done.add(f)
@@ -554,9 +535,9 @@ def _jspi_wait(
     return concurrent.futures._base.DoneAndNotDoneFutures(done, not_done)
 
 
-def _jspi_as_completed(
-    fs: Iterable[concurrent.futures.Future], timeout: Optional[float] = None
-) -> Iterator[concurrent.futures.Future]:
+def jspi_as_completed(
+    fs: Iterable[concurrent.futures.Future[T]], timeout: Optional[float] = None
+) -> Iterator[concurrent.futures.Future[T]]:
     fs = list(fs)
     pending = set(fs)
     # Yield any already-completed futures up front, mirroring stdlib semantics.
@@ -566,9 +547,9 @@ def _jspi_as_completed(
             yield f
 
     while pending:
-        result = _jspi_wait(pending, timeout=timeout, return_when=concurrent.futures.FIRST_COMPLETED)
+        result = jspi_wait(pending, timeout=timeout, return_when=concurrent.futures.FIRST_COMPLETED)
         if not result.done:
-            raise concurrent.futures.TimeoutError(f"{len(pending)} (of {len(fs)}) futures unfinished")
+            raise TimeoutError(f"{len(pending)} (of {len(fs)}) futures unfinished")
         for f in result.done:
             pending.discard(f)
             yield f
@@ -605,7 +586,7 @@ def _install_concurrent_futures_jspi_patch() -> None:
         return
     _original_wait = concurrent.futures.wait
     _original_as_completed = concurrent.futures.as_completed
-    _rebind_in_loaded_modules(_original_wait, _original_as_completed, _jspi_wait, _jspi_as_completed)
+    _rebind_in_loaded_modules(_original_wait, _original_as_completed, jspi_wait, jspi_as_completed)
     _concurrent_futures_patched = True
 
 
@@ -614,7 +595,7 @@ def _uninstall_concurrent_futures_jspi_patch() -> None:
     if not _concurrent_futures_patched:
         return
     if _original_wait is not None and _original_as_completed is not None:
-        _rebind_in_loaded_modules(_jspi_wait, _jspi_as_completed, _original_wait, _original_as_completed)
+        _rebind_in_loaded_modules(jspi_wait, jspi_as_completed, _original_wait, _original_as_completed)
     _original_wait = None
     _original_as_completed = None
     _concurrent_futures_patched = False
@@ -626,7 +607,10 @@ _IN_PROCESS_ADDRESS: AddressConfig = AddressConfig(SocketType.inproc, host="scal
 class _InProcessAsyncConnector(AsyncConnector):
     """The agent-side half of the in-process connector pair.
 
-    ``bind`` and ``connect`` are no-ops (there is no real socket to bind).
+    The queues carry ``BaseMessage`` objects directly.
+    The wire protocol between client and agent is internal, so its messages need not be serialized.
+
+    ``connect`` is a no-op: there is no socket.
     ``routine`` pulls one message from the client->agent queue and dispatches
     it to the agent's callback, mirroring the contract of the ymq-backed
     async connector.
@@ -636,8 +620,8 @@ class _InProcessAsyncConnector(AsyncConnector):
         self,
         identity: bytes,
         callback: Callable[[BaseMessage], Awaitable[None]],
-        incoming: "asyncio.Queue[Optional[BaseMessage]]",
-        outgoing: "asyncio.Queue[Optional[BaseMessage]]",
+        incoming: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: Union[asyncio.Queue[Optional[BaseMessage]], queue.SimpleQueue[Optional[BaseMessage]]],
     ) -> None:
         self._identity = identity
         self._callback = callback
@@ -645,9 +629,6 @@ class _InProcessAsyncConnector(AsyncConnector):
         self._outgoing = outgoing  # agent -> client
         self._address: Optional[AddressConfig] = None
         self._destroyed = False
-
-    async def bind(self, address: AddressConfig, security_config: Optional[SecurityConfig] = None) -> None:
-        self._address = address
 
     async def connect(
         self, address: AddressConfig, remote_type: ConnectorRemoteType, security_config: Optional[SecurityConfig] = None
@@ -679,7 +660,7 @@ class _InProcessAsyncConnector(AsyncConnector):
     async def send(self, message: BaseMessage, *, detached: bool) -> None:
         if self._destroyed:
             return
-        await self._outgoing.put(message)
+        self._outgoing.put_nowait(message)
 
     async def receive(self) -> Optional[BaseMessage]:
         if self._destroyed:
@@ -693,8 +674,44 @@ class _InProcessAsyncConnector(AsyncConnector):
         await self._callback(message)
 
 
+class _ThreadSyncConnector(SyncConnector):
+    """The client-side half of the in-process connector pair, for an agent that runs on its own thread."""
+
+    def __init__(
+        self,
+        identity: bytes,
+        agent: ClientAgent,
+        incoming: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: queue.SimpleQueue[Optional[BaseMessage]],
+    ) -> None:
+        self._identity = identity
+        self._agent = agent
+        self._incoming = incoming  # client -> agent (we write here)
+        self._outgoing = outgoing  # agent -> client (we read from here)
+
+    @property
+    def identity(self) -> bytes:
+        return self._identity
+
+    @property
+    def address(self) -> AddressConfig:
+        return _IN_PROCESS_ADDRESS
+
+    def send(self, message: BaseMessage) -> None:
+        try:
+            self._agent.get_event_loop().call_soon_threadsafe(self._incoming.put_nowait, message)
+        except RuntimeError:
+            pass  # the agent has ended and closed its loop, which completed every future
+
+    def receive(self) -> Optional[BaseMessage]:
+        return self._outgoing.get()
+
+    def destroy(self) -> None:
+        pass
+
+
 class _InProcessSyncConnector(SyncConnector):
-    """The client-side half of the in-process connector pair.
+    """The client-side half of the in-process connector pair, for an agent that runs on the client's event loop.
 
     Uses JSPI's ``run_sync`` to present a synchronous API backed by the same
     ``asyncio.Queue`` objects the agent reads from / writes to.
@@ -704,8 +721,8 @@ class _InProcessSyncConnector(SyncConnector):
         self,
         identity: bytes,
         address: AddressConfig,
-        incoming: "asyncio.Queue[Optional[BaseMessage]]",
-        outgoing: "asyncio.Queue[Optional[BaseMessage]]",
+        incoming: asyncio.Queue[Optional[BaseMessage]],
+        outgoing: asyncio.Queue[Optional[BaseMessage]],
     ) -> None:
         self._identity = identity
         self._address = address
@@ -741,6 +758,29 @@ class _InProcessSyncConnector(SyncConnector):
             pass
 
 
+class _InProcessFuture(AgentFuture[T]):
+    """A future for a coroutine that runs on the browser's single event loop.
+
+    The client and the agent share that event loop, so blocking on a regular future would prevent the agent from ever
+    completing it. ``result()`` instead suspends the WebAssembly stack with ``run_sync()``, which lets the event loop
+    keep driving the agent.
+    """
+
+    @override
+    def result(self, timeout: Optional[float] = None) -> T:
+        self.__wait(timeout)
+        return super().result(timeout=0)
+
+    @override
+    def exception(self, timeout: Optional[float] = None) -> Optional[BaseException]:
+        self.__wait(timeout)
+        return super().exception(timeout=0)
+
+    def __wait(self, timeout: Optional[float]) -> None:
+        if not self.done():
+            jspi_wait([self], timeout=timeout)
+
+
 class InProcessAgentBridge(ClientAgentBridge):
     """Browser / Pyodide bridge. Runs the ``ClientAgent`` coroutine on the
     current asyncio loop instead of on a background thread, and exchanges
@@ -758,7 +798,6 @@ class InProcessAgentBridge(ClientAgentBridge):
         scheduler_address: AddressConfig,
         network_backend: NetworkBackend,
         future_manager: ClientFutureManager,
-        stop_event: threading.Event,
         timeout_seconds: int,
         heartbeat_interval_seconds: int,
         serializer: Serializer,
@@ -766,42 +805,32 @@ class InProcessAgentBridge(ClientAgentBridge):
         security_config: Optional[SecurityConfig] = None,
     ) -> None:
         self._identity = identity
-        self._stop_event = stop_event
+        self._future_manager = future_manager
         self._security_config = security_config
 
-        # Queues carry BaseMessage objects directly; the wire protocol between
-        # Client and Agent is internal and need not be serialized.
-        self._client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
-        self._agent_to_client: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
+        client_to_agent: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
+        agent_to_client: asyncio.Queue[Optional[BaseMessage]] = asyncio.Queue()
 
         self._sync_connector = _InProcessSyncConnector(
-            identity=identity,
-            address=_IN_PROCESS_ADDRESS,
-            incoming=self._client_to_agent,
-            outgoing=self._agent_to_client,
+            identity=identity, address=_IN_PROCESS_ADDRESS, incoming=client_to_agent, outgoing=agent_to_client
         )
-
-        def _internal_factory(identity: bytes, callback: Callable[[BaseMessage], Awaitable[None]]) -> AsyncConnector:
-            return _InProcessAsyncConnector(
-                identity=identity, callback=callback, incoming=self._client_to_agent, outgoing=self._agent_to_client
-            )
 
         self._agent = ClientAgent(
             identity=identity,
-            client_agent_address=_IN_PROCESS_ADDRESS,
             scheduler_address=scheduler_address,
             network_backend=network_backend,
             future_manager=future_manager,
-            stop_event=stop_event,
             timeout_seconds=timeout_seconds,
             heartbeat_interval_seconds=heartbeat_interval_seconds,
             serializer=serializer,
+            internal_connector_factory=functools.partial(
+                _InProcessAsyncConnector, incoming=client_to_agent, outgoing=agent_to_client
+            ),
             object_storage_address=object_storage_address,
-            internal_connector_factory=_internal_factory,
             security_config=security_config,
         )
 
-        self._task: Optional[asyncio.Task] = None
+        self._task: Optional[asyncio.Task[None]] = None
         self._running = False
 
     def start(self) -> None:
@@ -823,29 +852,6 @@ class InProcessAgentBridge(ClientAgentBridge):
             _install_time_sleep_jspi_patch()
             _setup_browser_websocket_heartbeat(self._agent)
 
-    def get_object_storage_address(self) -> AddressConfig:
-        # ClientAgent resolves ``_object_storage_address`` early during its
-        # bring-up (immediately after receiving the scheduler's first message).
-        # Block the JSPI stack until that future is resolved; the asyncio loop
-        # continues to drive the agent coroutine in the background.
-        if self._agent._object_storage_address_override is not None:  # noqa: SLF001
-            return self._agent._object_storage_address_override  # noqa: SLF001
-
-        async def _wait() -> AddressConfig:
-            fut = self._agent._object_storage_address  # noqa: SLF001
-            # ``fut`` is a ``concurrent.futures.Future``. ``asyncio.wrap_future``
-            # adapts it to an awaitable on the current loop without any
-            # polling -- the agent task signals completion in the same loop, so
-            # awaiting the wrapped future yields back to asyncio exactly once
-            # and resumes when the future is set. A previous version used
-            # ``while not fut.done(): await asyncio.sleep(0.01)``, which under
-            # ``pyodide.ffi.run_sync`` (JSPI) created a long chain of nested
-            # ``setTimeout`` callbacks and could trigger Pyodide WebLoop
-            # crashes ("memory access out of bounds" / "null function").
-            return await asyncio.wrap_future(fut)
-
-        return _run_sync(_wait())
-
     @property
     def connector(self) -> SyncConnector:
         return self._sync_connector
@@ -855,8 +861,20 @@ class InProcessAgentBridge(ClientAgentBridge):
             return False
         return self._running and not self._task.done()
 
+    def run_in_agent(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
+        future = _InProcessFuture(coroutine)
+        self._future_manager.add_agent_future(future, asyncio.get_event_loop())
+        return future
+
+    def run_callbacks(self, callbacks: Callable[[], None]) -> None:
+        callbacks()
+
+    async def object_storage_connector(self) -> AsyncObjectStorageConnector:
+        return await self._agent.get_object_storage_connector()
+
     def join(self) -> None:
-        if self._task is None:
+        task = self._task
+        if task is None:
             return
         self._running = False
         if sys.platform == "emscripten":
@@ -866,11 +884,11 @@ class InProcessAgentBridge(ClientAgentBridge):
 
         async def _await_task() -> None:
             try:
-                await self._task  # type: ignore[misc]
+                await task
             except asyncio.CancelledError:
                 return
             except BaseException:
-                # Match IPCAgentBridge: join() swallows terminal errors so
+                # Match ThreadAgentBridge: join() swallows terminal errors so
                 # ``Client.__destroy`` can finish its cleanup even when the
                 # agent failed. Errors already surfaced through futures.
                 return
@@ -884,7 +902,6 @@ def create_default_bridge(
     scheduler_address: AddressConfig,
     network_backend: NetworkBackend,
     future_manager: ClientFutureManager,
-    stop_event: threading.Event,
     timeout_seconds: int,
     heartbeat_interval_seconds: int,
     serializer: Serializer,
@@ -893,21 +910,20 @@ def create_default_bridge(
 ) -> ClientAgentBridge:
     """Pick the bridge implementation appropriate for the current platform.
 
-    Native CPython -> ``IPCAgentBridge`` (threaded, IPC).
+    Native CPython -> ``ThreadAgentBridge`` (threaded).
     Pyodide / Emscripten -> ``InProcessAgentBridge`` (single-loop, JSPI).
     """
     bridge_cls: type[ClientAgentBridge]
     if sys.platform == "emscripten":
         bridge_cls = InProcessAgentBridge
     else:
-        bridge_cls = IPCAgentBridge
+        bridge_cls = ThreadAgentBridge
 
     return bridge_cls(
         identity=identity,
         scheduler_address=scheduler_address,
         network_backend=network_backend,
         future_manager=future_manager,
-        stop_event=stop_event,
         timeout_seconds=timeout_seconds,
         heartbeat_interval_seconds=heartbeat_interval_seconds,
         serializer=serializer,
@@ -931,7 +947,7 @@ def check_browser_runtime() -> None:
         return
 
     try:
-        from pyodide.ffi import run_sync  # type: ignore[import-not-found]  # noqa: F401
+        from pyodide.ffi import run_sync  # noqa: F401
     except ImportError as exc:
         raise RuntimeError(
             "Scaler's browser client requires Pyodide's JavaScript Promise Integration (JSPI). "

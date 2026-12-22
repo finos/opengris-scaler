@@ -9,7 +9,8 @@ import time
 from contextlib import redirect_stderr, redirect_stdout
 from contextvars import ContextVar, Token
 from multiprocessing.synchronize import Event as EventType
-from typing import IO, Callable, List, Optional, Tuple, TypeVar, cast
+from types import FrameType
+from typing import IO, Any, Callable, Generator, Optional, Tuple, TypeVar, cast
 
 import tblib.pickling_support
 
@@ -24,15 +25,18 @@ from scaler.protocol.capnp import (
     ObjectInstruction,
     ObjectMetadata,
     ProcessorInitialized,
+    ProcessorStop,
     Task,
     TaskLog,
     TaskResult,
     TaskResultType,
 )
+from scaler.protocol.helpers import split_arguments
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import LogType, detect_log_type
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
+from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.utility.serialization import serialize_failure
 from scaler.worker.agent.processor.object_cache import ObjectCache
@@ -69,7 +73,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         logging_paths: Tuple[str, ...],
         logging_level: str,
         security_config: Optional[SecurityConfig] = None,
-    ):
+    ) -> None:
         super().__init__(name="Processor")
 
         self._event_loop = event_loop
@@ -96,7 +100,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._logging_paths = logging_paths
         self._logging_level = logging_level
 
-        self._object_cache: Optional[ObjectCache] = None
+        self._object_cache: ObjectCache
 
         self._current_task: Optional[Task] = None
 
@@ -116,10 +120,14 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         """Returns the scheduler address this processor's worker is connected to."""
         return self._scheduler_address
 
+    def object_storage_address(self) -> AddressConfig:
+        """Returns the object storage address this processor connects to."""
+        return self._object_storage_address
+
     def current_task(self) -> Optional[Task]:
         return self._current_task
 
-    def __initialize(self):
+    def __initialize(self) -> None:
         self._listener_shutdown = threading.Event()
 
         # modify the logging path and add process id to the path, leaving screen paths (e.g. "/dev/stdout") untouched
@@ -160,7 +168,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                     f"Processor[{self.pid}] initialization failed due to preload error: {self._preload}"
                 ) from e
 
-    def __register_signals(self):
+    def __register_signals(self) -> None:
         if sys.platform != "win32":
             # Windows signal.signal() accepts SIGTERM but the OS does not deliver it from external commands,
             # so the handler would never run. Skip registration to keep the Windows code path honest.
@@ -178,12 +186,12 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         else:
             self.__register_signal(SUSPEND_SIGNAL, self.__suspend)
 
-    def __interrupt(self, *args):
+    def __interrupt(self, *args: object) -> None:
         self._interrupted = True
         self._connector_agent.destroy()  # interrupts any blocking socket.
         self._connector_storage.destroy()
 
-    def __suspend(self, *args):
+    def __suspend(self, *args: object) -> None:
         assert self._resume_event is not None
         assert self._resumed_event is not None
 
@@ -193,7 +201,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         # event.
         self._resumed_event.set()
 
-    def __suspend_listener_main(self):
+    def __suspend_listener_main(self) -> None:
         # Bridges suspend requests from the parent (worker agent) into a Py_AddPendingCall scheduled on the
         # main interpreter thread. This is the Windows substitute for SIGUSR1: it dispatches `__suspend` at
         # the next CPython eval-breaker check, with the same safe-point semantics as a Python signal handler.
@@ -212,7 +220,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             except RuntimeError:
                 logger.exception(f"Processor[{self.pid}]: failed to schedule suspend pending call")
 
-    def __run_forever(self):
+    def __run_forever(self) -> None:
         try:
             self._connector_agent.send(ProcessorInitialized())
             while True:
@@ -220,10 +228,17 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                 if message is None:
                     continue
 
+                if isinstance(message, ProcessorStop):
+                    self.__log_exit("stopped on agent request")
+                    return
+
                 self.__on_connector_receive(message)
 
         except ymq.SocketStopRequestedError as e:
             self.__log_exit("agent connector stop requested", exception=e)
+
+        except ymq.ConnectionLostError as e:
+            self.__log_exit("agent connector lost its connection", exception=e)
 
         except ObjectStorageException as e:
             # Never swallow this silently: a storage error mid-task orphans the task (no result is ever
@@ -282,7 +297,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         else:
             logger.debug(f"Processor[{self.pid}]: {reason}, shutting down")
 
-    def __on_connector_receive(self, message: BaseMessage):
+    def __on_connector_receive(self, message: BaseMessage) -> None:
         if isinstance(message, ObjectInstruction):
             self.__on_receive_object_instruction(message)
             return
@@ -293,7 +308,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         logger.error(f"unknown {message=}")
 
-    def __on_receive_object_instruction(self, instruction: ObjectInstruction):
+    def __on_receive_object_instruction(self, instruction: ObjectInstruction) -> None:
         if instruction.instructionType == ObjectInstruction.ObjectInstructionType.delete:
             for object_id in instruction.objectMetadata.objectIds:
                 self._object_cache.del_object(object_id)
@@ -301,7 +316,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         logger.error(f"worker received unknown object instruction type {instruction=}")
 
-    def __on_received_task(self, task: Task):
+    def __on_received_task(self, task: Task) -> None:
         self._current_task = task
 
         self.__cache_required_object_ids(task)
@@ -309,32 +324,38 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         self.__process_task(task)
 
     def __cache_required_object_ids(self, task: Task) -> None:
-        required_object_ids = self.__get_required_object_ids_for_task(task)
-
-        for object_id in required_object_ids:
-            if self._object_cache.has_object(object_id):
-                continue
-
-            object_content = self._connector_storage.get_object(object_id)
-            self._object_cache.add_object(task.source, object_id, bytes(object_content))
-
-    @staticmethod
-    def __get_required_object_ids_for_task(task: Task) -> List[ObjectID]:
-        serializer_id = ObjectID.generate_serializer_object_id(task.source)
-        object_ids = [
-            serializer_id,
-            ObjectID(task.funcObjectId),
-            *(ObjectID(argument.data) for argument in task.functionArgs),
+        shared_object_ids = [
+            ObjectID.generate_serializer_object_id(task.source),
+            *(ObjectID(argument.data) for argument in task.functionArgs if argument.shared),
         ]
-        return object_ids
+        for object_id in shared_object_ids:
+            if not self._object_cache.has_object(object_id):
+                self._object_cache.add_object(task.source, object_id, self._connector_storage.get_object(object_id))
 
-    def __process_task(self, task: Task):
+        for object_id in [ObjectID(argument.data) for argument in task.functionArgs if not argument.shared]:
+            if not self._object_cache.has_payload(object_id):
+                self._object_cache.add_payload(object_id, self._connector_storage.get_object(object_id))
+
+        function_id = ObjectID(task.funcObjectId)
+        if not self._object_cache.has_function(function_id):
+            self._object_cache.add_function(function_id, self._connector_storage.get_object(function_id))
+
+    def __get_argument(self, task: Task, argument: Task.Argument) -> Any:
+        object_id = ObjectID(argument.data)
+        if argument.shared:
+            return self._object_cache.get_object(object_id)
+
+        return self._object_cache.copy_object(task.source, object_id)
+
+    def __process_task(self, task: Task) -> None:
         task_flags = retrieve_task_flags_from_task(task)
 
         try:
-            function = self._object_cache.get_object(ObjectID(task.funcObjectId))
+            function = self._object_cache.get_function(task.source, ObjectID(task.funcObjectId))
 
-            args = [self._object_cache.get_object(ObjectID(argument.data)) for argument in task.functionArgs]
+            args, kwargs = split_arguments(
+                task, [self.__get_argument(task, argument) for argument in task.functionArgs]
+            )
 
             if task_flags.stream_output:
                 with (
@@ -344,22 +365,27 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
                     redirect_stdout(cast(IO[str], stdout_buf)),
                     redirect_stderr(cast(IO[str], stderr_buf)),
                 ):
-                    result = function(*args)
+                    result = function(*args, **kwargs)
             else:
                 with self.__processor_context():
-                    result = function(*args)
+                    result = function(*args, **kwargs)
 
             result_bytes = self._object_cache.serialize(task.source, result)
             task_result_type = TaskResultType.success
 
-        except Exception as e:
+        except (SystemExit, KeyboardInterrupt):
+            raise  # these end the processor, see __run_forever
+
+        except BaseException as e:
             logger.exception(f"exception when processing task_id={task.taskId.hex()}:")
             task_result_type = TaskResultType.failed
-            result_bytes = serialize_failure(e)
+            result_bytes = serialize_failure(e, get_worker_info(e))
 
         self.__send_result(task.source, task.taskId, task_result_type, result_bytes)
 
-    def __send_result(self, source: ClientID, task_id: TaskID, task_result_type: TaskResultType, result_bytes: bytes):
+    def __send_result(
+        self, source: ClientID, task_id: TaskID, task_result_type: TaskResultType, result_bytes: bytes
+    ) -> None:
         result_object_id = self.__store_result(source, task_id, result_bytes)
 
         self.__send_to_agent(
@@ -420,7 +446,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
         while True:
             try:
                 return step()
-            except (ymq.SocketStopRequestedError, ObjectStorageException) as e:
+            except (ymq.ConnectionLostError, ObjectStorageException) as e:
                 if self._interrupted or attempt >= RESULT_HAND_OFF_MAX_ATTEMPTS:
                     raise
 
@@ -434,14 +460,14 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             attempt += 1
 
     @staticmethod
-    def __set_current_processor(context: Optional["Processor"]) -> Token:
+    def __set_current_processor(context: Optional["Processor"]) -> Token[Optional["Processor"]]:
         if context is not None and _current_processor.get() is not None:
             raise ValueError("cannot override a previously set processor context.")
 
         return _current_processor.set(context)
 
     @contextlib.contextmanager
-    def __processor_context(self):
+    def __processor_context(self) -> Generator[None, None, None]:
         self.__set_current_processor(self)
         try:
             yield
@@ -449,7 +475,7 @@ class Processor(multiprocessing.get_context("spawn").Process):  # type: ignore
             self.__set_current_processor(None)
 
     @staticmethod
-    def __register_signal(signal_name: str, handler: Callable) -> None:
+    def __register_signal(signal_name: str, handler: Callable[[int, Optional[FrameType]], None]) -> None:
         signal_instance = getattr(signal, signal_name, None)
         if signal_instance is None:
             raise RuntimeError(f"unsupported platform, signal not available: {signal_name}.")

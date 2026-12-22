@@ -58,7 +58,7 @@ def generate_and_send_report(filename: str, user_table: str) -> int:
     return n_emails
 
 
-def run_graph(filename: str):
+def run_graph(filename: str) -> int:
     graph_engine = pg.GraphEngine()
 
     # Generate the graph computation

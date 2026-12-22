@@ -8,18 +8,23 @@ exercise only the await bridge.
 """
 
 import asyncio
+import operator
 import unittest
 from typing import Any
 from unittest.mock import Mock
 
+from typing_extensions import override
+
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.future import ScalerFuture
+from scaler.client.object_buffer import ObjectBuffer
 from scaler.client.serializer.default import DefaultSerializer
-from scaler.io.mixins import SyncConnector, SyncObjectStorageConnector
+from scaler.io.mixins import SyncConnector
 from scaler.protocol.capnp import Task
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 
 
-def _make_future(is_delayed: bool = False) -> ScalerFuture:
+def _make_future(is_delayed: bool = False) -> ScalerFuture[Any]:
     client_id = ClientID.generate_client_id()
     task = Task(
         taskId=TaskID.generate_task_id(),
@@ -27,15 +32,18 @@ def _make_future(is_delayed: bool = False) -> ScalerFuture:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities={},
+        capabilities=[],
     )
+    bridge = Mock(spec=ClientAgentBridge)
+    bridge.run_callbacks.side_effect = operator.call
     fut = ScalerFuture(
         task=task,
         is_delayed=is_delayed,
         group_task_id=None,
         serializer=DefaultSerializer(),
         connector_agent=Mock(spec=SyncConnector),
-        connector_storage=Mock(spec=SyncObjectStorageConnector),
+        object_buffer=Mock(spec=ObjectBuffer),
+        bridge=bridge,
     )
     fut.set_running_or_notify_cancel()
     return fut
@@ -99,13 +107,14 @@ class ScalerFutureEmscriptenResultTest(unittest.TestCase):
     so the behaviour can be exercised on a regular CPython interpreter.
     """
 
+    @override
     def setUp(self) -> None:
         import sys as _sys
 
         self._real_platform = _sys.platform
         # Force ``sys.platform`` to ``"emscripten"`` so ``_wait_result_ready``
         # takes the JSPI branch.
-        _sys.platform = "emscripten"  # type: ignore[misc]
+        _sys.platform = "emscripten"
 
         # Inject a fake ``pyodide.ffi.run_sync`` that drives the awaitable on
         # a fresh background-thread asyncio loop. ``asyncio.wrap_future`` is
@@ -116,7 +125,7 @@ class ScalerFutureEmscriptenResultTest(unittest.TestCase):
         import types as _types
 
         def _fake_run_sync(awaitable: Any) -> Any:
-            holder: dict = {}
+            holder: dict[str, Any] = {}
 
             def _runner() -> None:
                 try:
@@ -141,10 +150,11 @@ class ScalerFutureEmscriptenResultTest(unittest.TestCase):
         _sys.modules["pyodide"] = fake_pkg
         _sys.modules["pyodide.ffi"] = fake_ffi
 
+    @override
     def tearDown(self) -> None:
         import sys as _sys
 
-        _sys.platform = self._real_platform  # type: ignore[misc]
+        _sys.platform = self._real_platform
         _sys.modules.pop("pyodide", None)
         _sys.modules.pop("pyodide.ffi", None)
         if self._real_pyodide is not None:

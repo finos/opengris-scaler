@@ -13,7 +13,6 @@ eggs/
 .idea/
 *.egg-info/
 *.egg
-.mypy_cache/
 .cache
 
 .venv/
@@ -42,13 +41,13 @@ src/protocol/*.capnp.h
 orb/logs/
 orb/metrics/
 
-# AWS HPC test-generated files
+# Worker manager test-generated files
 .scaler_aws_batch_config.json
-.scaler_aws_hpc.env
+.scaler_aws_batch.env
 .scaler_oci_config.json
-.scaler_oci_hpc.env
-tests/worker_manager_adapter/oci_hpc/.scaler_oci_config.json
-tests/worker_manager_adapter/oci_hpc/.scaler_oci_hpc.env
+.scaler_oci_job.env
+tests/worker_manager/proxy/oci/.scaler_oci_config.json
+tests/worker_manager/proxy/oci/.scaler_oci_job.env
 
 # Per-user agent preferences (not committed)
 .agents-local.md

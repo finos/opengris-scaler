@@ -1,27 +1,23 @@
 import abc
-from typing import Any, Dict, List, Optional, Set
+import dataclasses
+from typing import Any, List, Optional, Set
 
 from scaler.protocol.capnp import (
     ClientDisconnect,
     ClientHeartbeat,
-    DisconnectRequest,
     GraphTask,
     InformationRequest,
     ObjectInstruction,
     ObjectMetadata,
-    ScalingManagerStatus,
     Task,
     TaskCancel,
     TaskCancelConfirm,
     TaskResult,
+    WorkerDisconnectNotification,
     WorkerHeartbeat,
-    WorkerManagerCommand,
-    WorkerManagerHeartbeat,
 )
-from scaler.scheduler.controllers.policies.simple_policy.scaling.types import WorkerManagerSnapshot
-from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
+from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Reporter
-from scaler.utility.snapshot import InformationSnapshot
 
 
 class ConfigController(metaclass=abc.ABCMeta):
@@ -30,13 +26,24 @@ class ConfigController(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def update_config(self, path: str, value: Any):
+    def update_config(self, path: str, value: Any) -> None:
         raise NotImplementedError()
+
+
+@dataclasses.dataclass(frozen=True)
+class ObjectDetail:
+    """One object the scheduler tracks, as the monitor stream reports it."""
+
+    object_id: ObjectID
+    name: bytes
+    content_type: ObjectMetadata.ObjectContentType
+    size: int
+    creator: ClientID
 
 
 class ObjectController(Reporter):
     @abc.abstractmethod
-    async def on_object_instruction(self, source: bytes, request: ObjectInstruction):
+    async def on_object_instruction(self, source: bytes, instruction: ObjectInstruction) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
@@ -46,15 +53,28 @@ class ObjectController(Reporter):
         object_id: ObjectID,
         object_type: ObjectMetadata.ObjectContentType,
         object_name: bytes,
-    ):
+        object_size: int,
+    ) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def on_del_objects(self, client_id: ClientID, object_ids: Set[ObjectID]):
+    def on_del_objects(self, client_id: ClientID, object_ids: Set[ObjectID]) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def clean_client(self, client_id: ClientID):
+    def clean_client(self, client_id: ClientID) -> None:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def get_object_size(self, object_id: ObjectID) -> int:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def get_largest_objects(self, limit: int) -> List[ObjectDetail]:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def object_count(self) -> int:
         raise NotImplementedError()
 
     @abc.abstractmethod
@@ -80,7 +100,7 @@ class ClientController(Reporter):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def on_task_begin(self, client_id: ClientID, task_id: TaskID):
+    def on_task_begin(self, client_id: ClientID, task_id: TaskID) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
@@ -88,11 +108,11 @@ class ClientController(Reporter):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_heartbeat(self, client_id: ClientID, info: ClientHeartbeat):
+    async def on_heartbeat(self, client_id: ClientID, info: ClientHeartbeat) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def notice_client_activity(self, client_id: ClientID):
+    def notice_client_activity(self, client_id: ClientID) -> None:
         """Refresh the liveness timestamp of an already-tracked client.
 
         Called for every inbound message from a known client so that the
@@ -106,25 +126,25 @@ class ClientController(Reporter):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_client_disconnect(self, client_id: ClientID, request: ClientDisconnect):
+    async def on_client_disconnect(self, client_id: ClientID, request: ClientDisconnect) -> None:
         raise NotImplementedError()
 
 
 class GraphTaskController(Reporter):
     @abc.abstractmethod
-    async def on_graph_task(self, client_id: ClientID, graph_task: GraphTask):
+    async def on_graph_task(self, client_id: ClientID, graph_task: GraphTask) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_graph_task_cancel(self, graph_task_cancel: TaskCancel):
+    async def on_graph_task_cancel(self, graph_task_cancel: TaskCancel) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_graph_sub_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm):
+    async def on_graph_sub_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_graph_sub_task_result(self, result: TaskResult) -> bool:
+    async def on_graph_sub_task_result(self, result: TaskResult) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
@@ -134,37 +154,41 @@ class GraphTaskController(Reporter):
 
 class TaskController(Reporter):
     @abc.abstractmethod
-    async def on_task_new(self, task: Task):
+    async def on_task_new(self, task: Task) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel):
+    def get_task_count(self, object_id: ObjectID) -> int:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_task_balance_cancel(self, task_id: TaskID):
+    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm):
+    async def on_task_balance_cancel(self, task_id: TaskID) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_task_result(self, result: TaskResult):
+    async def on_task_cancel_confirm(self, worker_id: WorkerID, task_cancel_confirm: TaskCancelConfirm) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_worker_connect(self, worker_id: WorkerID):
+    async def on_task_result(self, worker_id: WorkerID, result: TaskResult) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID):
+    async def on_worker_connect(self, worker_id: WorkerID) -> None:
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID) -> None:
         raise NotImplementedError()
 
 
 class WorkerController(Reporter):
     @abc.abstractmethod
-    def acquire_worker(self, task: Task) -> Optional[WorkerID]:
+    def acquire_worker(self, task: Task) -> WorkerID:
         """this acquires worker should be atomic, means it cannot be async decorated, otherwise it will create gap that
         get worker but task is not send to worker, and cannot find task in the worker state"""
 
@@ -179,19 +203,15 @@ class WorkerController(Reporter):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_task_done(self, task_id: TaskID):
+    async def on_task_done(self, task_id: TaskID) -> WorkerID:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_heartbeat(self, worker_id: WorkerID, info: WorkerHeartbeat):
+    async def on_heartbeat(self, worker_id: WorkerID, info: WorkerHeartbeat) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
-    async def on_client_shutdown(self, client_id: ClientID):
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    async def on_disconnect(self, worker_id: WorkerID, request: DisconnectRequest):
+    async def on_disconnect_notification(self, worker_id: WorkerID, notification: WorkerDisconnectNotification) -> None:
         raise NotImplementedError()
 
     @abc.abstractmethod
@@ -207,78 +227,12 @@ class WorkerController(Reporter):
         raise NotImplementedError()
 
     @abc.abstractmethod
-    def get_workers_by_manager_id(self, manager_id: bytes) -> List[WorkerID]:
+    def get_workers_by_manager_id(self, manager_id: WorkerManagerID) -> List[WorkerID]:
         """get all worker ids belonging to a specific worker manager"""
         raise NotImplementedError()
 
 
 class InformationController(metaclass=abc.ABCMeta):
     @abc.abstractmethod
-    async def on_request(self, request: InformationRequest):
-        raise NotImplementedError()
-
-
-class PolicyController(metaclass=abc.ABCMeta):
-    @abc.abstractmethod
-    def add_worker(self, worker: WorkerID, capabilities: Dict[str, int], queue_size: int) -> bool:
-        """add worker to worker collection"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def remove_worker(self, worker: WorkerID) -> List[TaskID]:
-        """remove worker to worker collection, and return list of task_ids of removed worker"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def get_worker_ids(self) -> Set[WorkerID]:
-        """get all worker ids as list"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def get_worker_by_task_id(self, task_id: TaskID) -> WorkerID:
-        """get worker that been assigned to this task_id, return an invalid worker ID if it cannot find the worker
-        assigned to this task id"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def balance(self) -> Dict[WorkerID, List[TaskID]]:
-        """balance worker, it should return list of task ids for over burdened worker, represented as worker
-        identity to list of task ids dictionary"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def assign_task(self, task: Task) -> WorkerID:
-        """assign task in allocator, return an invalid worker ID if available worker, otherwise will return worker been
-        assigned to"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def remove_task(self, task_id: TaskID) -> WorkerID:
-        """remove task in allocator, return an invalid worker ID if it did not find any worker, otherwise will return
-        worker associate with the removed task_id"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def has_available_worker(self, capabilities: Optional[Dict[str, int]] = None) -> bool:
-        """has available worker or not, possibly constrained to the requested task capabilities"""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def statistics(self) -> Dict:
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def get_scaling_commands(
-        self,
-        information_snapshot: InformationSnapshot,
-        worker_manager_heartbeat: WorkerManagerHeartbeat,
-        managed_worker_ids: List[WorkerID],
-        worker_manager_snapshots: Dict[bytes, WorkerManagerSnapshot],
-    ) -> List[WorkerManagerCommand]:
-        """Pure function: state in, commands out (a single declarative setDesiredTaskConcurrency)."""
-        raise NotImplementedError()
-
-    @abc.abstractmethod
-    def get_scaling_status(self, managed_workers: Dict[bytes, List[WorkerID]]) -> ScalingManagerStatus:
-        """Pure function: state in, status out."""
+    async def on_request(self, request: InformationRequest) -> None:
         raise NotImplementedError()

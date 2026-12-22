@@ -28,7 +28,7 @@ Install `uv <https://docs.astral.sh/uv/getting-started/installation>`__:
 
             powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 
-Restart your shell, then create and activate a virtual environment named ``opengris-scaler-venv``, pinned to Python 3.13, the newest version supported by all optional dependencies (Scaler itself supports Python 3.10 or later). uv downloads this Python version automatically if it is not already installed:
+Restart your shell, then create and activate a virtual environment named ``opengris-scaler-venv``, pinned to Python 3.13, the newest version supported by all optional dependencies (Scaler itself supports Python 3.11 or later). uv downloads this Python version automatically if it is not already installed:
 
 .. tabs::
 
@@ -58,12 +58,6 @@ Base installation:
 .. code-block:: bash
 
     uv pip install opengris-scaler
-
-If you need the web GUI:
-
-.. code-block:: bash
-
-    uv pip install 'opengris-scaler[gui]'
 
 If you use GraphBLAS to solve DAG graph tasks:
 

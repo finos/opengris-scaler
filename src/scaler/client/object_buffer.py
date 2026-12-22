@@ -1,15 +1,20 @@
+import asyncio
+import concurrent.futures
 import dataclasses
 import hashlib
 import pickle
-import weakref
+import threading
 from typing import Any, Callable, Dict, List, Optional, Set
 
 import cloudpickle
 
+from scaler.client.agent.mixins import ClientAgentBridge
 from scaler.client.serializer.mixins import Serializer
-from scaler.io.mixins import SyncConnector, SyncObjectStorageConnector
+from scaler.io.mixins import SyncConnector
 from scaler.protocol.capnp import ObjectInstruction, ObjectMetadata
+from scaler.utility.exceptions import MissingObjectError
 from scaler.utility.identifiers import ClientID, ObjectID
+from scaler.utility.serialization import deserialize_failure
 
 
 @dataclasses.dataclass
@@ -22,117 +27,153 @@ class ObjectCache:
 
 class ObjectBuffer:
     def __init__(
-        self,
-        identity: ClientID,
-        serializer: Serializer,
-        connector_agent: SyncConnector,
-        connector_storage: SyncObjectStorageConnector,
-    ):
+        self, identity: ClientID, serializer: Serializer, connector_agent: SyncConnector, bridge: ClientAgentBridge
+    ) -> None:
         self._identity = identity
         self._serializer = serializer
 
         self._connector_agent = connector_agent
-        self._connector_storage = connector_storage
+        self._bridge = bridge
+
+        # Several threads may submit at once. Re-entrant, as serializing an argument may use the same client again.
+        self._lock = threading.RLock()
 
         self._valid_object_ids: Set[ObjectID] = set()
         self._pending_objects: List[ObjectCache] = list()
 
-        # Two dedup layers so data handed to many tasks (across separate submit() / map() /
-        # get() calls) is serialized and uploaded once:
-        #  - identity dedup (keyed by id(obj)) skips re-serializing the same object.
-        #    _dedup_alive holds a parallel weakref so a recycled id() can't serve a stale
-        #    snapshot; non-weakref-able objects dedup only within a commit cycle (the per-cycle
-        #    cache). Objects mutated in place opt out via reserialize=True.
-        #  - content dedup (keyed by md5 of the payload) skips re-uploading identical bytes by
-        #    reusing the object ID first minted for that payload. IDs are random, not derived
-        #    from content, so an ID minted after clear() can't collide with one a concurrent
-        #    clear()-driven delete is removing.
-        self._dedup_alive: "weakref.WeakValueDictionary[int, Any]" = weakref.WeakValueDictionary()
-        self._dedup_cache: Dict[int, ObjectCache] = {}
-        self._cycle_dedup_cache: Dict[int, ObjectCache] = {}
+        # Equal payloads share one random ID: one minted after clear() cannot collide with one clear() still deletes.
         self._payload_hash_to_object_id: Dict[bytes, ObjectID] = {}
 
         self._serializer_object_id = self.__send_serializer()
 
-    def buffer_send_function(self, fn: Callable) -> ObjectCache:
-        cached = self.__lookup_dedup(fn, ignore_persistent=False)
-        if cached is not None:
-            return cached
-        cache = self.__buffer_send_serialized_object(self.__construct_function(fn))
-        self.__remember_dedup(fn, cache)
-        return cache
+    def buffer_send_function(self, fn: Callable[..., Any], call_cache: Dict[int, ObjectCache]) -> ObjectCache:
+        """Serialize `fn` as it is now, unless `call_cache` holds it, see `buffer_send_object()`."""
+        with self._lock:
+            if id(fn) not in call_cache:
+                call_cache[id(fn)] = self.__buffer_send_serialized_object(self.__construct_function(fn))
 
-    def buffer_send_object(self, obj: Any, name: Optional[str], *, reserialize: bool, dedup: bool) -> ObjectCache:
-        # dedup=False skips the identity cache (used by send_object(), which hands the object
-        # back to the user); content dedup still applies. reserialize=True ignores a snapshot
-        # cached before this call, in case `obj` was mutated in place.
-        if dedup:
-            cached = self.__lookup_dedup(obj, ignore_persistent=reserialize)
-            if cached is not None:
-                return cached
-        cache = self.__buffer_send_serialized_object(self.__construct_object(obj, name))
-        if dedup:
-            self.__remember_dedup(obj, cache)
-        return cache
+            return call_cache[id(fn)]
 
-    def commit_send_objects(self):
-        if not self._pending_objects:
-            return
+    def buffer_send_object(self, obj: Any, name: Optional[str], call_cache: Dict[int, ObjectCache]) -> ObjectCache:
+        """
+        Serialize `obj` as it is now, unless `call_cache` holds it.
 
-        object_instructions_to_send = [
-            (obj_cache.object_id, obj_cache.object_type, obj_cache.object_name) for obj_cache in self._pending_objects
-        ]
+        `call_cache` maps the `id()` of what the current call of the client already serialized.
+        A later call starts with an empty one, as the user may have changed the objects in between.
+        """
+        with self._lock:
+            if id(obj) not in call_cache:
+                call_cache[id(obj)] = self.__buffer_send_serialized_object(self.__construct_object(obj, name))
 
-        self._connector_agent.send(
-            ObjectInstruction(
-                instructionType=ObjectInstruction.ObjectInstructionType.create,
-                objectUser=self._identity,
-                objectMetadata=ObjectMetadata(
-                    objectIds=[object_id for object_id, _, _ in object_instructions_to_send],
-                    objectTypes=[object_type for _, object_type, _ in object_instructions_to_send],
-                    objectNames=[object_name for _, _, object_name in object_instructions_to_send],
-                ),
+            return call_cache[id(obj)]
+
+    def commit_send_objects(self) -> None:
+        with self._lock:
+            if not self._pending_objects:
+                return
+
+            object_instructions_to_send = [
+                (obj_cache.object_id, obj_cache.object_type, obj_cache.object_name, len(obj_cache.object_payload))
+                for obj_cache in self._pending_objects
+            ]
+
+            self._connector_agent.send(
+                ObjectInstruction(
+                    instructionType=ObjectInstruction.ObjectInstructionType.create,
+                    objectUser=self._identity,
+                    objectMetadata=ObjectMetadata(
+                        objectIds=[object_id for object_id, _, _, _ in object_instructions_to_send],
+                        objectTypes=[object_type for _, object_type, _, _ in object_instructions_to_send],
+                        objectNames=[object_name for _, _, object_name, _ in object_instructions_to_send],
+                        objectSizes=[size for _, _, _, size in object_instructions_to_send],
+                    ),
+                )
             )
-        )
 
-        for obj_cache in self._pending_objects:
-            self._connector_storage.set_object(obj_cache.object_id, obj_cache.object_payload)
+            # Do the actual uploads within the agent's asyncio loop.
+            #
+            # All of the uploads are started before waiting for any of them, so that these pipeline instead of being
+            # uploaded one round-trip at a time.
 
-        self._pending_objects.clear()
+            pending_uploads = [
+                self._bridge.run_in_agent(self.__set_object(obj_cache.object_id, obj_cache.object_payload))
+                for obj_cache in self._pending_objects
+            ]
 
-        # Drop only the per-cycle cache; the persistent caches survive so a payload reused
-        # across separate submit() calls uploads once.
-        self._cycle_dedup_cache.clear()
+            for pending_upload in pending_uploads:
+                _ = pending_upload.result()
 
-    def clear(self):
+            self._pending_objects.clear()
+
+    def add_result_object(self, object_id: ObjectID) -> None:
+        """Adds a task's result, which `fetch_object()` can fetch until `clear()` deletes it."""
+        self._valid_object_ids.add(object_id)
+
+    def fetch_object(
+        self, object_id: ObjectID, is_exception: bool, delete_after_fetch: bool
+    ) -> concurrent.futures.Future[Any]:
+        """
+        Starts fetching and deserializing an object from the object storage server.
+
+        If `is_exception` is True, the object is deserialized using the exception deserializer. Otherwise, the object is
+        deserialized using the user-defined deserializer.
+        """
+
+        # Do the actual object download within the agent's asyncio loop
+
+        return self._bridge.run_in_agent(self.__get_object(object_id, is_exception, delete_after_fetch))
+
+    def clear(self) -> None:
         """
         remove all committed and pending objects.
         """
 
-        self._pending_objects.clear()
+        with self._lock:
+            self._pending_objects.clear()
 
-        # the Clear instruction does not clear the serializer.
-        self._valid_object_ids.clear()
-        self._valid_object_ids.add(self._serializer_object_id)
+            # the Clear instruction does not clear the serializer.
+            self._valid_object_ids.clear()
+            self._valid_object_ids.add(self._serializer_object_id)
 
-        # Drop every dedup cache too: the server discarded these objects. A later upload of the
-        # same content then mints a fresh object_id, so it can't collide with one this clear()
-        # is about to delete server-side.
-        self._dedup_alive = weakref.WeakValueDictionary()
-        self._dedup_cache.clear()
-        self._cycle_dedup_cache.clear()
-        self._payload_hash_to_object_id.clear()
+            self._payload_hash_to_object_id.clear()
 
-        self._connector_agent.send(
-            ObjectInstruction(
-                instructionType=ObjectInstruction.ObjectInstructionType.clear,
-                objectUser=self._identity,
-                objectMetadata=ObjectMetadata(objectIds=()),
+            self._connector_agent.send(
+                ObjectInstruction(
+                    instructionType=ObjectInstruction.ObjectInstructionType.clear,
+                    objectUser=self._identity,
+                    objectMetadata=ObjectMetadata(objectIds=()),
+                )
             )
-        )
 
     def is_valid_object_id(self, object_id: ObjectID) -> bool:
         return object_id in self._valid_object_ids
+
+    async def __set_object(self, object_id: ObjectID, payload: bytes) -> None:
+        connector_storage = await self._bridge.object_storage_connector()
+        await connector_storage.set_object(object_id, payload)
+
+    async def __get_object(self, object_id: ObjectID, is_exception: bool, delete_after_fetch: bool) -> Any:
+        connector_storage = await self._bridge.object_storage_connector()
+
+        if not self.is_valid_object_id(object_id):  # the server would wait until somebody sends this object again
+            raise MissingObjectError("the client has cleared the result of this task")
+
+        payload = await connector_storage.get_object(object_id)
+        self._valid_object_ids.discard(object_id)
+
+        if delete_after_fetch:
+            await connector_storage.delete_object(object_id)
+
+        deserializer: Callable[[bytes], Any] = deserialize_failure if is_exception else self._serializer.deserialize
+
+        # Deserializing a large object takes a significant amount of time, so it does not run on the agent's event
+        # loop.
+        try:
+            deserialization = asyncio.get_running_loop().run_in_executor(None, deserializer, payload)
+        except RuntimeError:  # no thread can start anymore while the interpreter waits for the script's last threads
+            return deserializer(payload)
+
+        return await deserialization
 
     def __construct_serializer(self) -> ObjectCache:
         serializer_payload = cloudpickle.dumps(self._serializer, protocol=pickle.HIGHEST_PROTOCOL)
@@ -143,7 +184,7 @@ class ObjectBuffer:
 
         return serializer_cache
 
-    def __construct_function(self, fn: Callable) -> ObjectCache:
+    def __construct_function(self, fn: Callable[..., Any]) -> ObjectCache:
         function_payload = self._serializer.serialize(fn)
         object_id = self.__object_id_for_payload(function_payload)
         function_cache = ObjectCache(
@@ -185,44 +226,6 @@ class ObjectBuffer:
             self._valid_object_ids.add(object_cache.object_id)
 
         return object_cache
-
-    def __lookup_dedup(self, obj: Any, *, ignore_persistent: bool) -> Optional[ObjectCache]:
-        """Return a live cached ObjectCache for ``obj``, or None.
-
-        The persistent cache is consulted first (unless ``ignore_persistent``), guarded by
-        ``_dedup_alive`` so a recycled ``id`` misses instead of serving a stale snapshot. The
-        per-cycle cache is consulted second, deduping repeats within the current commit cycle.
-        """
-        key = id(obj)
-
-        if not ignore_persistent:
-            cached = self._dedup_cache.get(key)
-            if cached is not None:
-                if cached.object_id in self._valid_object_ids and self._dedup_alive.get(key) is obj:
-                    return cached
-                # The server forgot the object, or `id` was recycled to a different object
-                # after the original was collected -- drop it.
-                self._dedup_cache.pop(key, None)
-
-        cached = self._cycle_dedup_cache.get(key)
-        if cached is not None and cached.object_id in self._valid_object_ids:
-            return cached
-
-        return None
-
-    def __remember_dedup(self, obj: Any, cache: ObjectCache) -> None:
-        # Always remember in the per-cycle cache (dropped on commit). Weakref-able objects are
-        # also remembered persistently so they dedup across cycles, guarded by a weakref against
-        # id() reuse.
-        key = id(obj)
-        self._cycle_dedup_cache[key] = cache
-        try:
-            self._dedup_alive[key] = obj
-        except TypeError:
-            # Non-weakref-able (int / str / list / dict / tuple / bytes): can't be guarded
-            # against id() reuse, so it never persists across cycles.
-            return
-        self._dedup_cache[key] = cache
 
     def __send_serializer(self) -> ObjectID:
         serialized_serializer = self.__construct_serializer()

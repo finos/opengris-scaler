@@ -8,55 +8,68 @@ try:
 except ModuleNotFoundError:
     if sys.platform != "emscripten":
         raise
-    psutil = None  # type: ignore[assignment]
+    psutil = None
 
 from scaler.client.agent.mixins import HeartbeatManager, ObjectManager
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import ClientHeartbeat, ClientHeartbeatEcho, Resource
+from scaler.protocol.helpers import to_capnp_cpu
+from scaler.utility.exceptions import DisconnectedError
 from scaler.utility.mixins import Looper
+from scaler.utility.network_util import get_hostname
 
 
 class ClientHeartbeatManager(Looper, HeartbeatManager):
-    def __init__(self, death_timeout_seconds: int, storage_address_future: Future):
+    def __init__(self, death_timeout_seconds: int, storage_address_future: Future[AddressConfig]) -> None:
         self._death_timeout_seconds = death_timeout_seconds
         self._object_storage_address = storage_address_future
 
         self._process = psutil.Process() if psutil is not None else None
 
         self._last_scheduler_contact = time.time()
-        self._start_timestamp_ns = 0
-        self._latency_us = 0
+        self._start_timestamp_nanoseconds = 0
+        self._latency_microseconds = 0
         self._connected = False
 
-        self._connector_external: Optional[AsyncConnector] = None
+        self._connector_external: AsyncConnector
         self._object_manager: Optional[ObjectManager] = None
 
-    def register(self, connector_external: AsyncConnector):
+    def register(self, connector_external: AsyncConnector) -> None:
         self._connector_external = connector_external
 
-    async def send_heartbeat(self):
+    async def send_heartbeat(self) -> None:
         if self._process is not None:
-            cpu = int(self._process.cpu_percent() * 10)
+            cpu = to_capnp_cpu(self._process.cpu_percent())
             rss = self._process.memory_info().rss
         else:
             cpu = 0
             rss = 0
         await self._connector_external.send(
-            ClientHeartbeat(resource=Resource(cpu=cpu, rss=rss), latencyUS=self._latency_us), detached=True
+            ClientHeartbeat(
+                resource=Resource(cpu=cpu, rss=rss),
+                latencyMicroseconds=self._latency_microseconds,
+                hostname=get_hostname(),
+            ),
+            detached=True,
         )
 
-    async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho):
+    def notice_scheduler_activity(self) -> None:
+        # After a longer silence this process did not run, and the scheduler dropped it: `routine()` ends the client.
+        now = time.time()
+        if now - self._last_scheduler_contact <= self._death_timeout_seconds:
+            self._last_scheduler_contact = now
+
+    async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho) -> None:
         if not self._connected:
             self._connected = True
 
-        self._last_scheduler_contact = time.time()
-        if self._start_timestamp_ns == 0:
+        if self._start_timestamp_nanoseconds == 0:
             # not handling echo if we didn't send out heartbeat
             return
 
-        self._latency_us = int(((time.time_ns() - self._start_timestamp_ns) / 2) // 1_000)
-        self._start_timestamp_ns = 0
+        self._latency_microseconds = int(((time.time_ns() - self._start_timestamp_nanoseconds) / 2) // 1_000)
+        self._start_timestamp_nanoseconds = 0
 
         if self._object_storage_address.done():
             return
@@ -67,7 +80,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
             AddressConfig(scheme, object_storage_address_message.host, object_storage_address_message.port)
         )
 
-    async def routine(self):
+    async def routine(self) -> None:
         # On Pyodide the agent shares the single asyncio event loop with the
         # user's notebook code. Any long synchronous block in user code (large
         # cloudpickle (de)serialization, pargraph graph walking, big numpy
@@ -79,18 +92,14 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
         # interrupt the kernel manually, so skip the local check in browser.
         if sys.platform != "emscripten":
             if time.time() - self._last_scheduler_contact > self._death_timeout_seconds:
-                raise TimeoutError(
-                    f"Timeout when connecting to scheduler {self._connector_external.address} "
-                    f"in {self._death_timeout_seconds} seconds"
+                raise DisconnectedError(
+                    f"scheduler {self._connector_external.address!r} did not answer for "
+                    f"{self._death_timeout_seconds} seconds"
                 )
 
-        if self._start_timestamp_ns != 0:
+        if self._start_timestamp_nanoseconds != 0:
             # already sent heartbeat, expecting heartbeat echo, so not sending
             return
 
         await self.send_heartbeat()
-        self._start_timestamp_ns = time.time_ns()
-
-    def get_object_storage_address(self) -> AddressConfig:
-        """Returns the object storage configuration, or block until it receives it."""
-        return self._object_storage_address.result()
+        self._start_timestamp_nanoseconds = time.time_ns()

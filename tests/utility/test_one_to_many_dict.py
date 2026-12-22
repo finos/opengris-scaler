@@ -1,14 +1,17 @@
 import unittest
 
+from typing_extensions import override
+
 from scaler.utility.one_to_many_dict import OneToManyDict
 
 
 class TestOneToManyDict(unittest.TestCase):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         # Create an instance of OneToManyDict before each test
         self._dict: OneToManyDict[object, object] = OneToManyDict()
 
-    def test_add(self):
+    def test_add(self) -> None:
         # Add a key-value pair and check if the dictionary behaves correctly
         self._dict.add("key1", "value1")
         self.assertIn("key1", self._dict)
@@ -24,17 +27,17 @@ class TestOneToManyDict(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._dict.add("key2", "value1")
 
-    def test_has_key(self):
+    def test_has_key(self) -> None:
         self._dict.add("key1", "value1")
         self.assertTrue(self._dict.has_key("key1"))
         self.assertFalse(self._dict.has_key("key2"))
 
-    def test_has_value(self):
+    def test_has_value(self) -> None:
         self._dict.add("key1", "value1")
         self.assertTrue(self._dict.has_value("value1"))
         self.assertFalse(self._dict.has_value("value2"))
 
-    def test_get_key(self):
+    def test_get_key(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key2", "value2")
         self.assertEqual(self._dict.get_key("value1"), "key1")
@@ -44,7 +47,7 @@ class TestOneToManyDict(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._dict.get_key("value3")
 
-    def test_get_values(self):
+    def test_get_values(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key1", "value2")
         self.assertEqual(self._dict.get_values("key1"), {"value1", "value2"})
@@ -53,7 +56,7 @@ class TestOneToManyDict(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._dict.get_values("key2")
 
-    def test_remove_key(self):
+    def test_remove_key(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key1", "value2")
 
@@ -69,7 +72,7 @@ class TestOneToManyDict(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._dict.get_key("value1")
 
-    def test_remove_value(self):
+    def test_remove_value(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key1", "value2")
 
@@ -86,12 +89,12 @@ class TestOneToManyDict(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._dict.remove_value("value3")
 
-    def test_keys(self):
+    def test_keys(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key2", "value2")
         self.assertEqual(set(self._dict.keys()), {"key1", "key2"})
 
-    def test_values(self):
+    def test_values(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key1", "value2")
 
@@ -99,7 +102,7 @@ class TestOneToManyDict(unittest.TestCase):
         # the initial version of one_to_many_dict returns dict_value[{v1, v2}]
         self.assertEqual([{"value1", "value2"}], values)
 
-    def test_items(self):
+    def test_items(self) -> None:
         self._dict.add("key1", "value1")
         self._dict.add("key2", "value2")
 
@@ -107,22 +110,22 @@ class TestOneToManyDict(unittest.TestCase):
         self.assertIn(("key1", {"value1"}), items)
         self.assertIn(("key2", {"value2"}), items)
 
-    def test_contains_operator(self):
+    def test_contains_operator(self) -> None:
         self._dict.add("key1", "value1")
         self.assertTrue("key1" in self._dict)
         self.assertFalse("key2" in self._dict)
 
-    def test_remove_key_edge_case(self):
+    def test_remove_key_edge_case(self) -> None:
         # Edge case for removing key that doesn't exist
         with self.assertRaises(KeyError):
             self._dict.remove_key("non_existent_key")
 
-    def test_remove_value_edge_case(self):
+    def test_remove_value_edge_case(self) -> None:
         # Edge case for removing value that doesn't exist
         with self.assertRaises(ValueError):
             self._dict.remove_value("non_existent_value")
 
-    def test_iter_alive(self):
+    def test_iter_alive(self) -> None:
         # Key type is different to trigger underlying map to rehash
         self._dict.add("1", 0)
         count = 0
@@ -132,7 +135,7 @@ class TestOneToManyDict(unittest.TestCase):
             self._dict.add("2", 1)
         self.assertTrue(count == 1)
 
-    def test_iter_invalidated(self):
+    def test_iter_invalidated(self) -> None:
         # Key type is different to trigger underlying map to rehash
         self._dict.add("1", 0)
         count = 0

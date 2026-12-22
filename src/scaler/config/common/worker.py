@@ -3,16 +3,18 @@ from typing import Optional
 
 from scaler.config import defaults
 from scaler.config.config_class import ConfigClass
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.event_loop import EventLoopType
 
 
 @dataclasses.dataclass
 class WorkerConfig(ConfigClass):
-    per_worker_capabilities: WorkerCapabilities = dataclasses.field(
-        default_factory=WorkerCapabilities,
+    per_worker_capabilities: CapabilitiesConfig = dataclasses.field(
+        default_factory=CapabilitiesConfig,
         metadata=dict(
-            short="-pwc", help='a comma-separated list of capabilities provided by the workers (e.g. "linux,cpu=4")'
+            short="-pwc",
+            help='comma-separated worker capability names (e.g. "linux,gpu"). '
+            "Use only letters, digits, dots, underscores or hyphens.",
         ),
     )
     per_worker_task_queue_size: int = dataclasses.field(
@@ -22,12 +24,6 @@ class WorkerConfig(ConfigClass):
     heartbeat_interval_seconds: int = dataclasses.field(
         default=defaults.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         metadata=dict(short="-his", help="the interval at which to send heartbeats in seconds"),
-    )
-    task_timeout_seconds: int = dataclasses.field(
-        default=defaults.DEFAULT_TASK_TIMEOUT_SECONDS,
-        metadata=dict(
-            short="-tts", help="the number of seconds before a task is considered timed out and an error is raised"
-        ),
     )
     death_timeout_seconds: int = dataclasses.field(
         default=defaults.DEFAULT_WORKER_DEATH_TIMEOUT, metadata=dict(short="-dts", help="death timeout seconds")
@@ -70,7 +66,6 @@ class WorkerConfig(ConfigClass):
             raise ValueError("per_worker_task_queue_size must be positive.")
         if (
             self.heartbeat_interval_seconds <= 0
-            or self.task_timeout_seconds < 0
             or self.death_timeout_seconds <= 0
             or self.garbage_collect_interval_seconds <= 0
         ):

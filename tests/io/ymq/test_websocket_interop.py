@@ -5,9 +5,7 @@ import unittest
 import websockets.asyncio.client
 import websockets.asyncio.server
 
-from scaler.io.ymq import BinderSocket, Bytes, ConnectorSocket, IOContext
-
-_MAGIC = b"YMQ\x01"
+from scaler.io.ymq import MAGIC_STRING, BinderSocket, Bytes, ConnectorSocket, IOContext
 
 
 def _encode_message(payload: bytes) -> bytes:
@@ -20,18 +18,18 @@ def _decode_message(frame: bytes) -> bytes:
 
 
 class TestWebSocketInterop(unittest.IsolatedAsyncioTestCase):
-    async def test_ymq_server_websocket_client(self):
+    async def test_ymq_server_websocket_client(self) -> None:
         """A standard websockets client can connect to a YMQ BinderSocket and exchange messages."""
         ctx = IOContext()
         binder = BinderSocket(ctx, "binder")
         address = await binder.bind_to("ws://127.0.0.1:0/")
 
         async with websockets.asyncio.client.connect(repr(address)) as ws:
-            await ws.send(_MAGIC)
+            await ws.send(MAGIC_STRING)
             await ws.send(_encode_message(b"py-ws-client"))
 
             magic = await ws.recv()
-            self.assertEqual(magic, _MAGIC)
+            self.assertEqual(magic, MAGIC_STRING)
 
             identity_frame = await ws.recv()
             assert isinstance(identity_frame, bytes)
@@ -50,18 +48,18 @@ class TestWebSocketInterop(unittest.IsolatedAsyncioTestCase):
             assert isinstance(reply_frame, bytes)
             self.assertEqual(_decode_message(reply_frame), b"hello from ymq")
 
-    async def test_websocket_server_ymq_client(self):
+    async def test_websocket_server_ymq_client(self) -> None:
         """A YMQ ConnectorSocket can connect to a standard websockets server and exchange messages."""
         received: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
         ymq_recv: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
 
         async def handle(ws: websockets.asyncio.server.ServerConnection) -> None:
-            self.assertEqual(await ws.recv(), _MAGIC)
+            self.assertEqual(await ws.recv(), MAGIC_STRING)
             identity_frame = await ws.recv()
             assert isinstance(identity_frame, bytes)
             self.assertEqual(_decode_message(identity_frame), b"connector")
 
-            await ws.send(_MAGIC)
+            await ws.send(MAGIC_STRING)
             await ws.send(_encode_message(b"py-ws-server"))
 
             msg_frame = await ws.recv()

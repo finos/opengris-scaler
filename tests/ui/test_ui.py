@@ -2,23 +2,24 @@ import random
 import time
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.network_util import get_available_tcp_port
 from tests.utility.utility import logging_test_name
 
 
-def noop(sec: int):
+def noop(sec: int) -> int:
     return sec * 1
 
 
-def noop_sleep(sec: int):
+def noop_sleep(sec: int) -> int:
     time.sleep(sec)
     return sec
 
 
-def noop_memory(length: int):
+def noop_memory(length: int) -> int:
     time.sleep(5)
     chunk_size = 1024
     chunks = []
@@ -28,19 +29,21 @@ def noop_memory(length: int):
 
 
 class TestUI(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
-        self.address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
         self._workers = 10
-        self.cluster = SchedulerClusterCombo(address=self.address, n_workers=self._workers, event_loop="builtin")
+        self.cluster = SchedulerClusterCombo(n_workers=self._workers, event_loop="builtin")
+        self.address = self.cluster.scheduler_address
 
+    @override
     def tearDown(self) -> None:
         self.cluster.shutdown()
         pass
 
     @unittest.skip("those are simulation data for UI, not real test case")
-    def test_noop(self):
+    def test_noop(self) -> None:
         with Client(self.address) as client:
             tasks = [random.randint(2, 50) for _ in range(20)]
             with ScopedLogger(f"submit {len(tasks)} noop tasks"):
@@ -62,7 +65,7 @@ class TestUI(unittest.TestCase):
             self.assertEqual(results, tasks)
 
     @unittest.skip("those are simulation data for UI, not real test case")
-    def test_memory_usage(self):
+    def test_memory_usage(self) -> None:
         with Client(self.address) as client:
             tasks = [0, 1, 100, 1024, 1024 * 2, 1024 * 1024, 1024 * 1024 * 2, 1024 * 1024 * 4]
             results = []

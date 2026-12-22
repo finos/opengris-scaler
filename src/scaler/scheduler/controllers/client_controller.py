@@ -1,6 +1,7 @@
+import dataclasses
 import logging
 import time
-from typing import Dict, Optional, Set, Tuple
+from typing import Dict, Optional, Set
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
 from scaler.protocol.capnp import (
@@ -13,28 +14,37 @@ from scaler.protocol.capnp import (
     TaskCancel,
 )
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import ClientController, ObjectController, TaskController, WorkerController
-from scaler.utility.exceptions import ClientShutdownException
+from scaler.scheduler.controllers.mixins import ClientController, ObjectController, TaskController
+from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.one_to_many_dict import OneToManyDict
 
 logger = logging.getLogger(__name__)
 
+UINT16_MAX = 2**16 - 1
+
+
+@dataclasses.dataclass
+class _ConnectedClient:
+    connected_at: float
+    last_seen_at: float
+    heartbeat: ClientHeartbeat
+
 
 class VanillaClientController(ClientController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
 
         self._client_to_task_ids: OneToManyDict[ClientID, TaskID] = OneToManyDict()
 
-        self._binder: Optional[AsyncBinder] = None
-        self._binder_monitor: Optional[AsyncPublisher] = None
-        self._object_controller: Optional[ObjectController] = None
-        self._task_controller: Optional[TaskController] = None
-        self._worker_controller: Optional[WorkerController] = None
+        self._binder: AsyncBinder
+        self._binder_monitor: AsyncPublisher
+        self._object_controller: ObjectController
+        self._task_controller: TaskController
+        self._worker_manager_controller: WorkerManagerController
 
-        self._client_last_seen: Dict[ClientID, Tuple[float, ClientHeartbeat]] = dict()
+        self._connected_clients: Dict[ClientID, _ConnectedClient] = dict()
 
     def register(
         self,
@@ -42,26 +52,26 @@ class VanillaClientController(ClientController, Looper, Reporter):
         binder_monitor: AsyncPublisher,
         object_controller: ObjectController,
         task_controller: TaskController,
-        worker_controller: WorkerController,
-    ):
+        worker_manager_controller: WorkerManagerController,
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
         self._object_controller = object_controller
         self._task_controller = task_controller
-        self._worker_controller = worker_controller
+        self._worker_manager_controller = worker_manager_controller
 
     def get_client_task_ids(self, client_id: ClientID) -> Set[TaskID]:
         return self._client_to_task_ids.get_values(client_id)
 
     def has_client_id(self, client_id: ClientID) -> bool:
-        return client_id in self._client_last_seen
+        return client_id in self._connected_clients
 
     def get_client_id(self, task_id: TaskID) -> Optional[ClientID]:
         if not self._client_to_task_ids.has_value(task_id):
             return None
         return self._client_to_task_ids.get_key(task_id)
 
-    def on_task_begin(self, client_id: ClientID, task_id: TaskID):
+    def on_task_begin(self, client_id: ClientID, task_id: TaskID) -> None:
         self._client_to_task_ids.add(client_id, task_id)
 
     def on_task_finish(self, task_id: TaskID) -> Optional[ClientID]:
@@ -76,7 +86,7 @@ class VanillaClientController(ClientController, Looper, Reporter):
             return None
         return self._client_to_task_ids.remove_value(task_id)
 
-    async def on_heartbeat(self, client_id: ClientID, info: ClientHeartbeat):
+    async def on_heartbeat(self, client_id: ClientID, info: ClientHeartbeat) -> None:
         object_storage_address = self._config_controller.get_config("advertised_object_storage_address")
 
         await self._binder.send(
@@ -90,22 +100,24 @@ class VanillaClientController(ClientController, Looper, Reporter):
             ),
             detached=True,
         )
-        if client_id not in self._client_last_seen:
+        now = time.time()
+        connected = self._connected_clients.get(client_id)
+        if connected is None:
             logger.info(f"{client_id!r} connected")
-
-        self._client_last_seen[client_id] = (time.time(), info)
-
-    def notice_client_activity(self, client_id: ClientID):
-        # Any inbound message from a tracked client counts as liveness for
-        # the heartbeat-based timeout. We deliberately don't register new
-        # clients here -- a client must complete the proper ClientHeartbeat
-        # handshake before it shows up in ``_client_last_seen``.
-        existing = self._client_last_seen.get(client_id)
-        if existing is None:
+            self._connected_clients[client_id] = _ConnectedClient(connected_at=now, last_seen_at=now, heartbeat=info)
             return
-        self._client_last_seen[client_id] = (time.time(), existing[1])
 
-    async def on_client_disconnect(self, client_id: ClientID, request: ClientDisconnect):
+        connected.last_seen_at = now
+        connected.heartbeat = info
+
+    def notice_client_activity(self, client_id: ClientID) -> None:
+        # Any message from a tracked client counts as liveness; only a heartbeat registers a new one.
+        connected = self._connected_clients.get(client_id)
+        if connected is None:
+            return
+        connected.last_seen_at = time.time()
+
+    async def on_client_disconnect(self, client_id: ClientID, request: ClientDisconnect) -> None:
         if request.disconnectType == ClientDisconnect.DisconnectType.disconnect:
             await self.__on_client_disconnect(client_id)
             return
@@ -122,51 +134,57 @@ class VanillaClientController(ClientController, Looper, Reporter):
         if self._config_controller.get_config("protected"):
             return
 
-        await self._worker_controller.on_client_shutdown(client_id)
+        await self._worker_manager_controller.begin_shutdown()
 
-        raise ClientShutdownException(f"received client shutdown from {client_id!r}, quitting")
-
-    async def routine(self):
+    async def routine(self) -> None:
         await self.__routine_cleanup_clients()
 
     def get_status(self) -> ClientManagerStatus:
+        now = time.time()
         return ClientManagerStatus(
-            clientToNumOfTask=[
-                ClientManagerStatus.Pair(
-                    client=client,
+            clients=[
+                ClientManagerStatus.ClientStatus(
+                    clientId=client_id,
                     numTask=(
-                        len(self._client_to_task_ids.get_values(client))
-                        if self._client_to_task_ids.has_key(client)
+                        len(self._client_to_task_ids.get_values(client_id))
+                        if self._client_to_task_ids.has_key(client_id)
                         else 0
                     ),
+                    resource=connected.heartbeat.resource,
+                    latencyMicroseconds=connected.heartbeat.latencyMicroseconds,
+                    lastSeenSeconds=min(int(now - connected.last_seen_at), UINT16_MAX),
+                    connectedSeconds=int(now - connected.connected_at),
+                    hostname=connected.heartbeat.hostname,
                 )
-                for client in self._client_last_seen.keys()
+                for client_id, connected in self._connected_clients.items()
             ]
         )
 
-    async def __routine_cleanup_clients(self):
+    async def __routine_cleanup_clients(self) -> None:
         now = time.time()
         dead_clients = {
-            client
-            for client, (last_seen, info) in self._client_last_seen.items()
-            if now - last_seen > self._config_controller.get_config("client_timeout_seconds")
+            client_id
+            for client_id, connected in self._connected_clients.items()
+            if now - connected.last_seen_at > self._config_controller.get_config("client_timeout_seconds")
         }
 
         for client in dead_clients:
             await self.__on_client_disconnect(client)
 
-    async def __on_client_disconnect(self, client_id: ClientID):
+    async def __on_client_disconnect(self, client_id: ClientID) -> None:
         logger.info(f"{client_id!r} disconnected")
-        if client_id in self._client_last_seen:
-            self._client_last_seen.pop(client_id)
+        self._connected_clients.pop(client_id, None)
 
         await self.__cancel_client_all_tasks(client_id)
         self._object_controller.clean_client(client_id)
 
-    async def __cancel_client_all_tasks(self, client_id: ClientID):
+    async def __cancel_client_all_tasks(self, client_id: ClientID) -> None:
         if client_id not in self._client_to_task_ids.keys():
             return
 
+        # a worker refuses an unforced cancel of a task it is already running, and the client is gone
+        cancel_flags = TaskCancel.TaskCancelFlags(force=True)
+
         tasks = self._client_to_task_ids.get_values(client_id).copy()
         for task in tasks:
-            await self._task_controller.on_task_cancel(client_id, TaskCancel(taskId=task))
+            await self._task_controller.on_task_cancel(client_id, TaskCancel(taskId=task, flags=cancel_flags))

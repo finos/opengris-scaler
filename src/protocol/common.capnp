@@ -15,21 +15,6 @@ enum TaskCancelConfirmType {
     cancelNotFound @2;         # if cancel cannot find such task
 }
 
-enum TaskTransition {
-    hasCapacity @0;
-    taskResultSuccess @1;
-    taskResultFailed @2;
-    taskResultWorkerDied @3;
-    taskCancel @4;
-    taskCancelConfirmCanceled @5;
-    taskCancelConfirmFailed @6;
-    taskCancelConfirmNotFound @7;
-    balanceTaskCancel @8;
-    workerDisconnect @9;
-    schedulerHasTask @10;
-    schedulerHasNoTask @11;
-}
-
 enum TaskState {
     inactive @0;
     running @1;
@@ -40,24 +25,20 @@ enum TaskState {
     failedWorkerDied @6;
     canceled @7;
     canceledNotFound @8;
-    balanceCanceled @9;
-    workerDisconnecting @10;
+    failedSchedulerFault @9;  # a scheduler transition action raised, the client is sent a failed result
 }
 
 enum WorkerState {
-    connected @0;
+    active @0;        # takes new tasks
     disconnected @1;
-}
-
-struct TaskCapability {
-    name @0 :Text;      # the name of the capability provided by the worker/required by the task (e.g. "gpu" or "linux")
-    value @1 :Int64;    # the quantity of the capability provided/required. Use -1 for quantity-less capabilities
+    draining @2;      # takes no new task, and exits once its running tasks finish
 }
 
 struct ObjectMetadata {
     objectIds @0 :List(Data);
     objectTypes @1 :List(ObjectContentType);
     objectNames @2 :List(Data);
+    objectSizes @3 :List(UInt64);  # payload bytes per object, so the monitor can show what a task moves
 
     enum ObjectContentType {
         serializer @0;

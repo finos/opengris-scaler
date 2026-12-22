@@ -11,15 +11,17 @@ import asyncio
 import unittest
 from typing import List, Tuple
 
+from typing_extensions import override
+
 from scaler.config.types.address import AddressConfig
 from scaler.io.utility import deserialize
 from scaler.io.ymq import ConnectorSocket, IOContext, SocketStopRequestedError
 from scaler.io.ymq_async_binder import YMQAsyncBinder
-from scaler.protocol.capnp import BaseMessage, DisconnectRequest
-from scaler.utility.identifiers import WorkerID
+from scaler.protocol.capnp import BaseMessage, ClientDisconnect
 
 
 class TestYMQAsyncBinderSend(unittest.IsolatedAsyncioTestCase):
+    @override
     async def asyncSetUp(self) -> None:
         self._received: List[Tuple[bytes, BaseMessage]] = []
 
@@ -27,6 +29,7 @@ class TestYMQAsyncBinderSend(unittest.IsolatedAsyncioTestCase):
         self._binder = YMQAsyncBinder(self._context, identity=b"binder-under-test", callback=self._on_receive)
         await self._binder.bind(AddressConfig.from_string("tcp://127.0.0.1:0"))
 
+    @override
     async def asyncTearDown(self) -> None:
         # Destroy here rather than only in the tests: a binder left alive is destroyed by __del__ at
         # interpreter exit instead, which dead-locks on the GIL (finos/opengris-scaler#945), so a failing
@@ -37,8 +40,9 @@ class TestYMQAsyncBinderSend(unittest.IsolatedAsyncioTestCase):
         self._received.append((address, message))
 
     @staticmethod
-    def _make_message() -> DisconnectRequest:
-        return DisconnectRequest(worker=WorkerID.generate_worker_id("nobody"))
+    def _make_message() -> ClientDisconnect:
+        # Any message with a payload will do; this one just has to survive the round trip.
+        return ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect)
 
     async def test_detached_send_does_not_wait_for_the_peer(self) -> None:
         """A detached send returns without waiting for a peer that never connects."""
@@ -77,10 +81,11 @@ class TestYMQAsyncBinderSend(unittest.IsolatedAsyncioTestCase):
         await self._binder.send(b"peer", message, detached=False)  # completes once the peer identifies itself
 
         ymq_msg = await asyncio.wait_for(connector.recv_message(), timeout=5.0)
+        assert ymq_msg.payload.data is not None
         received = deserialize(ymq_msg.payload.data)
 
-        assert isinstance(received, DisconnectRequest)
-        self.assertEqual(received.worker, message.worker)
+        assert isinstance(received, ClientDisconnect)
+        self.assertEqual(received.disconnectType, message.disconnectType)
 
 
 if __name__ == "__main__":

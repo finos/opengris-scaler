@@ -1,16 +1,17 @@
 from enum import IntEnum
 from typing import Any, ClassVar
 
-from scaler.utility.identifiers import ClientID
+from typing_extensions import Buffer
+
+from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.identifiers import ObjectID as ScalerObjectID
-from scaler.utility.identifiers import TaskID, WorkerID
 
 class CapnpStruct:
     def __init__(self, **kwargs: Any) -> None: ...
     def to_bytes(self) -> bytes: ...
     def get_message(self) -> "CapnpStruct": ...
     @classmethod
-    def from_bytes(cls, data: bytes | bytearray, traversal_limit_in_words: int = ...) -> Any:
+    def from_bytes(cls, data: Buffer, traversal_limit_in_words: int = ...) -> Any:
         """Deserialize zero-copy: fields are read lazily from *data*'s buffer.
         If *data* is a bytearray, mutations to it after this call are visible
         on first field access.  Pass bytes for an immutable view."""
@@ -31,20 +32,6 @@ class TaskCancelConfirmType(IntEnum):
     cancelFailed = 1
     cancelNotFound = 2
 
-class TaskTransition(IntEnum):
-    hasCapacity = 0
-    taskResultSuccess = 1
-    taskResultFailed = 2
-    taskResultWorkerDied = 3
-    taskCancel = 4
-    taskCancelConfirmCanceled = 5
-    taskCancelConfirmFailed = 6
-    taskCancelConfirmNotFound = 7
-    balanceTaskCancel = 8
-    workerDisconnect = 9
-    schedulerHasTask = 10
-    schedulerHasNoTask = 11
-
 class TaskState(IntEnum):
     inactive = 0
     running = 1
@@ -55,18 +42,12 @@ class TaskState(IntEnum):
     failedWorkerDied = 6
     canceled = 7
     canceledNotFound = 8
-    balanceCanceled = 9
-    workerDisconnecting = 10
+    failedSchedulerFault = 9
 
 class WorkerState(IntEnum):
-    connected = 0
+    active = 0
     disconnected = 1
-
-class TaskCapability(CapnpStruct):
-    name: str
-    value: int
-    @staticmethod
-    def new_msg(name: str, value: int) -> "TaskCapability": ...
+    draining = 2
 
 class ObjectMetadata(CapnpStruct):
     class ObjectContentType(IntEnum):
@@ -76,6 +57,7 @@ class ObjectMetadata(CapnpStruct):
     objectIds: Any
     objectTypes: Any
     objectNames: Any
+    objectSizes: Any
 
     @staticmethod
     def new_msg(object_ids: Any, object_types: Any = ..., object_names: Any = ...) -> "ObjectMetadata": ...
@@ -92,14 +74,28 @@ class Resource(CapnpStruct):
     rss: int
 
 class ObjectManagerStatus(CapnpStruct):
+    class ObjectStorageStatus(CapnpStruct):
+        objectCount: int
+        uniqueCount: int
+        totalBytes: int
+        pendingRequests: int
+        pendingObjects: int
+        oldestPendingSeconds: int
+
     numberOfObjects: int
+    storage: ObjectStorageStatus
 
 class ClientManagerStatus(CapnpStruct):
-    class Pair(CapnpStruct):
-        client: ClientID
+    class ClientStatus(CapnpStruct):
+        clientId: ClientID
         numTask: int
+        resource: Resource
+        latencyMicroseconds: int
+        lastSeenSeconds: int
+        connectedSeconds: int
+        hostname: str
 
-    clientToNumOfTask: Any
+    clients: Any
 
 class TaskManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
@@ -114,6 +110,8 @@ class ProcessorStatus(CapnpStruct):
     hasTask: bool
     suspended: bool
     resource: Resource
+    currentTaskId: bytes
+    taskAgeSeconds: int
 
 class WorkerStatus(CapnpStruct):
     workerId: WorkerID
@@ -124,26 +122,36 @@ class WorkerStatus(CapnpStruct):
     sent: int
     queued: int
     suspended: int
-    lagUS: int
-    lastS: int
+    lagMicroseconds: int
+    lastSeenSeconds: int
     itl: str
     processorStatuses: Any
+    hostname: str
+    netSentBytes: int
+    netRecvBytes: int
+    state: WorkerState
 
 class WorkerManagerStatus(CapnpStruct):
     workers: Any
 
+class UnitCounts(CapnpStruct):
+    pending: int
+    active: int
+    draining: int
+    stopping: int
+
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
-        workerManagerID: bytes
+        workerManagerID: WorkerManagerID
         workerIDs: Any
 
     class WorkerManagerDetail(CapnpStruct):
-        workerManagerID: bytes
+        workerManagerID: WorkerManagerID
         identity: str
-        lastSeenS: int
+        lastSeenSeconds: int
         maxTaskConcurrency: int
         capabilities: str
-        pendingWorkers: int
+        units: UnitCounts
 
     managedWorkers: Any
     workerManagerDetails: Any
@@ -162,11 +170,13 @@ class Task(BaseMessage):
     metadata: bytes
     funcObjectId: ScalerObjectID
     functionArgs: Any
-    capabilities: Any
+    capabilities: list[str]
 
     class Argument(CapnpStruct):
         type: Any
         data: bytes
+        keyword: str
+        shared: bool
 
         class ArgumentType(IntEnum):
             task = 0
@@ -215,7 +225,8 @@ class GraphTask(BaseMessage):
 
 class ClientHeartbeat(BaseMessage):
     resource: Resource
-    latencyUS: int
+    latencyMicroseconds: int
+    hostname: str
 
 class ClientHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
@@ -225,20 +236,27 @@ class WorkerHeartbeat(BaseMessage):
     rssFree: int
     queueSize: int
     queuedTasks: int
-    latencyUS: int
+    latencyMicroseconds: int
     taskLock: bool
     processors: Any
-    capabilities: Any
-    workerManagerID: bytes
+    capabilities: list[str]
+    workerManagerID: WorkerManagerID
     memLimit: int
+    hostname: str
+    netSentBytes: int
+    netRecvBytes: int
+    state: WorkerState
 
 class WorkerHeartbeatEcho(BaseMessage):
     objectStorageAddress: ObjectStorageAddress
 
 class WorkerManagerHeartbeat(BaseMessage):
     maxTaskConcurrency: int
-    capabilities: Any
-    workerManagerID: bytes
+    capabilities: list[str]
+    workerManagerID: WorkerManagerID
+    activeTaskConcurrency: int
+    assignedTasks: int
+    units: UnitCounts
 
 class WorkerManagerHeartbeatEcho(BaseMessage): ...
 
@@ -247,7 +265,7 @@ class WorkerManagerCommand(BaseMessage):
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int
-        capabilities: Any
+        capabilities: list[str]
 
 class ObjectInstruction(BaseMessage):
     instructionType: "ObjectInstruction.ObjectInstructionType"
@@ -259,11 +277,12 @@ class ObjectInstruction(BaseMessage):
         delete = 1
         clear = 2
 
-class DisconnectRequest(BaseMessage):
-    worker: WorkerID
-
-class DisconnectResponse(BaseMessage):
-    worker: WorkerID
+class WorkerDisconnectNotification(BaseMessage): ...
+class UnitShutdown(BaseMessage): ...
+class UnitHello(BaseMessage): ...
+class UnitAdmit(BaseMessage): ...
+class UnitDraining(BaseMessage): ...
+class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class ClientDisconnect(BaseMessage):
     disconnectType: "ClientDisconnect.DisconnectType"
@@ -276,7 +295,18 @@ class ClientShutdownResponse(BaseMessage):
     accepted: bool
 
 class StateClient(BaseMessage): ...
-class StateObject(BaseMessage): ...
+
+class StateObject(BaseMessage):
+    class ObjectDetail(CapnpStruct):
+        objectId: ObjectID
+        name: bytes
+        objectType: ObjectMetadata.ObjectContentType
+        size: int
+        creator: ClientID
+        taskCount: int
+
+    objects: Any
+    totalObjects: int
 
 class StateBalanceAdvice(BaseMessage):
     workerId: WorkerID
@@ -295,15 +325,18 @@ class StateScheduler(BaseMessage):
 class StateWorker(BaseMessage):
     workerId: WorkerID
     state: WorkerState
-    capabilities: Any
+    capabilities: list[str]
 
 class StateTask(BaseMessage):
     taskId: TaskID
     functionName: bytes
     state: TaskState
     worker: WorkerID
-    capabilities: Any
+    capabilities: list[str]
     metadata: bytes
+    objectBytes: int
+    client: ClientID
+    event: str
 
 class StateGraphTask(BaseMessage):
     graphTaskId: TaskID
@@ -316,6 +349,7 @@ class StateGraphTask(BaseMessage):
         target = 1
 
 class ProcessorInitialized(BaseMessage): ...
+class ProcessorStop(BaseMessage): ...
 
 class InformationRequest(BaseMessage):
     request: bytes
@@ -335,8 +369,6 @@ class Message(CapnpUnionStruct):
     clientHeartbeatEcho: ClientHeartbeatEcho
     workerHeartbeat: WorkerHeartbeat
     workerHeartbeatEcho: WorkerHeartbeatEcho
-    disconnectRequest: DisconnectRequest
-    disconnectResponse: DisconnectResponse
     stateClient: StateClient
     stateObject: StateObject
     stateBalanceAdvice: StateBalanceAdvice
@@ -352,6 +384,13 @@ class Message(CapnpUnionStruct):
     workerManagerHeartbeat: WorkerManagerHeartbeat
     workerManagerHeartbeatEcho: WorkerManagerHeartbeatEcho
     workerManagerCommand: WorkerManagerCommand
+    workerDisconnectNotification: WorkerDisconnectNotification
+    unitShutdown: UnitShutdown
+    workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
+    processorStop: ProcessorStop
+    unitHello: UnitHello
+    unitAdmit: UnitAdmit
+    unitDraining: UnitDraining
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]

@@ -1,10 +1,12 @@
 import asyncio
+import contextlib
 import logging
 from collections import deque
-from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Tuple
+from typing import AsyncGenerator, Deque, Dict, List, Literal, Optional, Set, Tuple, assert_never
 
-from scaler.io.mixins import AsyncBinder, AsyncPublisher
+from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher
 from scaler.protocol.capnp import (
+    ObjectMetadata,
     StateTask,
     Task,
     TaskCancel,
@@ -14,9 +16,7 @@ from scaler.protocol.capnp import (
     TaskResult,
     TaskResultType,
     TaskState,
-    TaskTransition,
 )
-from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import (
     ClientController,
@@ -25,77 +25,118 @@ from scaler.scheduler.controllers.mixins import (
     TaskController,
     WorkerController,
 )
-from scaler.scheduler.task.task_state_machine import TaskStateMachine
+from scaler.scheduler.task.task_event import (
+    WORKER_REPORTED_TASK_EVENTS,
+    BalanceCancelRequested,
+    CancelConfirmCanceled,
+    CancelConfirmFailed,
+    CancelConfirmNotFound,
+    HasCapacity,
+    TaskCancelRequested,
+    TaskEvent,
+    TaskResultReceived,
+    WorkerDisconnected,
+    WorkerReportedTaskEvent,
+)
+from scaler.scheduler.task.task_state_machine import TERMINAL_TASK_STATES, TaskStateMachine
 from scaler.scheduler.task.task_state_manager import TaskStateManager
-from scaler.utility.identifiers import ClientID, TaskID, WorkerID
+from scaler.utility.exceptions import SchedulerError
+from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID
 from scaler.utility.mixins import Looper, Reporter
+from scaler.utility.serialization import serialize_failure
 
 logger = logging.getLogger(__name__)
 
 
+# A transition holds its machine's lock for a few sends and no I/O waits, so this is not a tuning knob balancing
+# throughput against latency: it is the point past which the only remaining explanation is a deadlock. It sits well
+# below the 60 second worker and client timeouts, so a stuck lock reports itself as a specific error naming the task
+# rather than resurfacing later as a worker or client being declared dead. If it ever fires, fix the cycle.
+LOCK_ACQUIRE_TIMEOUT_SECONDS = 10
+
+# The state that each action can produce. pyrefly checks every return against these, so the behavior of an action
+# cannot widen without its annotation widening too.
+DispatchTargetStates = Literal[TaskState.inactive, TaskState.running]
+HasCapacityTargetStates = Literal[TaskState.running]
+TaskCancelTargetStates = Literal[TaskState.canceled, TaskState.canceling, TaskState.canceledNotFound]
+BalanceCancelTargetStates = Literal[TaskState.balanceCanceling]
+TaskResultTargetStates = Literal[TaskState.success, TaskState.failed, TaskState.failedWorkerDied]
+CancelConfirmCanceledTargetStates = Literal[TaskState.canceled, TaskState.inactive, TaskState.running]
+CancelConfirmFailedTargetStates = Literal[TaskState.running]
+CancelConfirmNotFoundTargetStates = Literal[TaskState.canceledNotFound, TaskState.inactive, TaskState.running]
+DisconnectTargetStates = Literal[TaskState.inactive, TaskState.running, TaskState.canceled]
+
+
+def task_object_ids(task: Task) -> Set[ObjectID]:
+    """The objects a task names: its function and every argument that is one, each named once."""
+    arguments = (
+        ObjectID(argument.data)
+        for argument in task.functionArgs
+        if argument.type == Task.Argument.ArgumentType.objectID
+    )
+    return {task.funcObjectId, *arguments}
+
+
+def task_result_target(result_type: TaskResultType) -> TaskResultTargetStates:
+    match result_type:
+        case TaskResultType.success:
+            return TaskState.success
+        case TaskResultType.failed:
+            return TaskState.failed
+        case TaskResultType.failedWorkerDied:
+            return TaskState.failedWorkerDied
+        case _:
+            assert_never(result_type)
+
+
 class VanillaTaskController(TaskController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController):
+    def __init__(self, config_controller: VanillaConfigController) -> None:
         self._config_controller = config_controller
-        self._binder: Optional[AsyncBinder] = None
-        self._binder_monitor: Optional[AsyncPublisher] = None
+        self._binder: AsyncBinder
+        self._binder_monitor: AsyncPublisher
+        self._connector_storage: AsyncObjectStorageConnector
 
-        self._client_controller: Optional[ClientController] = None
-        self._object_controller: Optional[ObjectController] = None
-        self._worker_controller: Optional[WorkerController] = None
+        self._client_controller: ClientController
+        self._object_controller: ObjectController
+        self._worker_controller: WorkerController
 
-        self._graph_controller: Optional[GraphTaskController] = None
+        self._graph_controller: GraphTaskController
 
         self._task_id_to_task: Dict[TaskID, Task] = dict()
+        # Live tasks naming each object, counted as tasks arrive and leave: a status report reads it per object.
+        self._object_task_counts: Dict[ObjectID, int] = dict()
         self._task_state_manager: TaskStateManager = TaskStateManager(debug=True)
 
-        self._unassigned: Deque[TaskID] = deque()  # type: ignore[misc]
-
-        self._state_functions: Dict[TaskState, Callable[[*Tuple[Any, ...]], Awaitable[None]]] = {
-            TaskState.inactive: self.__state_inactive,
-            TaskState.running: self.__state_running,
-            TaskState.canceling: self.__state_canceling,
-            TaskState.balanceCanceling: self.__state_balance_canceling,
-            TaskState.workerDisconnecting: self.__state_worker_disconnecting,
-            TaskState.canceled: self.__state_canceled,
-            TaskState.canceledNotFound: self.__state_canceled_not_found,
-            TaskState.success: self.__state_success,
-            TaskState.failed: self.__state_failed,
-            TaskState.failedWorkerDied: self.__state_failed_worker_died,
-        }
-        self._task_result_transition_map = {
-            TaskResultType.success: TaskTransition.taskResultSuccess,
-            TaskResultType.failed: TaskTransition.taskResultFailed,
-            TaskResultType.failedWorkerDied: TaskTransition.taskResultWorkerDied,
-        }
-        self._task_cancel_confirm_transition_map = {
-            TaskCancelConfirmType.canceled: TaskTransition.taskCancelConfirmCanceled,
-            TaskCancelConfirmType.cancelNotFound: TaskTransition.taskCancelConfirmNotFound,
-            TaskCancelConfirmType.cancelFailed: TaskTransition.taskCancelConfirmFailed,
-        }
+        self._unassigned: Deque[TaskID] = deque()
 
     def register(
         self,
         binder: AsyncBinder,
         binder_monitor: AsyncPublisher,
+        connector_storage: AsyncObjectStorageConnector,
         client_controller: ClientController,
         object_controller: ObjectController,
         worker_controller: WorkerController,
         graph_controller: GraphTaskController,
-    ):
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
+        self._connector_storage = connector_storage
 
         self._client_controller = client_controller
         self._object_controller = object_controller
         self._worker_controller = worker_controller
         self._graph_controller = graph_controller
 
-    async def routine(self):
+    async def routine(self) -> None:
         # TODO: we don't need loop task anymore, but I will leave this routine API here in case we need in the future
         pass
 
-    async def on_task_new(self, task: Task):
-        task.capabilities = capabilities_to_dict(task.capabilities)
+    def get_task_count(self, object_id: ObjectID) -> int:
+        """How many live tasks name this object as their function or as an argument."""
+        return self._object_task_counts.get(object_id, 0)
+
+    async def on_task_new(self, task: Task) -> None:
         if self._task_state_manager.get_state_machine(task.taskId) is not None:
             logger.error(
                 f"{task.taskId!r}: state machine already exists: "
@@ -103,12 +144,23 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             )
             return
 
-        state_machine = self._task_state_manager.add_state_machine(task.taskId)
-        await self.__state_inactive(task_id=task.taskId, state_machine=state_machine, task=task)
+        # the first entry into inactive takes no transition, the machine starts there by construction
+        self._task_state_manager.add_state_machine(task.taskId)
 
-    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel):
-        state_machine = self._task_state_manager.get_state_machine(task_cancel.taskId)
-        if state_machine is None:
+        self._client_controller.on_task_begin(task.source, task.taskId)
+        self.__hold_task(task)
+
+        worker_id = self._worker_controller.acquire_worker(task)
+        if not worker_id.is_valid():
+            # put task on hold until a worker is added or a task is finished/canceled (means have capacity)
+            self._unassigned.append(task.taskId)
+            await self.__send_monitor(task.taskId, TaskState.inactive, event_name="")
+            return
+
+        await self.__route(HasCapacity(task_id=task.taskId, worker_id=worker_id))
+
+    async def on_task_cancel(self, client_id: ClientID, task_cancel: TaskCancel) -> None:
+        if self._task_state_manager.get_state_machine(task_cancel.taskId) is None:
             logger.error(f"{task_cancel.taskId!r}: task not exists while received TaskCancel, send TaskCancelConfirm")
 
             task_cancel_confirm = TaskCancelConfirm(
@@ -121,83 +173,44 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             await self._binder.send(client_id, task_cancel_confirm, detached=True)
             return
 
-        if state_machine.current_state() == TaskState.inactive:
-            await self.__routing(
-                task_cancel.taskId,
-                TaskTransition.taskCancel,
-                task_cancel_confirm=TaskCancelConfirm(
-                    taskId=task_cancel.taskId, cancelConfirmType=TaskCancelConfirmType.canceled
-                ),
-            )
-            return
+        await self.__route(
+            TaskCancelRequested(task_id=task_cancel.taskId, client_id=client_id, task_cancel=task_cancel)
+        )
 
-        await self.__routing(task_cancel.taskId, TaskTransition.taskCancel, client=client_id, task_cancel=task_cancel)
+    async def on_task_balance_cancel(self, task_id: TaskID) -> None:
+        await self.__route(BalanceCancelRequested(task_id=task_id))
 
-    async def on_task_balance_cancel(self, task_id: TaskID):
-        state_machine = self._task_state_manager.get_state_machine(task_id)
-        if state_machine is None or state_machine.current_state() != TaskState.running:
-            # Only a running task can be balance-canceled. If a previous balance-cancel is still in flight
-            # (the task is already balanceCanceling because a saturated worker has not confirmed it) the
-            # balancer keeps re-advising the same move; skip it rather than re-issue an invalid transition.
-            return
-        await self.__routing(task_id, TaskTransition.balanceTaskCancel)
-
-    async def on_task_cancel_confirm(self, task_cancel_confirm: TaskCancelConfirm):
+    async def on_task_cancel_confirm(self, worker_id: WorkerID, task_cancel_confirm: TaskCancelConfirm) -> None:
+        task_id = task_cancel_confirm.taskId
         cancel_confirm_type = TaskCancelConfirmType(task_cancel_confirm.cancelConfirmType.value)
-        transition = self._task_cancel_confirm_transition_map.get(cancel_confirm_type, None)
-        if transition is None:
-            raise ValueError(f"unknown TaskCancelConfirmType: {task_cancel_confirm.cancelConfirmType}")
 
-        state_machine = self._task_state_manager.get_state_machine(task_cancel_confirm.taskId)
-        if state_machine is None:
-            logger.error(
-                f"{task_cancel_confirm.taskId!r}: task not exists while received TaskCancelTaskCancelConfirm, ignore"
-            )
-            return
+        event: TaskEvent
+        match cancel_confirm_type:
+            case TaskCancelConfirmType.canceled:
+                event = CancelConfirmCanceled(
+                    task_id=task_id, worker_id=worker_id, task_cancel_confirm=task_cancel_confirm
+                )
+            case TaskCancelConfirmType.cancelFailed:
+                event = CancelConfirmFailed(
+                    task_id=task_id, worker_id=worker_id, task_cancel_confirm=task_cancel_confirm
+                )
+            case TaskCancelConfirmType.cancelNotFound:
+                event = CancelConfirmNotFound(
+                    task_id=task_id, worker_id=worker_id, task_cancel_confirm=task_cancel_confirm
+                )
+            case _:
+                assert_never(cancel_confirm_type)
 
-        current_state = state_machine.current_state()
-        if current_state == TaskState.balanceCanceling and cancel_confirm_type == TaskCancelConfirmType.canceled:
-            # if balance cancel success
-            task = self._task_id_to_task[task_cancel_confirm.taskId]
-            await self.__routing(task_cancel_confirm.taskId, transition, task=task)
-            return
+        await self.__route(event)
 
-        if (
-            current_state in {TaskState.canceling, TaskState.balanceCanceling}
-            and cancel_confirm_type == TaskCancelConfirmType.cancelFailed
-        ):
-            # cancel failed (task is ongoing on worker), pass worker_id so __state_running can identify the
-            # previous state and wait for the real result
-            worker_id = self._worker_controller.get_worker_by_task_id(task_cancel_confirm.taskId)
-            await self.__routing(task_cancel_confirm.taskId, transition, worker_id=worker_id)
-            return
+    async def on_task_result(self, worker_id: WorkerID, result: TaskResult) -> None:
+        await self.__route(TaskResultReceived(task_id=result.taskId, worker_id=worker_id, task_result=result))
 
-        await self.__routing(task_cancel_confirm.taskId, transition, task_cancel_confirm=task_cancel_confirm)
-
-    async def on_task_result(self, task_result: TaskResult):
-        result_type = TaskResultType(task_result.resultType.value)
-        transition = self._task_result_transition_map.get(result_type, None)
-        if transition is None:
-            raise ValueError(f"unknown TaskResultType: {task_result.resultType}")
-
-        await self.__routing(task_result.taskId, transition, task_result=task_result)
-
-    async def on_worker_connect(self, worker_id: WorkerID):
+    async def on_worker_connect(self, worker_id: WorkerID) -> None:
         await self.__retry_unassignable()
 
-    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID):
-        state_machine = self._task_state_manager.get_state_machine(task_id)
-        if state_machine is not None and state_machine.current_state() == TaskState.canceling:
-            # canceling routes workerDisconnect to canceled, whose handler takes a TaskCancelConfirm, not
-            # the worker_id the workerDisconnecting targets take.
-            await self.__routing(
-                task_id,
-                TaskTransition.workerDisconnect,
-                task_cancel_confirm=TaskCancelConfirm(taskId=task_id, cancelConfirmType=TaskCancelConfirmType.canceled),
-            )
-            return
-
-        await self.__routing(task_id, TaskTransition.workerDisconnect, worker_id=worker_id)
+    async def on_worker_disconnect(self, task_id: TaskID, worker_id: WorkerID) -> None:
+        await self.__route(WorkerDisconnected(task_id=task_id, worker_id=worker_id))
 
     def get_status(self) -> TaskManagerStatus:
         statistics = self._task_state_manager.get_statistics()
@@ -208,149 +221,462 @@ class VanillaTaskController(TaskController, Looper, Reporter):
             ]
         )
 
-    async def __state_inactive(self, task_id: TaskID, state_machine: TaskStateMachine, task: Task):
-        assert task_id == task.taskId
-        assert state_machine.current_state() == TaskState.inactive
+    async def __acquire_machine(self, event: TaskEvent) -> Optional[TaskStateMachine]:
+        """Take the lock of the machine for an event, or return None with the reason logged.
 
-        if state_machine.previous_state() == TaskState.balanceCanceling:
-            # balance cancel confirmed: deregister the task from its old worker before re-acquiring
-            await self._worker_controller.on_task_done(task_id)
+        Returning None always means no lock is held, including for the refusal that can only be decided after the
+        acquire, which releases before it returns. The caller therefore owns the lock if and only if this returns a
+        machine.
+        """
 
-        self._client_controller.on_task_begin(task.source, task.taskId)
-        self._task_id_to_task[task.taskId] = task
+        state_machine = self._task_state_manager.get_state_machine(event.task_id)
+        if state_machine is None:
+            logger.error(f"{event.task_id!r}: received {type(event).__name__} for non-existent state machine")
+            return None
 
-        worker_id = self._worker_controller.acquire_worker(self._task_id_to_task[task_id])
-        if not worker_id.is_valid():
-            # put task on hold until there is worker is added or task is finished/canceled (means have capacity)
-            self._unassigned.append(task_id)
-            await self.__send_monitor(task.taskId, self._object_controller.get_object_name(task.funcObjectId))
+        # not wait_for: before Python 3.12 it drops a cancel landing as the lock is taken, and the routine never stops
+        try:
+            async with asyncio.timeout(LOCK_ACQUIRE_TIMEOUT_SECONDS):
+                await state_machine.lock.acquire()
+        except TimeoutError:
+            logger.error(
+                f"{event.task_id!r}: lock not acquired in {LOCK_ACQUIRE_TIMEOUT_SECONDS}s, dropping "
+                f"{type(event).__name__}, path: {state_machine.get_path()}"
+            )
+            return None
+
+        # it's possible that the state machine for this task was changed (or removed) by the last lock-holder
+        # we do one more check just to be sure
+        if self._task_state_manager.get_state_machine(event.task_id) is not state_machine:
+            logger.info(f"{event.task_id!r}: {type(event).__name__} arrived after the task was removed")
+            state_machine.lock.release()
+            return None
+
+        return state_machine
+
+    @contextlib.asynccontextmanager
+    async def __locked_machine(self, event: TaskEvent) -> AsyncGenerator[Optional[TaskStateMachine], None]:
+        """Yield the machine for an event with its lock held, or None if the event cannot be applied."""
+
+        state_machine = await self.__acquire_machine(event)
+        try:
+            yield state_machine
+        finally:
+            if state_machine is not None:
+                state_machine.lock.release()
+
+    async def __route(self, event: TaskEvent) -> None:
+        """Run the action of an event and transition the state.
+        The machine's lock is held for the whole transition.
+        """
+
+        async with self.__locked_machine(event) as state_machine:
+            if state_machine is None:
+                return
+
+            source = state_machine.current_state()  # read inside the lock, never before it
+
+            if isinstance(event, WORKER_REPORTED_TASK_EVENTS) and not self.__is_task_owned_by_worker(event):
+                return
+
+            target: Optional[TaskState]
+            try:
+                match event:
+                    case HasCapacity():
+                        target = await self.__on_has_capacity(source, event)
+                    case TaskCancelRequested():
+                        target = await self.__on_task_cancel(source, event)
+                    case BalanceCancelRequested():
+                        target = await self.__on_balance_task_cancel(source, event)
+                    case TaskResultReceived():
+                        target = await self.__on_task_result(source, event)
+                    case CancelConfirmCanceled():
+                        target = await self.__on_cancel_confirm_canceled(source, event)
+                    case CancelConfirmFailed():
+                        target = await self.__on_cancel_confirm_failed(source, event)
+                    case CancelConfirmNotFound():
+                        target = await self.__on_cancel_confirm_not_found(source, event)
+                    case WorkerDisconnected():
+                        target = await self.__on_worker_disconnect(source, event)
+                    case _:
+                        assert_never(event)
+
+                # inside the try, so a monitor send that fails faults the task like any other step of the transition
+                if target is not None:
+                    await self.__send_monitor(
+                        event.task_id, target, type(event).__name__, self.__result_metadata(event)
+                    )
+            except Exception:
+                # the exception is not re-raised: __route runs from both timer loops and message handlers, and an
+                # exception that escapes either one propagates through asyncio.gather and stops the scheduler
+                logger.exception(
+                    f"{event.task_id!r}: exception happened, event: {type(event).__name__} from {source.name}, "
+                    f"path: {state_machine.get_path()}"
+                )
+                await self.__fail_task_to_client(event, source)
+                return
+
+            if target is None:
+                logger.info(f"{event.task_id!r}: {type(event).__name__} is not permitted from {source.name}")
+                return
+
+            self._task_state_manager.commit(event.task_id, type(event), target)
+
+            if target in TERMINAL_TASK_STATES:
+                self._task_state_manager.remove_state_machine(event.task_id)
+                self.__release_task(event.task_id)
+
+    def __is_task_owned_by_worker(self, event: WorkerReportedTaskEvent) -> bool:
+        """Answer whether the worker that reported on a task is the worker that holds it.
+
+        A worker the scheduler declared dead is not necessarily dead: it can keep running the task and report on it
+        long after the task was rerouted. Acting on such a report tells the client an outcome for a task that is
+        still running elsewhere, and releases the capacity of the worker that now holds it.
+
+        Only a different, valid holder disproves ownership. An assignment can also be cleared without this machine's
+        lock: ``remove_worker`` drops the assignments of every task a dead worker held, and it runs from the
+        heartbeat timer, before the ``WorkerDisconnected`` it raises reaches the router. An unheld task therefore
+        proves nothing about the sender and counts as owned, and the state machine settles it instead: it refuses
+        every worker-reported event from ``inactive``, and wherever it accepts one the sender is the only worker
+        that claims the task at all.
+        """
+
+        holder = self._worker_controller.get_worker_by_task_id(event.task_id)
+        if not holder.is_valid() or holder == event.worker_id:
+            return True
+
+        logger.warning(
+            f"{event.task_id!r}: dropping {type(event).__name__} from {event.worker_id!r}, the task is held by "
+            f"{holder!r}"
+        )
+        return False
+
+    async def __fail_task_to_client(self, event: TaskEvent, source: TaskState) -> None:
+        """Fail a task whose state machine action raised.
+        Sends the client a failed result carrying a SchedulerError.
+        This must not raise, it runs from the ``except`` of the router.
+        """
+
+        try:
+            await self.__report_fault_to_client(event, source)
+        except Exception:
+            logger.exception(f"{event.task_id!r}: could not report the scheduler fault to the client")
+
+        try:
+            # the action may or may not have released the worker before it raised. a second release logs that the
+            # task is not in the worker queue, which is noise on a path that is already an error
+            await self._worker_controller.on_task_done(event.task_id)
+        except Exception:
+            logger.exception(f"{event.task_id!r}: could not release the worker of a faulted task")
+
+        # commit before removing: the machine is being dropped either way, and without a commit the source state keeps
+        # its count in _statistics forever. the state is the scheduler's own, so that a fault of the scheduler is not
+        # counted as a task that raised, even though the client is told the ordinary failed
+        self._task_state_manager.commit(event.task_id, type(event), TaskState.failedSchedulerFault)
+        self._task_state_manager.remove_state_machine(event.task_id)
+
+        try:
+            await self.__send_monitor(event.task_id, TaskState.failedSchedulerFault, type(event).__name__)
+        except Exception:
+            logger.exception(f"{event.task_id!r}: could not report the faulted task to the monitor")
+
+        self.__release_task(event.task_id)
+        if event.task_id in self._unassigned:
+            # the payload is gone, so an id left in the queue would raise in __acquire_workers on every later drain
+            self._unassigned.remove(event.task_id)
+
+        try:
+            await self.__retry_unassignable()
+        except Exception:
+            logger.exception(f"{event.task_id!r}: could not redistribute capacity after a faulted task")
+
+    async def __report_fault_to_client(self, event: TaskEvent, source: TaskState) -> None:
+        client = self._client_controller.on_task_finish(event.task_id)
+        if client is None:
+            logger.warning(
+                f"{event.task_id!r}: dropping scheduler fault report, the action already replied or the owning "
+                f"client is no longer registered"
+            )
             return
 
-        await self.__routing(task_id, TaskTransition.hasCapacity, worker_id=worker_id)
-        await self.__send_monitor(task.taskId, self._object_controller.get_object_name(task.funcObjectId))
+        object_id = ObjectID.generate_object_id(client)
+        payload = serialize_failure(
+            SchedulerError(
+                f"scheduler failed to apply {type(event).__name__} from {source.name} for task {event.task_id.hex()}"
+            )
+        )
+        await self._connector_storage.set_object(object_id, payload)
+        self._object_controller.on_add_object(
+            client, object_id, ObjectMetadata.ObjectContentType.object, b"<scheduler error>", len(payload)
+        )
 
-    async def __state_running(self, task_id: TaskID, state_machine: TaskStateMachine, worker_id: WorkerID):
-        if state_machine.previous_state() in {TaskState.canceling, TaskState.balanceCanceling}:
-            # if cancel failed (task is ongoing), we should wait here for the result
-            return
+        task_result = TaskResult(
+            taskId=event.task_id, resultType=TaskResultType.failed, metadata=b"", results=[object_id]
+        )
+        await self._binder.send(client, task_result, detached=True)
 
-        assert state_machine.current_state() == TaskState.running
+        if self._graph_controller.is_graph_subtask(event.task_id):
+            await self._graph_controller.on_graph_sub_task_result(task_result)
+
+    async def __on_has_capacity(self, source: TaskState, event: HasCapacity) -> Optional[HasCapacityTargetStates]:
+        match source:
+            case TaskState.inactive:
+                await self.__send_task_to_worker(event.worker_id, event.task_id)
+                return TaskState.running
+            case (
+                TaskState.running
+                | TaskState.canceling
+                | TaskState.balanceCanceling
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # the task already holds a worker, or it finished before the acquired worker could be used
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_task_cancel(self, source: TaskState, event: TaskCancelRequested) -> Optional[TaskCancelTargetStates]:
+        match source:
+            case TaskState.inactive:
+                # the task sits in the queue, so the scheduler can confirm the cancel itself
+                if event.task_id in self._unassigned:
+                    self._unassigned.remove(event.task_id)
+                else:
+                    await self._worker_controller.on_task_done(event.task_id)
+
+                await self.__send_task_cancel_confirm_to_client(
+                    TaskCancelConfirm(taskId=event.task_id, cancelConfirmType=TaskCancelConfirmType.canceled)
+                )
+                return TaskState.canceled
+            case TaskState.running:
+                # in case the task being canceled has no task in the scheduler, so we know which client to confirm to
+                self._client_controller.on_task_begin(event.client_id, event.task_id)
+
+                if await self.__send_task_cancel_to_worker(event.task_cancel):
+                    return TaskState.canceling
+
+                await self.__send_task_cancel_confirm_to_client(
+                    TaskCancelConfirm(taskId=event.task_id, cancelConfirmType=TaskCancelConfirmType.cancelNotFound)
+                )
+                return TaskState.canceledNotFound
+            case TaskState.balanceCanceling:
+                # a TaskCancel is already on its way to the worker, so we must not send a second one. The confirm of
+                # the balance cancel then completes this client cancel.
+                return TaskState.canceling
+            case (
+                TaskState.canceling
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # a cancel is already in flight, or the task already finished
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_balance_task_cancel(
+        self, source: TaskState, event: BalanceCancelRequested
+    ) -> Optional[BalanceCancelTargetStates]:
+        match source:
+            case TaskState.running:
+                task_cancel = TaskCancel(taskId=event.task_id, flags=TaskCancel.TaskCancelFlags(force=False))
+                if await self.__send_task_cancel_to_worker(task_cancel):
+                    return TaskState.balanceCanceling
+
+                # no worker holds the task, so no cancel is in flight and no confirm can ever arrive. this is the
+                # same stale advice as the arms below, reached from the scheduler side: remove_worker drops every
+                # task mapping of a departing worker at once and only then drains the tasks one await at a time, so
+                # a task can still read running here with its WorkerDisconnected event already queued behind us.
+                # placing it again would race that event into a second dispatch, running the task on two workers and
+                # leaking the queue slot of the first. leave the task running and let the queued event reroute it
+                logger.warning(f"{event.task_id!r}: balance cancel found no worker holding the task, dropping it")
+                return None
+            case (
+                TaskState.inactive
+                | TaskState.canceling
+                | TaskState.balanceCanceling
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # balance advice is stale: the task no longer runs where the balancer believed it did
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_task_result(self, source: TaskState, event: TaskResultReceived) -> Optional[TaskResultTargetStates]:
+        match source:
+            case TaskState.running | TaskState.balanceCanceling:
+                target = task_result_target(TaskResultType(event.task_result.resultType.value))
+                if target == TaskState.failedWorkerDied:
+                    logger.warning(f"{event.task_id!r}: reporting failedWorkerDied to the client")
+                await self.__send_task_result_to_client(event.task_result)
+                return target
+            case (
+                TaskState.inactive
+                | TaskState.canceling
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # the task has no worker, or it already reported its outcome to the client
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_cancel_confirm_canceled(
+        self, source: TaskState, event: CancelConfirmCanceled
+    ) -> Optional[CancelConfirmCanceledTargetStates]:
+        match source:
+            case TaskState.canceling:
+                await self._worker_controller.on_task_done(event.task_id)
+                await self.__send_task_cancel_confirm_to_client(event.task_cancel_confirm)
+                return TaskState.canceled
+            case TaskState.balanceCanceling:
+                # the worker released the task, deregister it from that worker and reschedule it
+                await self._worker_controller.on_task_done(event.task_id)
+                return await self.__acquire_and_dispatch(event.task_id)
+            case (
+                TaskState.inactive
+                | TaskState.running
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # no cancel is in flight, or the task already reported its outcome to the client
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_cancel_confirm_failed(
+        self, source: TaskState, event: CancelConfirmFailed
+    ) -> Optional[CancelConfirmFailedTargetStates]:
+        match source:
+            case TaskState.canceling | TaskState.balanceCanceling:
+                # the worker refused the cancel because the task is already running, wait for the real result
+                return TaskState.running
+            case (
+                TaskState.inactive
+                | TaskState.running
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # no cancel is in flight, or the task already reported its outcome to the client
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_cancel_confirm_not_found(
+        self, source: TaskState, event: CancelConfirmNotFound
+    ) -> Optional[CancelConfirmNotFoundTargetStates]:
+        match source:
+            case TaskState.canceling:
+                # the worker does not hold the task, but the scheduler still maps it to that worker
+                await self._worker_controller.on_task_done(event.task_id)
+                await self.__send_task_cancel_confirm_to_client(event.task_cancel_confirm)
+                return TaskState.canceledNotFound
+            case TaskState.balanceCanceling:
+                # the worker does not hold the task, but the scheduler still maps it there. nobody asked the client
+                # for this cancel, so the task must not be terminated: release the stale mapping and place it again,
+                # which is what a balance cancel confirmed as canceled already does
+                worker = self._worker_controller.get_worker_by_task_id(event.task_id)
+                logger.error(
+                    f"{event.task_id!r}: {worker!r} answered a balance cancel with cancelNotFound, the scheduler "
+                    f"mapping is stale, releasing it and placing the task again"
+                )
+                await self._worker_controller.on_task_done(event.task_id)
+                return await self.__acquire_and_dispatch(event.task_id)
+            case (
+                TaskState.inactive
+                | TaskState.running
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # no cancel is in flight, or the task already reported its outcome to the client
+                return None
+            case _:
+                assert_never(source)
+
+    async def __on_worker_disconnect(
+        self, source: TaskState, event: WorkerDisconnected
+    ) -> Optional[DisconnectTargetStates]:
+        match source:
+            case TaskState.running | TaskState.balanceCanceling:
+                return await self.__acquire_and_dispatch(event.task_id)
+            case TaskState.canceling:
+                # remove_worker already released the capacity, so there is no on_task_done here
+                await self.__send_task_cancel_confirm_to_client(
+                    TaskCancelConfirm(taskId=event.task_id, cancelConfirmType=TaskCancelConfirmType.canceled)
+                )
+                return TaskState.canceled
+            case (
+                TaskState.inactive
+                | TaskState.success
+                | TaskState.failed
+                | TaskState.failedWorkerDied
+                | TaskState.canceled
+                | TaskState.canceledNotFound
+                | TaskState.failedSchedulerFault
+            ):
+                # the task holds no worker to lose, or it already reported its outcome to the client
+                return None
+            case _:
+                assert_never(source)
+
+    async def __acquire_and_dispatch(self, task_id: TaskID) -> DispatchTargetStates:
+        """Look for a worker for a task that has none, and send the task to it if one is free."""
 
         task = self._task_id_to_task[task_id]
-        await self._binder.send(worker_id, task, detached=True)
-        await self.__send_monitor(task_id, self._object_controller.get_object_name(task.funcObjectId))
 
-    async def __state_canceling(
-        self, task_id: TaskID, state_machine: TaskStateMachine, client: ClientID, task_cancel: TaskCancel
-    ):
-        assert task_id == task_cancel.taskId
-        assert state_machine.current_state() == TaskState.canceling
+        worker_id = self._worker_controller.acquire_worker(task)
+        if not worker_id.is_valid():
+            # put task on hold until a worker is added or a task is finished/canceled (means have capacity)
+            self._unassigned.append(task_id)
+            return TaskState.inactive
 
-        if state_machine.previous_state() == TaskState.balanceCanceling:
-            # we don't need to send another TaskCancel as it's already sent in previous state
-            return
+        await self.__send_task_to_worker(worker_id, task_id)
+        return TaskState.running
 
-        # in case if task trying to cancel doesn't have task in scheduler, so we know which client we can send
-        # confirm to
-        self._client_controller.on_task_begin(client, task_id)
+    async def __send_task_to_worker(self, worker_id: WorkerID, task_id: TaskID) -> None:
+        await self._binder.send(worker_id, self._task_id_to_task[task_id], detached=True)
 
-        if task_id not in self._unassigned:
-            await self.__send_task_cancel_to_worker(task_cancel)
-            return
+    async def __send_task_cancel_to_worker(self, task_cancel: TaskCancel) -> bool:
+        """Send a cancel to the worker that holds the task, return False if no worker holds it anymore."""
 
-        # task is either in unassigned or unassignable
-        await self.__routing(
-            task_id,
-            TaskTransition.taskCancelConfirmCanceled,
-            task_cancel_confirm=TaskCancelConfirm(taskId=task_id, cancelConfirmType=TaskCancelConfirmType.canceled),
-        )
-
-        if task_id in self._unassigned:
-            self._unassigned.remove(task_id)
-
-    async def __state_balance_canceling(self, task_id: TaskID, state_machine: TaskStateMachine):
-        assert state_machine.current_state() == TaskState.balanceCanceling
-        await self.__send_task_cancel_to_worker(
-            TaskCancel(taskId=task_id, flags=TaskCancel.TaskCancelFlags(force=False))
-        )
-
-    async def __state_worker_disconnecting(self, task_id: TaskID, state_machine: TaskStateMachine, worker_id: WorkerID):
-        worker_id = WorkerID(worker_id)
-        assert state_machine.current_state() == TaskState.workerDisconnecting
-
-        # this is where we decide to reroute or just send fail
-        task = self._task_id_to_task.get(task_id)
-        if task is None:
-            await self.__routing(
-                task_id,
-                TaskTransition.schedulerHasNoTask,
-                task_result=TaskResult(
-                    taskId=task_id, resultType=TaskResultType.failedWorkerDied, metadata=b"", results=[]
-                ),
-            )
-        else:
-            await self.__routing(task_id, TaskTransition.schedulerHasTask, task=task)
-
-    async def __state_canceled(
-        self, task_id: TaskID, state_machine: TaskStateMachine, task_cancel_confirm: TaskCancelConfirm
-    ):
-        assert task_id == task_cancel_confirm.taskId
-        assert task_cancel_confirm.cancelConfirmType == TaskCancelConfirmType.canceled
-        assert state_machine.current_state() == TaskState.canceled
-
-        if task_cancel_confirm.taskId in self._unassigned:
-            # if task is not assigned to any worker, we don't need to deal with worker manager
-            self._unassigned.remove(task_cancel_confirm.taskId)
-        else:
-            await self._worker_controller.on_task_done(task_cancel_confirm.taskId)
-
-        await self.__send_task_cancel_confirm_to_client(task_cancel_confirm)
-
-    async def __state_canceled_not_found(
-        self, task_id: TaskID, state_machine: TaskStateMachine, task_cancel_confirm: TaskCancelConfirm
-    ):
-        assert task_id == task_cancel_confirm.taskId
-        assert task_cancel_confirm.cancelConfirmType == TaskCancelConfirmType.cancelNotFound
-        assert state_machine.current_state() == TaskState.canceledNotFound
-
-        await self.__send_task_cancel_confirm_to_client(task_cancel_confirm)
-
-    async def __state_success(self, task_id: TaskID, state_machine: TaskStateMachine, task_result: TaskResult):
-        assert task_id == task_result.taskId
-        assert state_machine.current_state() == TaskState.success
-        await self.__send_task_result_to_client(task_result)
-
-    async def __state_failed(self, task_id: TaskID, state_machine: TaskStateMachine, task_result: TaskResult):
-        assert task_id == task_result.taskId
-        assert state_machine.current_state() == TaskState.failed
-        await self.__send_task_result_to_client(task_result)
-
-    async def __state_failed_worker_died(
-        self, task_id: TaskID, state_machine: TaskStateMachine, task_result: TaskResult
-    ):
-        assert task_id == task_result.taskId
-        assert state_machine.current_state() == TaskState.failedWorkerDied
-        logger.warning(f"{task_id!r}: reporting failedWorkerDied to the client")
-        await self.__send_task_result_to_client(task_result)
-
-    async def __send_task_cancel_to_worker(self, task_cancel: TaskCancel):
         worker = await self._worker_controller.on_task_cancel(task_cancel)
         assert isinstance(worker, WorkerID)
         if not worker.is_valid():
             logger.error(f"{task_cancel.taskId!r}: cannot find task in worker to cancel")
-            await self.__routing(
-                task_cancel.taskId,
-                TaskTransition.taskCancelConfirmNotFound,
-                task_cancel_confirm=TaskCancelConfirm(
-                    taskId=task_cancel.taskId, cancelConfirmType=TaskCancelConfirmType.cancelNotFound
-                ),
-            )
-            return
+            return False
 
         await self._binder.send(worker, task_cancel, detached=True)
-        await self.__send_monitor(task_cancel.taskId, b"")
+        return True
 
-    async def __send_task_result_to_client(self, task_result: TaskResult):
+    async def __send_task_result_to_client(self, task_result: TaskResult) -> None:
         await self._worker_controller.on_task_done(task_result.taskId)
         client = self._client_controller.on_task_finish(task_result.taskId)
         if client is None:
@@ -361,70 +687,79 @@ class VanillaTaskController(TaskController, Looper, Reporter):
         else:
             await self._binder.send(client, task_result, detached=True)
 
-        func_name = b""
-        task = self._task_id_to_task.get(task_result.taskId)
-        if task:
-            func_name = self._object_controller.get_object_name(task.funcObjectId)
-        await self.__send_monitor(task_result.taskId, func_name, task_result.metadata)
-
-        self._task_state_manager.remove_state_machine(task_result.taskId)
-        self._task_id_to_task.pop(task_result.taskId)
-
         if self._graph_controller.is_graph_subtask(task_result.taskId):
             await self._graph_controller.on_graph_sub_task_result(task_result)
 
         await self.__retry_unassignable()
 
-    async def __send_task_cancel_confirm_to_client(self, task_cancel_confirm: TaskCancelConfirm):
+    async def __send_task_cancel_confirm_to_client(self, task_cancel_confirm: TaskCancelConfirm) -> None:
         client = self._client_controller.on_task_finish(task_cancel_confirm.taskId)
         if client is None:
             logger.warning(
-                f"{task_cancel_confirm.taskId!r}: dropping task cancel confirm, owning client is no "
-                f"longer registered"
+                f"{task_cancel_confirm.taskId!r}: dropping task cancel confirm, owning client is no longer registered"
             )
         else:
             await self._binder.send(client, task_cancel_confirm, detached=True)
-        await self.__send_monitor(task_cancel_confirm.taskId, b"")
-        self._task_state_manager.remove_state_machine(task_cancel_confirm.taskId)
-        self._task_id_to_task.pop(task_cancel_confirm.taskId)
 
         if self._graph_controller.is_graph_subtask(task_cancel_confirm.taskId):
             await self._graph_controller.on_graph_sub_task_cancel_confirm(task_cancel_confirm)
 
         await self.__retry_unassignable()
 
-    async def __send_monitor(self, task_id: TaskID, function_name: bytes, metadata: bytes = b""):
+    async def __send_monitor(
+        self, task_id: TaskID, task_state: TaskState, event_name: str, metadata: bytes = b""
+    ) -> None:
+        """Tell the monitor the state a task is in, and the name of the event that moved it there."""
         worker = self._worker_controller.get_worker_by_task_id(task_id)
-        task_state = self._task_state_manager.get_state_machine(task_id).current_state()
-        capabilities = self._task_id_to_task[task_id].capabilities if task_id in self._task_id_to_task else []
+        task = self._task_id_to_task.get(task_id)
         await self._binder_monitor.send(
             StateTask(
                 taskId=task_id,
-                functionName=function_name,
+                functionName=self._object_controller.get_object_name(task.funcObjectId) if task is not None else b"",
                 state=task_state,
                 worker=worker,
-                capabilities=dict_to_capabilities(capabilities),
+                capabilities=task.capabilities if task is not None else [],
                 metadata=metadata,
+                objectBytes=self.__task_object_bytes(task_id),
+                client=task.source if task is not None else ClientID(b""),
+                event=event_name,
             )
         )
 
-    async def __routing(self, task_id: TaskID, transition: TaskTransition, **kwargs):
-        state_machine = self._task_state_manager.on_transition(task_id, transition)
-        if state_machine is None:
-            logger.info(f"{task_id!r}: unknown transition: {transition}")
+    @staticmethod
+    def __result_metadata(event: TaskEvent) -> bytes:
+        """The profile a worker sends with a result, which the monitor reads duration and memory from."""
+        return event.task_result.metadata if isinstance(event, TaskResultReceived) else b""
+
+    def __task_object_bytes(self, task_id: TaskID) -> int:
+        """Payload bytes a task's function and arguments move, 0 if the task is already gone."""
+        task = self._task_id_to_task.get(task_id)
+        if task is None:
+            return 0
+
+        return sum(self._object_controller.get_object_size(object_id) for object_id in task_object_ids(task))
+
+    def __hold_task(self, task: Task) -> None:
+        """Keep a task and count it against the objects it names, which is what a status report reads."""
+        self._task_id_to_task[task.taskId] = task
+        for object_id in task_object_ids(task):
+            self._object_task_counts[object_id] = self._object_task_counts.get(object_id, 0) + 1
+
+    def __release_task(self, task_id: TaskID) -> None:
+        task = self._task_id_to_task.pop(task_id, None)
+        if task is None:
             return
 
-        try:
-            await self._state_functions[state_machine.current_state()](task_id, state_machine, **kwargs)  # noqa
-        except Exception:
-            # __routing runs from message handlers and from the balance and cleanup timer loops alike, so a
-            # bug in a state function would propagate through asyncio.gather and take the scheduler with it.
-            # Dropping the transition strands the task instead, which the client and worker timeouts surface.
-            logger.exception(f"{task_id!r}: transition {transition} failed, path: {state_machine.get_path()}")
+        for object_id in task_object_ids(task):
+            remaining = self._object_task_counts[object_id] - 1
+            if remaining:
+                self._object_task_counts[object_id] = remaining
+            else:
+                self._object_task_counts.pop(object_id)
 
-    async def __retry_unassignable(self):
+    async def __retry_unassignable(self) -> None:
         futures = [
-            self.__routing(task_id, TaskTransition.hasCapacity, worker_id=worker_id)
+            self.__route(HasCapacity(task_id=task_id, worker_id=worker_id))
             for task_id, worker_id in self.__acquire_workers()
         ]
 

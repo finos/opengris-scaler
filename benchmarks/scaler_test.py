@@ -6,17 +6,19 @@ from scaler.utility.logging.scoped_logger import ScopedLogger
 from scaler.utility.logging.utility import setup_logger
 
 
-def sleep_print(sec: int):
+def sleep_print(sec: int) -> int:
     return sec * 1
 
 
-def main():
+def main() -> None:
     setup_logger()
 
     address = "tcp://127.0.0.1:2345"
 
-    cluster = SchedulerClusterCombo(address=address, n_workers=10, per_worker_task_queue_size=2, event_loop="builtin")
-    client = Client(address=address)
+    cluster = SchedulerClusterCombo(
+        scheduler_address=address, n_workers=10, per_worker_task_queue_size=2, event_loop="builtin"
+    )
+    client = Client(scheduler_address=address)
 
     tasks = [random.randint(0, 101) for _ in range(10000)]
 

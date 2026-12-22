@@ -1,11 +1,5 @@
 import dataclasses
-import sys
-from typing import Dict, List
-
-if sys.version_info >= (3, 11):
-    from typing import Self
-else:
-    from typing_extensions import Self
+from typing import List, Self
 
 from scaler.config.mixins import ConfigType
 
@@ -30,43 +24,3 @@ class WorkerNames(ConfigType):
 
     def __len__(self) -> int:
         return len(self.names)
-
-
-@dataclasses.dataclass
-class WorkerCapabilities(ConfigType):
-    """Parses a string of worker capabilities."""
-
-    capabilities: Dict[str, int] = dataclasses.field(default_factory=dict)
-
-    @classmethod
-    def from_string(cls, value: str) -> Self:
-        capabilities: Dict[str, int] = {}
-        if not value:
-            return cls(capabilities)
-        for item in value.split(","):
-            name, separator, capability_value = item.partition("=")
-            name = name.strip()
-            if name == "":
-                raise ValueError(f"Invalid capability '{item}': capability name cannot be an empty string.")
-            if separator == "":
-                capabilities[name] = -1
-            else:
-                try:
-                    capabilities[name] = int(capability_value)
-                except ValueError:
-                    raise ValueError(
-                        f"Invalid capability value for '{name}'. Expected an integer, but got '{capability_value}'."
-                    )
-        return cls(capabilities)
-
-    def __str__(self) -> str:
-        if not self.capabilities:
-            return "<empty>"
-
-        items = []
-        for name, cap in self.capabilities.items():
-            if cap == -1:
-                items.append(name)
-            else:
-                items.append(f"{name}={cap}")
-        return ",".join(items)

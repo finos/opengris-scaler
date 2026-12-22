@@ -3,17 +3,14 @@ import os
 import uuid
 from typing import List, Optional
 
+from typing_extensions import Buffer
+
 from scaler.config.defaults import CAPNP_DATA_SIZE_LIMIT, CAPNP_MESSAGE_SIZE_LIMIT
 from scaler.protocol.capnp import BaseMessage, Message
 from scaler.protocol.helpers import PROTOCOL
 from scaler.utility.exceptions import CapnpDeserializationError
 
 logger = logging.getLogger(__name__)
-
-try:
-    from collections.abc import Buffer  # type: ignore[attr-defined]
-except ImportError:
-    from typing_extensions import Buffer
 
 
 def generate_identity_from_name(name: str) -> bytes:
@@ -25,11 +22,14 @@ def deserialize(data: Buffer) -> Optional[BaseMessage]:
         payload = Message.from_bytes(bytes(data), traversal_limit_in_words=CAPNP_MESSAGE_SIZE_LIMIT)
     except (ValueError, RuntimeError) as e:
         raise CapnpDeserializationError(str(e)) from e
-    if not hasattr(payload, payload.which()):
-        logger.error(f"unknown message type: {payload.which()}")
+
+    try:
+        message_type = payload.which()
+    except AttributeError:
+        logger.error("the sender runs a later release, which has a message type that this one does not know")
         return None
 
-    return getattr(payload, payload.which())
+    return getattr(payload, message_type)
 
 
 def serialize(message: BaseMessage) -> bytes:

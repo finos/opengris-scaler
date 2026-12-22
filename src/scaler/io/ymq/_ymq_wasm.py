@@ -10,7 +10,7 @@ browser (via ``js.WebSocket``). The wire protocol is byte-for-byte compatible
 with the native C++ implementation:
 
     1. After the WebSocket Upgrade handshake (handled by the browser), each
-       endpoint sends a 4-byte magic string ``YMQ\\x01``.
+       endpoint sends the 4-byte ``MAGIC_STRING``.
     2. Each endpoint then sends its identity as a length-prefixed message
        (8-byte little-endian length followed by the identity bytes).
     3. Subsequent application messages use the same length-prefixed framing.
@@ -20,14 +20,14 @@ Only ``ConnectorSocket.connect`` is implemented; ``BinderSocket`` and
 listen for inbound TCP/WebSocket connections).
 """
 
-from __future__ import annotations
-
 import logging
 import struct
 import sys
 from collections import deque
 from enum import IntEnum
-from typing import Any, Callable, Deque, List, Optional, Union
+from typing import Any, Callable, ClassVar, Deque, List, Optional, Tuple, Union
+
+from typing_extensions import override
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ DEFAULT_MAX_RETRY_TIMES: int = 8
 DEFAULT_INIT_RETRY_DELAY: int = 100  # milliseconds
 
 # YMQ wire-protocol constants (mirror src/cpp/scaler/ymq/configuration.h).
-_MAGIC_STRING: bytes = b"YMQ\x01"
+MAGIC_STRING: bytes = b"YMQ\x03"
 _HEADER_FORMAT: str = "<Q"  # uint64_t little-endian, matches C++ ``Header``
 _HEADER_SIZE: int = struct.calcsize(_HEADER_FORMAT)
 
@@ -53,6 +53,7 @@ class ErrorCode(IntEnum):
     ConnectorSocketClosedByRemoteEnd = 4
     SocketStopRequested = 5
     SysCallError = 6
+    ConnectionLost = 7
 
     def explanation(self) -> str:
         return {
@@ -65,6 +66,7 @@ class ErrorCode(IntEnum):
             ErrorCode.ConnectorSocketClosedByRemoteEnd: "Connector socket closed by remote end",
             ErrorCode.SocketStopRequested: "Socket stop requested",
             ErrorCode.SysCallError: "System call error",
+            ErrorCode.ConnectionLost: "Connection lost",
         }[self]
 
 
@@ -77,6 +79,7 @@ class YMQException(Exception):
         self.code = code
         self.message = message
 
+    @override
     def __repr__(self) -> str:
         return f"{type(self).__name__}(code={self.code!r}, message={self.message!r})"
 
@@ -105,6 +108,10 @@ class SysCallError(YMQException):
     pass
 
 
+class ConnectionLostError(YMQException):
+    pass
+
+
 _ERROR_CODE_TO_CLASS = {
     ErrorCode.InvalidPortFormat: InvalidPortFormatError,
     ErrorCode.InvalidAddressFormat: InvalidAddressFormatError,
@@ -114,6 +121,7 @@ _ERROR_CODE_TO_CLASS = {
     ErrorCode.ConnectorSocketClosedByRemoteEnd: ConnectorSocketClosedByRemoteEndError,
     ErrorCode.SocketStopRequested: SocketStopRequestedError,
     ErrorCode.SysCallError: SysCallError,
+    ErrorCode.ConnectionLost: ConnectionLostError,
 }
 
 
@@ -131,7 +139,7 @@ def _make_exception(code: ErrorCode, message: str) -> YMQException:
 
 
 def _run_sync_jspi(coro: Any) -> Any:
-    from pyodide.ffi import run_sync  # type: ignore[import-not-found]
+    from pyodide.ffi import run_sync
 
     return run_sync(coro)
 
@@ -146,7 +154,7 @@ def _drive_callback_sync(submit: Callable[[Callable[[Any], None]], None], timeou
     import asyncio
 
     loop = asyncio.get_event_loop()
-    future: asyncio.Future = loop.create_future()
+    future: asyncio.Future[Any] = loop.create_future()
 
     def _cb(result: Any) -> None:
         if future.done():
@@ -288,8 +296,7 @@ class IOContext:
 # ConnectorSocket
 
 
-# Type aliases for callbacks. We use ``Any`` because mypy can't see across
-# Pyodide's JS bridge. ``ConnectCallback`` receives ``None`` on success or an
+# Type aliases for callbacks. ``ConnectCallback`` receives ``None`` on success or an
 # Exception on failure; ``SendCallback`` is the same. ``RecvCallback`` receives
 # a Message on success or an Exception on failure.
 ConnectCallback = Callable[[Optional[Exception]], None]
@@ -330,7 +337,7 @@ class ConnectorSocket:
         self._recv_callbacks: Deque[RecvCallback] = deque()
 
         # send_message calls made before the WebSocket is open: (payload_bytes, callback).
-        self._pending_sends: List[tuple] = []
+        self._pending_sends: List[Tuple[bytes, SendCallback]] = []
 
         # Handshake state.
         self._handshake_complete: bool = False
@@ -388,6 +395,11 @@ class ConnectorSocket:
         return socket
 
     @classmethod
+    async def async_connect(cls, *args: Any, **kwargs: Any) -> "ConnectorSocket":
+        """Mirrors the native method, which waits for the connection without blocking the event loop."""
+        return cls.connect(*args, **kwargs)
+
+    @classmethod
     def bind(cls, *args: Any, **kwargs: Any) -> "ConnectorSocket":
         raise NotImplementedError(
             "ConnectorSocket.bind is not supported in the browser; "
@@ -439,7 +451,7 @@ class ConnectorSocket:
         import asyncio
 
         loop = asyncio.get_event_loop()
-        future: asyncio.Future = loop.create_future()
+        future: asyncio.Future[None] = loop.create_future()
 
         def _cb(result: Any) -> None:
             if future.done():
@@ -457,7 +469,7 @@ class ConnectorSocket:
         import asyncio
 
         loop = asyncio.get_event_loop()
-        future: asyncio.Future = loop.create_future()
+        future: asyncio.Future[Message] = loop.create_future()
 
         def _cb(result: Any) -> None:
             if future.done():
@@ -512,8 +524,8 @@ class ConnectorSocket:
     def _open_websocket(self, ws_url: str) -> None:
         # Imported lazily so that this module can be imported (and unit-tested
         # at the surface level) outside of Pyodide.
-        import js  # type: ignore[import-not-found]
-        from pyodide.ffi import create_proxy  # type: ignore[import-not-found]
+        import js
+        from pyodide.ffi import create_proxy
 
         ws = js.WebSocket.new(ws_url)
         ws.binaryType = "arraybuffer"
@@ -534,14 +546,14 @@ class ConnectorSocket:
 
     def _send_handshake(self) -> None:
         identity_bytes = self.identity.encode("utf-8")
-        frame = _MAGIC_STRING + struct.pack(_HEADER_FORMAT, len(identity_bytes)) + identity_bytes
+        frame = MAGIC_STRING + struct.pack(_HEADER_FORMAT, len(identity_bytes)) + identity_bytes
         # Send the handshake as a single binary frame; no callback (handshake
         # failures will surface as a close event).
         self._raw_send(frame, None)
 
     def _raw_send(self, data: bytes, callback: Optional[SendCallback]) -> None:
         try:
-            import js  # type: ignore[import-not-found]
+            import js
 
             # Allocate a JS Uint8Array of the right size and copy our bytes
             # into it via Pyodide's ``JsProxy.assign``, which expects a
@@ -570,7 +582,7 @@ class ConnectorSocket:
     # without coupling the wasm IO backend to the agent. Filtering by
     # socket-instance identity is the hook's responsibility -- this class
     # fires it for every socket that opens.
-    _post_open_hook: Optional[Callable[["ConnectorSocket"], None]] = None
+    _post_open_hook: ClassVar[Optional[Callable[["ConnectorSocket"], None]]] = None
 
     def _on_open(self, _event: Any) -> None:
         if self._closed:
@@ -578,7 +590,8 @@ class ConnectorSocket:
         self._open = True
         self._send_handshake()
         # Drain queued sends.
-        pending, self._pending_sends = self._pending_sends, []
+        pending = self._pending_sends
+        self._pending_sends = []
         for framed, cb in pending:
             self._raw_send(framed, cb)
         hook = type(self)._post_open_hook
@@ -635,15 +648,15 @@ class ConnectorSocket:
     def _process_recv_buffer(self) -> None:
         # Consume the magic string first.
         if not self._magic_consumed:
-            if len(self._recv_buffer) < len(_MAGIC_STRING):
+            if len(self._recv_buffer) < len(MAGIC_STRING):
                 return
-            magic = bytes(self._recv_buffer[: len(_MAGIC_STRING)])
-            if magic != _MAGIC_STRING:
+            magic = bytes(self._recv_buffer[: len(MAGIC_STRING)])
+            if magic != MAGIC_STRING:
                 self._fail(
                     _make_exception(ErrorCode.InvalidAddressFormat, f"Invalid YMQ magic string from remote: {magic!r}")
                 )
                 return
-            del self._recv_buffer[: len(_MAGIC_STRING)]
+            del self._recv_buffer[: len(MAGIC_STRING)]
             self._magic_consumed = True
 
         # Drain framed messages.
@@ -692,8 +705,8 @@ class ConnectorSocket:
     def _invoke(callback: Callable[[Any], None], arg: Any) -> None:
         try:
             callback(arg)
-        except Exception:  # noqa: BLE001 -- never let a user callback abort the IO loop
-            sys.excepthook(*sys.exc_info())  # type: ignore[misc]
+        except Exception as e:  # noqa: BLE001 -- never let a user callback abort the IO loop
+            sys.excepthook(type(e), e, e.__traceback__)
 
 
 # ---------------------------------------------------------------------------
@@ -723,8 +736,10 @@ __all__ = [
     "InvalidAddressFormatError",
     "InvalidPortFormatError",
     "RemoteEndDisconnectedOnSocketWithoutGuaranteedDeliveryError",
+    "ConnectionLostError",
     "SocketStopRequestedError",
     "SysCallError",
     "DEFAULT_MAX_RETRY_TIMES",
     "DEFAULT_INIT_RETRY_DELAY",
+    "MAGIC_STRING",
 ]

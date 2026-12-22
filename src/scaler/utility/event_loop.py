@@ -1,7 +1,10 @@
 import asyncio
 import enum
 import logging
-from typing import Awaitable, Callable, Optional, TypeVar
+import signal
+import sys
+import threading
+from typing import Awaitable, Callable, Optional, Set, TypeVar
 
 from scaler.utility.exceptions import ClientShutdownException
 
@@ -15,11 +18,11 @@ class EventLoopType(enum.Enum):
     uvloop = enum.auto()
 
     @staticmethod
-    def allowed_types():
+    def allowed_types() -> Set[str]:
         return {m.name for m in EventLoopType}
 
 
-def register_event_loop(event_loop_type: str):
+def register_event_loop(event_loop_type: str) -> None:
     if event_loop_type not in EventLoopType.allowed_types():
         raise TypeError(f"allowed event loop types are: {EventLoopType.allowed_types()}")
 
@@ -38,7 +41,7 @@ def register_event_loop(event_loop_type: str):
 
 
 def create_async_loop_routine(
-    routine: Callable[[], Awaitable], interval_seconds: int, swallow_routine_errors: bool = False
+    routine: Callable[[], Awaitable[None]], interval_seconds: int, swallow_routine_errors: bool = False
 ) -> Awaitable[None]:
     """create async loop routine,
 
@@ -103,5 +106,11 @@ def run_task_forever(
 
         if cleanup_callback is not None:
             cleanup_callback()
+
+        # loop.close() closes the signal wakeup fd before removing the handlers: a signal in between prints a traceback
+        can_have_signal_handlers = sys.platform != "win32" and threading.current_thread() is threading.main_thread()
+        if can_have_signal_handlers:
+            loop.remove_signal_handler(signal.SIGINT)
+            loop.remove_signal_handler(signal.SIGTERM)
 
         loop.close()

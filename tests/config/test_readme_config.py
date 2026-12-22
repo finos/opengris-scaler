@@ -6,12 +6,13 @@ The TOML content is copied verbatim from the README.  Only positional arguments
 (addresses) are supplied on the command line, as the README commands show.
 """
 
+import tomllib
 import unittest
 from unittest.mock import mock_open, patch
 
-from scaler.config.section.native_worker_manager import NativeWorkerManagerMode
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.section.webgui import WebGUIConfig
+from scaler.utility.identifiers import WorkerManagerID
 
 README_TOML = b"""
 [scheduler]
@@ -24,12 +25,11 @@ policy_engine_type = "simple"
 policy_content = "allocate=even_load; scaling=vanilla"
 
 [[worker_manager]]
-type = "baremetal_native"
-mode = "fixed"
+type = "native"
 max_task_concurrency = 8
 worker_manager_id = "my-manager"
-per_worker_capabilities = "linux,cpu=8"
-task_timeout_seconds = 600
+per_worker_capabilities = "linux,cpu"
+death_timeout_seconds = 600
 logging_level = "INFO"
 logging_paths = ["/dev/stdout", "/var/log/scaler/worker.log"]
 
@@ -65,28 +65,21 @@ class TestReadmeConfig(unittest.TestCase):
         self.assertEqual(config.policy.policy_engine_type, "simple")
         self.assertEqual(config.policy.policy_content, "allocate=even_load; scaling=vanilla")
 
-    def test_baremetal_native_section(self) -> None:
+    def test_native_section(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-
-        try:
-            import tomllib
-        except ImportError:
-            import tomli as tomllib  # type: ignore[no-redef]
 
         toml_data = tomllib.loads(README_TOML.decode())
         entries = toml_data.get("worker_manager", [])
-        (section_data,) = [e for e in entries if e.get("type") == "baremetal_native"]
+        (section_data,) = [e for e in entries if e.get("type") == "native"]
 
         config = NativeWorkerManagerConfig.parse_with_section(
             "scaler_worker_manager", section_data, argv=["tcp://127.0.0.1:6378"]
         )
 
-        self.assertIsInstance(config.mode, NativeWorkerManagerMode)
-        self.assertEqual(config.mode, NativeWorkerManagerMode.FIXED)
         self.assertEqual(config.worker_manager_config.max_task_concurrency, 8)
-        self.assertEqual(config.worker_manager_config.worker_manager_id, "my-manager")
-        self.assertEqual(config.worker_config.task_timeout_seconds, 600)
-        self.assertIn("linux", config.worker_config.per_worker_capabilities.capabilities)
+        self.assertEqual(config.worker_manager_config.worker_manager_id, WorkerManagerID.from_string("my-manager"))
+        self.assertEqual(config.worker_config.death_timeout_seconds, 600)
+        self.assertEqual(config.worker_config.per_worker_capabilities.capabilities, {"linux", "cpu"})
         self.assertEqual(config.logging_config.level, "INFO")
         self.assertIn("/dev/stdout", config.logging_config.paths)
         self.assertIn("/var/log/scaler/worker.log", config.logging_config.paths)

@@ -28,6 +28,7 @@ namespace pymod {
 
 using scaler::utility::pymod::AcquireGIL;
 using scaler::utility::pymod::OwnedPyObject;
+using scaler::utility::pymod::ReleaseGIL;
 
 struct PyBinderSocket {
     PyObject_HEAD;
@@ -77,17 +78,20 @@ static PyObject* PyBinderSocket_shutdown(
     }
 
     try {
+        // take ownership while the GIL is held, so a concurrent shutdown() finds nothing left to reset
+        std::unique_ptr<BinderSocket> socket {std::move(self->socket)};
+        std::shared_ptr<IOContext> ioContext {std::move(self->ioContext)};
+
         std::promise<void> onShutdown;
-        self->socket->shutdown([&onShutdown]() { onShutdown.set_value(); });
+        socket->shutdown([&onShutdown]() { onShutdown.set_value(); });
 
-        // release the GIL until the socket is actually closed
-        Py_BEGIN_ALLOW_THREADS;
+        // the resets below join the event loop threads, which cannot finish a Python callback without the GIL
+        ReleaseGIL releaseGIL;
+
         onShutdown.get_future().wait();
-        Py_END_ALLOW_THREADS;
 
-        // Explicitly call destructors for placement-new'd members
-        self->socket.reset();
-        self->ioContext.reset();
+        socket.reset();
+        ioContext.reset();
     } catch (...) {
         PyErr_SetString(PyExc_RuntimeError, "Failed to shutdown BinderSocket");
         return nullptr;
@@ -132,7 +136,9 @@ static PyObject* PyBinderSocket_bind_to(PyBinderSocket* self, PyObject* args, Py
             std::string {address, static_cast<size_t>(addressLen)},
             [callback_ = OwnedPyObject<>::fromBorrowed(callback),
              state](std::expected<Address, scaler::ymq::Error> result) {
-                AcquireGIL _;
+                AcquireGIL gil;
+                if (!gil.acquired())
+                    return;  // interpreter is shutting down, do not re-enter Python
 
                 // Redefine the callback to ensure it is destroyed before the GIL is released.
                 OwnedPyObject callback = std::move(callback_);
@@ -189,7 +195,9 @@ static PyObject* PyBinderSocket_send_message(PyBinderSocket* self, PyObject* arg
             std::move(messagePayload->bytes),
             [callback_ = OwnedPyObject<>::fromBorrowed(callback), state](
                 std::expected<void, scaler::ymq::Error> result, std::unique_ptr<scaler::ymq::Bytes> payload) {
-                AcquireGIL _;
+                AcquireGIL gil;
+                if (!gil.acquired())
+                    return;  // interpreter is shutting down, do not re-enter Python
 
                 // Move payload and callback into this scope so both are destroyed before the GIL is released.
                 auto payloadOwner      = std::move(payload);
@@ -262,7 +270,9 @@ static PyObject* PyBinderSocket_recv_message(PyBinderSocket* self, PyObject* arg
     try {
         self->socket->recvMessage([callback_ = OwnedPyObject<>::fromBorrowed(callback),
                                    state](std::expected<scaler::ymq::Message, scaler::ymq::Error> result) {
-            AcquireGIL _;
+            AcquireGIL gil;
+            if (!gil.acquired())
+                return;  // interpreter is shutting down, do not re-enter Python
 
             // Redefine the callback to ensure it is destroyed before the GIL is released.
             OwnedPyObject callback = std::move(callback_);

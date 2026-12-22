@@ -1,5 +1,6 @@
 import abc
-from typing import Callable, Dict, Generator, Generic, Optional, Set, Tuple, TypeVar
+import itertools
+from typing import Any, Callable, Dict, Generator, Generic, List, Optional, Set, Tuple, TypeVar
 
 from scaler.utility.many_to_many_dict import ManyToManyDict
 
@@ -12,24 +13,44 @@ class ObjectUsage(Generic[ObjectKeyType], metaclass=abc.ABCMeta):
     def get_object_key(self) -> ObjectKeyType:
         raise NotImplementedError()
 
+    @abc.abstractmethod
+    def get_object_size(self) -> int:
+        raise NotImplementedError()
 
-ObjectType = TypeVar("ObjectType", bound=ObjectUsage)
+
+ObjectType = TypeVar("ObjectType", bound=ObjectUsage[Any])
 
 
 class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
-    def __init__(self, prefix: str, callback: Callable[[ObjectType], None]):
+    def __init__(self, prefix: str, callback: Callable[[ObjectType], None]) -> None:
         self._prefix = prefix
         self._callback = callback
 
         self._current_blocks: Set[BlockType] = set()
         self._object_key_to_block: ManyToManyDict[ObjectKeyType, BlockType] = ManyToManyDict()
         self._object_key_to_object: Dict[ObjectKeyType, ObjectType] = dict()
+        # Objects by size class, the size's bit length, so `largest` reads the big ones without sorting the store.
+        self._objects_by_size_class: Dict[int, Dict[ObjectKeyType, ObjectType]] = dict()
 
-    def object_count(self):
+    def object_count(self) -> int:
         return len(self._object_key_to_object)
 
-    def items(self):
-        return self._object_key_to_object.items()
+    def largest(self, limit: int) -> List[ObjectType]:
+        """The `limit` biggest objects, biggest first, taken a size class at a time.
+
+        Every object at least twice the size of the smallest one returned is in the list, and the class the list
+        ends in can be partial. The cost is the number of classes plus the limit, never the whole store.
+        """
+        largest: List[ObjectType] = []
+        for size_class in sorted(self._objects_by_size_class, reverse=True):
+            if len(largest) >= limit:
+                break
+
+            members = self._objects_by_size_class[size_class].values()
+            largest.extend(itertools.islice(members, limit - len(largest)))
+
+        largest.sort(key=lambda obj: obj.get_object_size(), reverse=True)
+        return largest
 
     def get_all_object_keys(self) -> Set[ObjectKeyType]:
         return set(self._object_key_to_object.keys())
@@ -40,8 +61,14 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
     def get_object(self, key: ObjectKeyType) -> ObjectType:
         return self._object_key_to_object[key]
 
-    def add_object(self, obj: ObjectType):
-        self._object_key_to_object[obj.get_object_key()] = obj
+    def add_object(self, obj: ObjectType) -> None:
+        key = obj.get_object_key()
+        replaced = self._object_key_to_object.get(key)
+        if replaced is not None:
+            self.__forget_size_class(replaced)
+
+        self._object_key_to_object[key] = obj
+        self._objects_by_size_class.setdefault(obj.get_object_size().bit_length(), dict())[key] = obj
 
     def get_object_block_pairs(self, blocks: Set[BlockType]) -> Generator[Tuple[ObjectKeyType, BlockType], None, None]:
         for block in blocks:
@@ -51,7 +78,7 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
             for object_key in self._object_key_to_block.get_left_items(block):
                 yield object_key, block
 
-    def add_blocks_for_one_object(self, object_key: ObjectKeyType, blocks: Set[BlockType]):
+    def add_blocks_for_one_object(self, object_key: ObjectKeyType, blocks: Set[BlockType]) -> None:
         if object_key not in self._object_key_to_object:
             raise KeyError(f"cannot find key={object_key} in ObjectTracker")
 
@@ -60,7 +87,7 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
 
         self._current_blocks.update(blocks)
 
-    def remove_blocks_for_one_object(self, object_key: ObjectKeyType, blocks: Set[BlockType]):
+    def remove_blocks_for_one_object(self, object_key: ObjectKeyType, blocks: Set[BlockType]) -> None:
         ready_objects = []
         for block in blocks:
             obj = self.__remove_block_for_object(object_key, block)
@@ -72,7 +99,7 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
         for obj in ready_objects:
             self._callback(obj)
 
-    def add_one_block_for_objects(self, object_keys: Set[ObjectKeyType], block: BlockType):
+    def add_one_block_for_objects(self, object_keys: Set[ObjectKeyType], block: BlockType) -> None:
         for object_key in object_keys:
             if object_key not in self._object_key_to_object:
                 raise KeyError(f"cannot find key={object_key} in ObjectTracker")
@@ -81,7 +108,7 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
 
         self._current_blocks.add(block)
 
-    def remove_one_block_for_objects(self, object_keys: Set[ObjectKeyType], block: BlockType):
+    def remove_one_block_for_objects(self, object_keys: Set[ObjectKeyType], block: BlockType) -> None:
         ready_objects = []
         for object_key in object_keys:
             obj = self.__remove_block_for_object(object_key, block)
@@ -93,7 +120,7 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
         for obj in ready_objects:
             self._callback(obj)
 
-    def remove_blocks(self, blocks: Set[BlockType]):
+    def remove_blocks(self, blocks: Set[BlockType]) -> None:
         ready_objects = []
         for block in blocks:
             if not self._object_key_to_block.has_right_key(block):
@@ -128,4 +155,13 @@ class ObjectTracker(Generic[BlockType, ObjectKeyType, ObjectType]):
         if self._object_key_to_block.has_left_key(object_key):
             return None
 
-        return self._object_key_to_object.pop(object_key)
+        obj = self._object_key_to_object.pop(object_key)
+        self.__forget_size_class(obj)
+        return obj
+
+    def __forget_size_class(self, obj: ObjectType) -> None:
+        size_class = obj.get_object_size().bit_length()
+        members = self._objects_by_size_class[size_class]
+        members.pop(obj.get_object_key())
+        if not members:
+            self._objects_by_size_class.pop(size_class)

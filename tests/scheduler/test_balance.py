@@ -8,25 +8,26 @@ import time
 import unittest
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_futures
-from typing import List
+from typing import Any, List
 
 import psutil
+from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
-from scaler.config.defaults import DEFAULT_LOAD_BALANCE_SECONDS
+from scaler.config.defaults import DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS
 from scaler.config.section.scheduler import PolicyConfig
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.network_util import get_available_tcp_port
-from scaler.worker_manager_adapter.baremetal.native import NativeWorkerManager
-from tests.utility.utility import logging_test_name
+from scaler.worker_manager.native.worker_manager import NativeWorkerManager
+from tests.utility.utility import CLUSTER_READY_TIMEOUT_SECONDS, logging_test_name, wait_until_a_worker_holds_tasks
 
 
-def sleep_and_return_pid(sec: int):
+def sleep_and_return_pid(sec: int) -> int:
     time.sleep(sec)
     return os.getpid()
 
 
-def _signal_process_tree(process: multiprocessing.process.BaseProcess, sig: signal.Signals):
+def _signal_process_tree(process: multiprocessing.process.BaseProcess, sig: signal.Signals) -> None:
     """Send a signal to an entire process tree"""
 
     try:
@@ -53,11 +54,12 @@ def _wait_for_log_marker(log_path: str, marker: str, timeout_seconds: float) -> 
 
 
 class TestBalance(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_balance(self):
+    def test_balance(self) -> None:
         """
         Schedules a few long-lasting tasks to a single process cluster, then adds workers. We expect the remaining tasks
         to be balanced to the new workers.
@@ -66,19 +68,18 @@ class TestBalance(unittest.TestCase):
         N_TASKS = 8
         N_WORKERS = N_TASKS
 
-        address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
         combo = SchedulerClusterCombo(
-            address=address,
             n_workers=1,
             per_worker_task_queue_size=N_TASKS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
         )
+        address = combo.scheduler_address
 
-        client = Client(address=address)
+        client = Client(scheduler_address=address)
 
         futures = [client.submit(sleep_and_return_pid, 10) for _ in range(N_TASKS)]
 
-        time.sleep(3)
+        wait_until_a_worker_holds_tasks(combo.monitor_address, N_TASKS, CLUSTER_READY_TIMEOUT_SECONDS)
 
         base_config = combo._worker_manager.config
         new_manager = NativeWorkerManager(
@@ -86,7 +87,7 @@ class TestBalance(unittest.TestCase):
                 base_config,
                 worker_manager_config=dataclasses.replace(
                     base_config.worker_manager_config,
-                    worker_manager_id="test_manager",
+                    worker_manager_id=WorkerManagerID.from_string("test_manager"),
                     object_storage_address=None,
                     max_task_concurrency=N_WORKERS - 1,
                 ),
@@ -106,7 +107,7 @@ class TestBalance(unittest.TestCase):
         combo.shutdown()
 
     @unittest.skipIf(sys.platform == "win32", "freezes a worker's process tree via SIGSTOP/psutil, which is POSIX-only")
-    def test_balance_cancel_worker_death(self):
+    def test_balance_cancel_worker_death(self) -> None:
         """
         Regression test for https://github.com/finos/opengris-scaler/pull/883.
 
@@ -124,31 +125,34 @@ class TestBalance(unittest.TestCase):
         log_fd, log_path = tempfile.mkstemp(prefix="scaler_balance_cancel_worker_death_", suffix=".log")
         os.close(log_fd)
 
-        address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
         combo = SchedulerClusterCombo(
-            address=address,
             n_workers=1,
             # A single-task worker has nothing "excess" to balance away (see
-            # even_load_allocate_policy.py), so it needs two tasks queued to be a candidate.
+            # policies/allocation/even_load.py), so it needs two tasks queued to be a candidate.
             per_worker_task_queue_size=2,
             worker_timeout_seconds=WORKER_TIMEOUT_SECONDS,
             heartbeat_interval_seconds=HEARTBEAT_INTERVAL_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=1,
             logging_paths=(log_path,),
         )
+        assert combo._worker_manager_process is not None and combo._scheduler is not None
+        address = combo.scheduler_address
 
-        client = Client(address=address)
+        client = Client(scheduler_address=address)
         second_manager_process = None
         try:
-            futures: List[Future] = [
+            futures: List[Future[Any]] = [
                 client.submit(sleep_and_return_pid, TASK_SLEEP_SECONDS),
                 client.submit(sleep_and_return_pid, TASK_SLEEP_SECONDS),
             ]
 
-            time.sleep(2)  # let worker_a register both tasks before it's frozen
+            wait_until_a_worker_holds_tasks(combo.monitor_address, 2, CLUSTER_READY_TIMEOUT_SECONDS)
 
-            _signal_process_tree(combo._worker_manager_process, signal.SIGSTOP)  # type: ignore[attr-defined]
+            _signal_process_tree(
+                combo._worker_manager_process,
+                signal.SIGSTOP,  # pyrefly: ignore[missing-attribute, unused-ignore]
+            )
 
             base_config = combo._worker_manager.config
             second_manager = NativeWorkerManager(
@@ -156,7 +160,7 @@ class TestBalance(unittest.TestCase):
                     base_config,
                     worker_manager_config=dataclasses.replace(
                         base_config.worker_manager_config,
-                        worker_manager_id="test_manager",
+                        worker_manager_id=WorkerManagerID.from_string("test_manager"),
                         object_storage_address=None,
                         max_task_concurrency=2,  # both tasks can run concurrently once rerouted
                     ),
@@ -187,7 +191,10 @@ class TestBalance(unittest.TestCase):
 
             # SIGKILL, not terminate()/SIGTERM: worker_a may still be frozen and SIGTERM would
             # never be delivered to a stopped process.
-            _signal_process_tree(combo._worker_manager_process, signal.SIGKILL)  # type: ignore[attr-defined]
+            _signal_process_tree(
+                combo._worker_manager_process,
+                signal.SIGKILL,  # pyrefly: ignore[missing-attribute, unused-ignore]
+            )
             combo._worker_manager_process.join()
 
             # Shut the scheduler down before disconnecting the client: if a task is still
@@ -202,7 +209,7 @@ class TestBalance(unittest.TestCase):
                 pass
 
     @unittest.skipIf(sys.platform == "win32", "kills a worker's process tree via SIGKILL/psutil, which is POSIX-only")
-    def test_balance_cancel_worker_socket_closed(self):
+    def test_balance_cancel_worker_socket_closed(self) -> None:
         """
         Regression test for a scale-down crash: a worker dies outright while the balancer is moving a
         task off it, so the balance-cancel is sent to a socket that has already closed. That
@@ -224,39 +231,42 @@ class TestBalance(unittest.TestCase):
         # second) still lists the killed worker and sends it a cancel on its closed socket, the crash path.
         WORKER_TIMEOUT_SECONDS = 8
         HEARTBEAT_INTERVAL_SECONDS = 1
-        CAPABILITIES = {"gpu": -1}
+        CAPABILITIES = {"gpu"}
 
         log_fd, log_path = tempfile.mkstemp(prefix="scaler_balance_cancel_socket_closed_", suffix=".log")
         os.close(log_fd)
 
-        address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
         combo = SchedulerClusterCombo(
-            address=address,
             n_workers=1,
             per_worker_capabilities=CAPABILITIES,
             # Two tasks queued so worker_a has something excess to be a balance candidate.
             per_worker_task_queue_size=2,
             worker_timeout_seconds=WORKER_TIMEOUT_SECONDS,
             heartbeat_interval_seconds=HEARTBEAT_INTERVAL_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=1,
-            scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=vanilla"),
+            scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
             logging_paths=(log_path,),
         )
+        assert combo._worker_manager_process is not None
+        address = combo.scheduler_address
 
-        client = Client(address=address)
+        client = Client(scheduler_address=address)
         second_manager_process = None
         try:
-            futures: List[Future] = [
+            futures: List[Future[Any]] = [
                 client.submit_verbose(sleep_and_return_pid, (TASK_SLEEP_SECONDS,), {}, capabilities=CAPABILITIES),
                 client.submit_verbose(sleep_and_return_pid, (TASK_SLEEP_SECONDS,), {}, capabilities=CAPABILITIES),
             ]
 
-            time.sleep(2)  # let worker_a register both tasks before it's killed
+            wait_until_a_worker_holds_tasks(combo.monitor_address, 2, CLUSTER_READY_TIMEOUT_SECONDS)
 
-            # Kill worker_a's whole tree: its socket closes, but with no graceful DisconnectRequest and
+            # Kill worker_a's whole tree: its socket closes, but with no graceful WorkerDisconnectNotification and
             # the timeout far off the scheduler still lists it, so the balancer will send a cancel to it.
-            _signal_process_tree(combo._worker_manager_process, signal.SIGKILL)  # type: ignore[attr-defined]
+            _signal_process_tree(
+                combo._worker_manager_process,
+                signal.SIGKILL,  # pyrefly: ignore[missing-attribute, unused-ignore]
+            )
 
             base_config = combo._worker_manager.config
             second_manager = NativeWorkerManager(
@@ -264,7 +274,7 @@ class TestBalance(unittest.TestCase):
                     base_config,
                     worker_manager_config=dataclasses.replace(
                         base_config.worker_manager_config,
-                        worker_manager_id="test_manager",
+                        worker_manager_id=WorkerManagerID.from_string("test_manager"),
                         object_storage_address=None,
                         max_task_concurrency=2,  # both tasks can run concurrently once rerouted
                     ),
@@ -279,26 +289,22 @@ class TestBalance(unittest.TestCase):
                     "test setup did not reach the scenario under test"
                 )
 
-            # The balancer has now sent its cancel to the departed worker's closed socket; that send must
-            # be swallowed, not tear the scheduler down.
-            time.sleep(2)
-            self.assertTrue(
-                combo._scheduler.is_alive(),  # type: ignore[attr-defined]
-                "scheduler exited after a balance-cancel send to a departed worker (its socket had closed)",
-            )
-
+            # The tasks reroute only after the worker timeout, so their results prove the scheduler handled the
+            # balance-cancel it sent to the dead worker's closed socket.
             done, not_done = wait_futures(futures, timeout=TASK_SLEEP_SECONDS + 20)
-            if not_done:
-                self.fail("a task never completed: worker_a's tasks were not rerouted after it died mid balance-cancel")
-
             for future in done:
-                self.assertIsInstance(future.result(), int)
+                self.assertIsInstance(future.result(), int)  # raises the error of a task the scheduler failed
+            if not_done:
+                self.fail("a task never completed: the scheduler stopped, or worker_a's tasks were not rerouted")
         finally:
             if second_manager_process is not None:
                 second_manager_process.terminate()
                 second_manager_process.join()
 
-            _signal_process_tree(combo._worker_manager_process, signal.SIGKILL)  # type: ignore[attr-defined]
+            _signal_process_tree(
+                combo._worker_manager_process,
+                signal.SIGKILL,  # pyrefly: ignore[missing-attribute, unused-ignore]
+            )
             combo._worker_manager_process.join()
 
             combo.shutdown()

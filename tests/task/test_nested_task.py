@@ -1,9 +1,10 @@
 import concurrent.futures
 import unittest
 
+from typing_extensions import override
+
 from scaler import Client, SchedulerClusterCombo
 from scaler.utility.logging.utility import setup_logger
-from scaler.utility.network_util import get_available_tcp_port
 from tests.utility.utility import logging_test_name
 
 N_TASKS = 30
@@ -15,12 +16,14 @@ DEADLOCK_TIMEOUT_SECONDS = 60
 
 
 class TestNestedTask(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
-        self.address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
-        self.cluster = SchedulerClusterCombo(address=self.address, n_workers=N_WORKERS, event_loop="builtin")
+        self.cluster = SchedulerClusterCombo(n_workers=N_WORKERS, event_loop="builtin")
+        self.address = self.cluster.scheduler_address
 
+    @override
     def tearDown(self) -> None:
         self.cluster.shutdown()
 
@@ -59,13 +62,12 @@ class TestNestedTask(unittest.TestCase):
         """
         n_workers = 2
         queue_size = 2
-        address = f"tcp://127.0.0.1:{get_available_tcp_port()}"
         cluster = SchedulerClusterCombo(
-            address=address, n_workers=n_workers, per_worker_task_queue_size=queue_size, event_loop="builtin"
+            n_workers=n_workers, per_worker_task_queue_size=queue_size, event_loop="builtin"
         )
         self.addCleanup(cluster.shutdown)
 
-        with Client(address) as client:
+        with Client(cluster.scheduler_address) as client:
             # exactly fills every queue, so every task the nested clients submit needs a slot that only a
             # blocked parent can release
             futures = [client.submit(nested_task_auto_address, value) for value in range(n_workers * queue_size)]
@@ -90,7 +92,7 @@ def factorial(client: Client, value: int) -> int:
         return value * client.submit(factorial, client, value - 1).result()
 
 
-def fibonacci(client: Client, n: int):
+def fibonacci(client: Client, n: int) -> int:
     if n == 0:
         return 0
     elif n == 1:
@@ -115,7 +117,7 @@ def nested_task_auto_address(value: int) -> int:
 def nested_task_explicit_address(scheduler_address: str, value: int) -> int:
     """Test function that creates a nested client with an explicit address."""
     # Client should honor the explicitly provided address even though running in worker context
-    client = Client(address=scheduler_address)
+    client = Client(scheduler_address=scheduler_address)
     try:
         result = client.submit(nested_task, value).result()
         return result

@@ -1,6 +1,9 @@
 import asyncio
+import dataclasses
 import logging
+from typing import Callable, Optional
 
+from scaler.config.constants import DEFAULT_MONITOR_PORT_OFFSET
 from scaler.config.defaults import CLEANUP_INTERVAL_SECONDS
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig
@@ -12,7 +15,6 @@ from scaler.protocol.capnp import (
     BaseMessage,
     ClientDisconnect,
     ClientHeartbeat,
-    DisconnectRequest,
     GraphTask,
     InformationRequest,
     ObjectInstruction,
@@ -21,7 +23,10 @@ from scaler.protocol.capnp import (
     TaskCancelConfirm,
     TaskLog,
     TaskResult,
+    UnitShutdown,
+    WorkerDisconnectNotification,
     WorkerHeartbeat,
+    WorkerManagerDisconnectNotification,
     WorkerManagerHeartbeat,
 )
 from scaler.scheduler.controllers.balance_controller import VanillaBalanceController
@@ -31,18 +36,27 @@ from scaler.scheduler.controllers.graph_controller import VanillaGraphTaskContro
 from scaler.scheduler.controllers.information_controller import VanillaInformationController
 from scaler.scheduler.controllers.object_controller import VanillaObjectController
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
-from scaler.scheduler.controllers.vanilla_policy_controller import VanillaPolicyController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
+from scaler.scheduler.policies.utility import create_policies
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.exceptions import ClientShutdownException, ObjectStorageException
 from scaler.utility.identifiers import ClientID, WorkerID
+from scaler.utility.network_util import OS_PICKED_PORT, resolve_port_zero
 
 logger = logging.getLogger(__name__)
 
 
+@dataclasses.dataclass(frozen=True)
+class BoundSchedulerAddresses:
+    """The addresses a scheduler bound, which differ from the configured ones where those name port 0."""
+
+    bind_address: AddressConfig
+    monitor_address: AddressConfig
+
+
 class Scheduler:
-    def __init__(self, config: SchedulerConfig):
+    def __init__(self, config: SchedulerConfig) -> None:
         self._config_controller = VanillaConfigController(config)
 
         self._identity = generate_identity_from_name("scheduler")
@@ -59,7 +73,7 @@ class Scheduler:
         )
         self._binder_monitor: AsyncPublisher = self._backend.create_async_publisher(identity=self._identity)
 
-        self._policy_controller = VanillaPolicyController(
+        self._allocation_policy, self._scaling_policy = create_policies(
             config.policy.policy_engine_type, config.policy.policy_content
         )
 
@@ -68,18 +82,22 @@ class Scheduler:
         self._graph_controller = VanillaGraphTaskController(config_controller=self._config_controller)
         self._task_controller = VanillaTaskController(config_controller=self._config_controller)
         self._worker_controller = VanillaWorkerController(
-            config_controller=self._config_controller, policy_controller=self._policy_controller
+            config_controller=self._config_controller, allocation_policy=self._allocation_policy
         )
         self._balance_controller = VanillaBalanceController(
-            config_controller=self._config_controller, policy_controller=self._policy_controller
+            config_controller=self._config_controller, allocation_policy=self._allocation_policy
         )
         self._information_controller = VanillaInformationController(config_controller=self._config_controller)
         self._worker_manager_controller = WorkerManagerController(
-            config_controller=self._config_controller, policy_controller=self._policy_controller
+            config_controller=self._config_controller, scaling_policy=self._scaling_policy
         )
 
         self._client_manager.register(
-            self._binder, self._binder_monitor, self._object_controller, self._task_controller, self._worker_controller
+            self._binder,
+            self._binder_monitor,
+            self._object_controller,
+            self._task_controller,
+            self._worker_manager_controller,
         )
         self._object_controller.register(
             self._binder, self._binder_monitor, self._connector_storage, self._client_manager, self._worker_controller
@@ -95,6 +113,7 @@ class Scheduler:
         self._task_controller.register(
             self._binder,
             self._binder_monitor,
+            self._connector_storage,
             self._client_manager,
             self._object_controller,
             self._worker_controller,
@@ -116,17 +135,17 @@ class Scheduler:
 
     @property
     def address(self) -> AddressConfig:
-        assert self._address is not None
         return self._address
 
     async def __initialize_network(self) -> None:
         # Scheduler's binder
-        assert self._address is not None
+        default_monitor = default_monitor_address(self._address)
 
         await self._binder.bind(self._address, security_config=self._security_config)
 
-        self._address = self._binder.address
-        assert self._address is not None
+        bound_address = self._binder.address
+        assert bound_address is not None
+        self._address = bound_address
         self._config_controller.update_config("bind_address", self._address)
 
         logger.info(f"{self.__class__.__name__}: listen to scheduler address {self._address}")
@@ -137,11 +156,13 @@ class Scheduler:
             self._config_controller.get_config("object_storage_address"), security_config=self._security_config
         )
         object_storage_address = self._connector_storage.address
+        assert object_storage_address is not None
 
         logger.info(f"{self.__class__.__name__}: connected to object storage server {object_storage_address!r}")
 
-        advertised_object_storage_address = (
-            self._config_controller.get_config("advertised_object_storage_address") or object_storage_address
+        advertised_object_storage_address = resolve_port_zero(
+            self._config_controller.get_config("advertised_object_storage_address") or object_storage_address,
+            object_storage_address,
         )
 
         logger.info(
@@ -153,14 +174,10 @@ class Scheduler:
 
         # Monitor
 
-        address = self._address
-        assert address.port is not None, "scheduler bind address must have a port"
-
-        default_monitor = AddressConfig(type=address.type, host=address.host, port=address.port + 2, path=address.path)
-
-        monitor_address = self._config_controller.get_config("monitor_address") or default_monitor
-
-        await self._binder_monitor.bind(monitor_address, security_config=self._security_config)
+        await self._binder_monitor.bind(
+            self._config_controller.get_config("monitor_address") or default_monitor,
+            security_config=self._security_config,
+        )
 
         monitor_address = self._binder_monitor.address
         assert monitor_address is not None
@@ -168,7 +185,7 @@ class Scheduler:
 
         logger.info(f"{self.__class__.__name__}: listen to scheduler monitor address {monitor_address!r}")
 
-    async def on_receive_message(self, source: bytes, message: BaseMessage):
+    async def on_receive_message(self, source: bytes, message: BaseMessage) -> None:
         # Any inbound message from a tracked client refreshes its liveness
         # timestamp, not only ClientHeartbeat. This prevents heartbeat-based
         # eviction of clients that are actively talking to the scheduler but
@@ -188,6 +205,12 @@ class Scheduler:
         # scheduler receives client shutdown request from upstream
         if isinstance(message, ClientDisconnect):
             await self._client_manager.on_client_disconnect(ClientID(source), message)
+            return
+
+        # UnitShutdown stops the cluster even in protected mode, which guards only a client's shutdown
+        if isinstance(message, UnitShutdown):
+            logger.info(f"{self.__class__.__name__}: {source!r} requested a shutdown")
+            await self._worker_manager_controller.begin_shutdown()
             return
 
         # =====================================================================================
@@ -210,11 +233,11 @@ class Scheduler:
             return
 
         if isinstance(message, TaskCancelConfirm):
-            await self._task_controller.on_task_cancel_confirm(message)
+            await self._task_controller.on_task_cancel_confirm(WorkerID(source), message)
             return
 
         if isinstance(message, TaskResult):
-            await self._task_controller.on_task_result(message)
+            await self._task_controller.on_task_result(WorkerID(source), message)
             return
 
         if isinstance(message, TaskLog):
@@ -229,9 +252,8 @@ class Scheduler:
             await self._worker_controller.on_heartbeat(WorkerID(source), message)
             return
 
-        # scheduler receives worker disconnect request from downstream
-        if isinstance(message, DisconnectRequest):
-            await self._worker_controller.on_disconnect(WorkerID(source), message)
+        if isinstance(message, WorkerDisconnectNotification):
+            await self._worker_controller.on_disconnect_notification(WorkerID(source), message)
             return
 
         # =====================================================================================
@@ -251,10 +273,17 @@ class Scheduler:
             await self._worker_manager_controller.on_heartbeat(source, message)
             return
 
+        if isinstance(message, WorkerManagerDisconnectNotification):
+            await self._worker_manager_controller.on_disconnect_notification(source)
+            return
+
         logger.error(f"{self.__class__.__name__}: unknown message from {source=}: {message}")
 
-    async def get_loops(self):
+    async def get_loops(self, on_ready: Optional[Callable[[BoundSchedulerAddresses], None]] = None) -> None:
         await self.__initialize_network()
+        if on_ready is not None:
+            assert self._address is not None and self._binder_monitor.address is not None
+            on_ready(BoundSchedulerAddresses(bind_address=self._address, monitor_address=self._binder_monitor.address))
 
         # swallow_routine_errors=True: a bug in any single routine must not escape to asyncio.gather and
         # tear the whole scheduler down, taking every connected client and worker with it.
@@ -264,7 +293,7 @@ class Scheduler:
             create_async_loop_routine(self._graph_controller.routine, 0, swallow_routine_errors=True),
             create_async_loop_routine(
                 self._balance_controller.routine,
-                self._config_controller.get_config("load_balance_seconds"),
+                self._config_controller.get_config("load_balance_interval_seconds"),
                 swallow_routine_errors=True,
             ),
             create_async_loop_routine(
@@ -280,14 +309,20 @@ class Scheduler:
                 self._worker_manager_controller.routine, CLEANUP_INTERVAL_SECONDS, swallow_routine_errors=True
             ),
             create_async_loop_routine(
+                self._object_controller.routine_storage_totals,
+                self._config_controller.get_config("status_report_interval_seconds"),
+                swallow_routine_errors=True,
+            ),
+            create_async_loop_routine(
                 self._information_controller.routine,
                 self._config_controller.get_config("status_report_interval_seconds"),
                 swallow_routine_errors=True,
             ),
         ]
 
+        loop_tasks = [asyncio.ensure_future(loop) for loop in loops]
         try:
-            await asyncio.gather(*loops)
+            await asyncio.gather(*loop_tasks)
         except asyncio.CancelledError:
             pass
         except ClientShutdownException as e:
@@ -299,6 +334,21 @@ class Scheduler:
         except Exception:
             logger.exception(f"{self.__class__.__name__}: main loop stopped on an unexpected error")
 
+        # gather re-raises the first error but leaves the other loops running: stop them before their sockets go.
+        for loop_task in loop_tasks:
+            loop_task.cancel()
+        await asyncio.gather(*loop_tasks, return_exceptions=True)
+
         self._binder.destroy()
         self._binder_monitor.destroy()
         self._connector_storage.destroy()
+
+
+def default_monitor_address(bind_address: AddressConfig) -> AddressConfig:
+    """The scheduler port + 2, or port 0 when the scheduler binds port 0, whose port + 2 nobody can know ahead."""
+    assert bind_address.port is not None, "scheduler bind address must have a port"
+
+    if bind_address.port == OS_PICKED_PORT:
+        return bind_address
+
+    return dataclasses.replace(bind_address, port=bind_address.port + DEFAULT_MONITOR_PORT_OFFSET)

@@ -74,10 +74,8 @@ Step 4: Submit Tasks
    def compute(x):
        return x ** 2
 
-   with Client(address="tcp://<SCHEDULER_IP>:8516") as client:
-       futures = client.map(compute, range(50))
-       results = [f.result() for f in futures]
-       print(results)
+   with Client(scheduler_address="tcp://<SCHEDULER_IP>:8516") as client:
+       print(client.map(compute, range(50)))
 
 How It Works
 ------------
@@ -88,7 +86,7 @@ How It Works
 4. Symphony schedules the task on its compute hosts. On completion, the SOAM callback delivers the result back to the worker manager.
 5. The worker manager deserializes the result and returns it to the Scaler scheduler.
 
-The worker manager uses a concurrency semaphore to limit the number of tasks in flight.
+The worker manager keeps at most ``max_task_concurrency`` tasks in flight.
 
 Configuration Reference
 ------------------------

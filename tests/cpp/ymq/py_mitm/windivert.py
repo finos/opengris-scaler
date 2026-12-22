@@ -2,7 +2,7 @@ import socket
 from typing import Any
 
 import pydivert
-from scapy.all import IP, Packet  # type: ignore[attr-defined]
+from scapy.all import IP, Packet
 
 from tests.cpp.ymq.py_mitm.mitm_types import MITMInterface
 
@@ -14,7 +14,7 @@ class WindivertMITMInterface(MITMInterface):
     __interface: Any
     __direction: pydivert.Direction
 
-    def __init__(self, local_ip: str, local_port: int, remote_ip: str, server_port: int):
+    def __init__(self, local_ip: str, local_port: int, remote_ip: str, server_port: int) -> None:
         self._windivert = pydivert.WinDivert(f"tcp.DstPort == {local_port} or tcp.SrcPort == {server_port}")
         self._windivert.open()
 

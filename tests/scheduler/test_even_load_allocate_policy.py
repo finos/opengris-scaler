@@ -1,9 +1,9 @@
 import unittest
 
+from typing_extensions import override
+
 from scaler.protocol.capnp import Task
-from scaler.scheduler.controllers.policies.simple_policy.allocation.even_load_allocate_policy import (
-    EvenLoadAllocatePolicy,
-)
+from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocatePolicy
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.task_flags import TaskFlags
@@ -13,11 +13,12 @@ MAX_TASKS_PER_WORKER = 10
 
 
 class TestEvenLoadAllocatePolicy(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
-    def test_nested_task_is_assigned_when_every_queue_is_full(self):
+    def test_nested_task_is_assigned_when_every_queue_is_full(self) -> None:
         """A nested task must be assignable even when every worker's queue is full.
 
         Its parent already occupies one of those queue slots and cannot release it until the nested task
@@ -25,8 +26,8 @@ class TestEvenLoadAllocatePolicy(unittest.TestCase):
         """
         allocator = EvenLoadAllocatePolicy()
 
-        allocator.add_worker(WorkerID(b"worker_1"), {}, MAX_TASKS_PER_WORKER)
-        allocator.add_worker(WorkerID(b"worker_2"), {}, MAX_TASKS_PER_WORKER)
+        allocator.add_worker(WorkerID(b"worker_1"), set(), MAX_TASKS_PER_WORKER)
+        allocator.add_worker(WorkerID(b"worker_2"), set(), MAX_TASKS_PER_WORKER)
 
         for i in range(MAX_TASKS_PER_WORKER * 2):
             self.assertTrue(allocator.assign_task(self.__create_task(TaskID(f"task_{i}".encode()))).is_valid())
@@ -56,5 +57,5 @@ class TestEvenLoadAllocatePolicy(unittest.TestCase):
             metadata=TaskFlags(priority=priority).serialize(),
             funcObjectId=b"",
             functionArgs=[],
-            capabilities={},
+            capabilities=[],
         )

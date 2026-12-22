@@ -5,6 +5,7 @@ This reveals a ~4x speedup over the non-parallelized version.
 
 from multiprocessing import cpu_count
 from timeit import default_timer as timer
+from typing import Any, Callable, Iterable, List
 
 import pandas as pd
 import prophet.diagnostics
@@ -13,10 +14,10 @@ from prophet import Prophet
 from scaler import Client, SchedulerClusterCombo
 
 
-def main():
+def main() -> None:
     cluster = SchedulerClusterCombo(n_workers=cpu_count())
 
-    with Client(address=cluster.get_address()) as client:
+    with Client(scheduler_address=cluster.scheduler_address) as client:
         # Load the data
         df = pd.read_csv(
             "https://raw.githubusercontent.com/facebook/prophet/master/examples/example_wp_log_peyton_manning.csv",
@@ -30,10 +31,10 @@ def main():
 
         # This adapts the Scaler client to the Prophet diagnostics API
         class Adapter:
-            def __init__(self, client: Client):
+            def __init__(self, client: Client) -> None:
                 self.client = client
 
-            def map(self, func, *iterables):
+            def map(self, func: Callable[..., Any], *iterables: Iterable[Any]) -> List[Any]:
                 return self.client.starmap(func, list(zip(*iterables)))
 
         # non-parallelized cross-validation
