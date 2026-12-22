@@ -47,5 +47,12 @@ def format_seconds(number: int) -> str:
 
 def format_unit_counts(units: UnitCounts) -> str:
     """The non-zero states, such as "1 active, 3 draining", or "none"."""
-    counts = {"pending": units.pending, "active": units.active, "draining": units.draining, "stopping": units.stopping}
+    counts = {
+        "creating": units.creating,
+        "pending": units.pending,
+        "active": units.active,
+        "draining": units.draining,
+        "abandoned": units.abandoned,
+        "stopping": units.stopping,
+    }
     return ", ".join(f"{count} {state}" for state, count in counts.items() if count) or "none"

@@ -2,9 +2,11 @@ import contextlib
 import dataclasses
 import importlib.util
 import io
+import os
+import shlex
 import unittest
 from typing import Optional
-from unittest.mock import mock_open, patch
+from unittest.mock import MagicMock, mock_open, patch
 
 from scaler.config import defaults
 from scaler.config.common.cloud_children import CloudChildrenConfig
@@ -14,9 +16,15 @@ from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.config_class import ConfigClass
 from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
+from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
+from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
+from scaler.config.section.oci_instance_worker_manager import OCIInstanceWorkerManagerConfig
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
+from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+from scaler.worker_manager.cloud.oci.worker_manager import OCIInstanceWorkerProvisioner
 from scaler.worker_manager.cloud.orb_aws_ec2.worker_manager import ORBAWSEC2WorkerManager
 
 
@@ -849,6 +857,34 @@ class TestECSWorkerManagerConfig(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "--python-version"):
             ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
 
+    def test_otel_check_accepts_otel_extra_after_other_requirements(self) -> None:
+        from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
+        with (
+            patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
+            patch("scaler.worker_manager.cloud.aws_ecs.worker_manager.boto3"),
+        ):
+            ECSWorkerProvisioner(config, children_address)
+
+    def test_otel_check_rejects_requirements_without_otel_extra(self) -> None:
+        from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
+        from scaler.worker_manager.cloud.aws_ecs.worker_manager import ECSWorkerProvisioner
+
+        argv = [*_ECS_BASE_ARGV[:-1], "tomli\nopengris-scaler\n"]
+        config = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=argv)
+        children_address = config.worker_manager_config.children_address
+        assert children_address is not None
+        with (
+            patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"}),
+            patch("scaler.worker_manager.cloud.aws_ecs.worker_manager.boto3"),
+            self.assertRaisesRegex(ValueError, "opengris-scaler\\[otel\\]"),
+        ):
+            ECSWorkerProvisioner(config, children_address)
+
 
 _AWS_BATCH_BASE_ARGV = [
     "tcp://127.0.0.1:6378",
@@ -1120,6 +1156,47 @@ def _make_orb_config(
         worker_config=WorkerConfig(),
         logging_config=LoggingConfig(),
     )
+
+
+class TestCloudChildCapabilities(unittest.IsolatedAsyncioTestCase):
+    async def test_sorted_capabilities_reach_the_native_child(self) -> None:
+        await self._check_commands("linux,-gpu", ["--per-worker-capabilities=-gpu,linux"])
+
+    async def test_empty_capabilities_are_omitted(self) -> None:
+        await self._check_commands("", [])
+
+    async def _check_commands(self, value: str, expected_options: list[str]) -> None:
+        address = AddressConfig.from_string(ORB_CHILDREN_ADDRESS)
+        capabilities = CapabilitiesConfig.from_string(value)
+        ecs = ECSWorkerManagerConfig.parse_with_section("scaler_worker_manager", {}, argv=_ECS_BASE_ARGV)
+        ecs.worker_config.per_worker_capabilities = capabilities
+        with patch("boto3.Session"):
+            ecs_command = ECSWorkerProvisioner(ecs, address)._build_task_command("unit-1")
+
+        oci = OCIInstanceWorkerManagerConfig.parse_with_section(
+            "scaler_worker_manager", {}, argv=_OCI_INSTANCE_BASE_ARGV
+        )
+        oci.worker_config.per_worker_capabilities = capabilities
+        with patch.object(OCIInstanceWorkerProvisioner, "_initialize_oci_client"):
+            provisioner = OCIInstanceWorkerProvisioner(oci, max_instances=1, children_address=address)
+        client = MagicMock()
+        provisioner._container_instances_client = client
+        await provisioner.create_unit("unit-1")
+        details = client.create_container_instance.call_args.kwargs["create_container_instance_details"]
+        oci_command = details.containers[0].environment_variables["COMMAND"]
+
+        orb = _make_orb_config(image_id="ami-abc123")
+        orb.worker_config.per_worker_capabilities = capabilities
+        script = ORBAWSEC2WorkerManager(orb)._create_user_data("unit-1", 4, address)
+        orb_command = script.split("nohup ", 1)[1].split(" > ", 1)[0].replace("\\\n", "")
+
+        for provider, command in (("ECS", ecs_command), ("OCI", oci_command), ("ORB", orb_command)):
+            with self.subTest(provider=provider):
+                program, manager, *argv = shlex.split(command)
+                self.assertEqual((program, manager), ("scaler_worker_manager", "native"))
+                child = NativeWorkerManagerConfig.parse_with_section(program, {}, argv=argv)
+                self.assertEqual(child.worker_config.per_worker_capabilities, capabilities)
+                self.assertEqual([arg for arg in argv if arg.startswith("--per-worker-capabilities")], expected_options)
 
 
 class TestORBAWSEC2CreateUserData(unittest.TestCase):

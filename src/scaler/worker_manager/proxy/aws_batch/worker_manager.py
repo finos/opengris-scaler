@@ -3,6 +3,7 @@ import math
 
 from scaler.config.section.aws_batch_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
+from scaler.utility.otel import accepts_relayed_otel_batches
 from scaler.worker_manager.local_process import (
     LOCAL_PROCESS_DRAIN_DEADLINE_MARGIN_SECONDS,
     LOCAL_PROCESS_STARTUP_TIMEOUT_SECONDS,
@@ -14,6 +15,7 @@ from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvision
 from scaler.worker_manager.proxy.aws_batch.worker import create_aws_batch_worker
 from scaler.worker_manager.proxy.worker_process import WorkerProcess
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +26,7 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._config = config
         self._base_concurrency = config.max_concurrent_jobs
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         config = self._config
@@ -48,6 +50,8 @@ class AWSBatchWorkerProvisioner(UnitProvisioner):
             worker_manager_id=config.worker_manager_config.worker_manager_id,
             worker_manager_address=self._children_address,
             unit_id=unit_id,
+            otel_relay=config.worker_manager_config.otel_relay and accepts_relayed_otel_batches(),
+            otel_endpoint=config.worker_manager_config.otel_advertised_endpoint,
         )
         worker.start()
         logger.info(f"started Batch worker process {worker.name!r}")
@@ -89,9 +93,13 @@ class AWSBatchWorkerManager:
             name="worker_manager_aws_batch",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: AWSBatchWorkerProvisioner(config, max_units, children_address),
+            create_unit_controller=lambda children_address: ProvisionerUnitController(
+                AWSBatchWorkerProvisioner(config, max_units, children_address),
+                config.worker_config.per_worker_capabilities,
+                config.worker_manager_config,
+            ),
             children_address=local_children_address(config.worker_manager_config),
             io_threads=config.worker_config.io_threads,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
         runner.run()

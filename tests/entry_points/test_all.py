@@ -10,6 +10,7 @@ from scaler.config.reconstruction import _from_args
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.entry_points.scaler import ScalerAllConfig
+from scaler.utility.otel import worker_manager_service
 
 # ---------------------------------------------------------------------------
 # Minimal stub configs for section= tests
@@ -254,9 +255,10 @@ class TestScalerAllConfigShape(unittest.TestCase):
         self.assertIn("/tmp/wm.log", config.worker_managers[0].logging_config.paths)
 
     def test_worker_config_per_worker_capabilities(self) -> None:
-        config = self._parse(self._native_base(per_worker_capabilities="linux,cpu=4"))
+        config = self._parse(self._native_base(per_worker_capabilities="linux,cpu"))
         caps = config.worker_managers[0].worker_config.per_worker_capabilities
-        self.assertIn("linux", caps.capabilities)
+        self.assertEqual(caps.capabilities, {"linux", "cpu"})
+        self.assertEqual(str(caps), "cpu,linux")
 
     def test_worker_config_death_timeout_seconds(self) -> None:
         config = self._parse(self._native_base(death_timeout_seconds=400))
@@ -408,7 +410,11 @@ class TestRunWorkerManager(unittest.TestCase):
             _run_worker_manager(config)
 
         mock_log.assert_called_once_with(
-            config.logging_config.paths, config.logging_config.config_file, "WARNING", process_name=config._tag
+            config.logging_config.paths,
+            config.logging_config.config_file,
+            "WARNING",
+            process_name=config._tag,
+            otel_service=worker_manager_service(config.worker_manager_config, None),
         )
 
     def _make_orb_aws_ec2_config(

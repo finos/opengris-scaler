@@ -16,9 +16,11 @@ from scaler.config.defaults import (
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
+from scaler.utility.otel import empty_trace_context
 from scaler.worker.worker import Worker
 from tests.utility.utility import logging_test_name
 
@@ -44,7 +46,7 @@ class TestDeathTimeout(unittest.TestCase):
             address=AddressConfig.from_string(f"tcp://127.0.0.1:{refusing_port}"),
             object_storage_address=None,
             preload=None,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             io_threads=DEFAULT_IO_THREADS,
             task_queue_size=DEFAULT_PER_WORKER_QUEUE_SIZE,
             heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
@@ -52,11 +54,14 @@ class TestDeathTimeout(unittest.TestCase):
             trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
             death_timeout_seconds=10,
             hard_processor_suspend=False,
+            otel_relay=False,
+            otel_endpoint=None,
             logging_paths=DEFAULT_LOGGING_PATHS,
             logging_level=DEFAULT_LOGGING_LEVEL,
             worker_manager_id=WorkerManagerID(b"test_manager"),
             worker_manager_address=AddressConfig.from_string(f"tcp://127.0.0.1:{refusing_port}"),
             unit_id="no_scheduler",
+            trace_context=empty_trace_context(),
         )
         worker.start()
         worker.join()
