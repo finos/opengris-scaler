@@ -449,7 +449,7 @@ set +e
 
         capabilities = str(worker_config.per_worker_capabilities)
         if capabilities:
-            script += f" \\\n    --per-worker-capabilities {capabilities}"
+            script += f" \\\n    --per-worker-capabilities={capabilities}"
 
         script += " > /var/log/opengris-scaler.log 2>&1 &\n"
 

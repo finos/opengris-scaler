@@ -130,7 +130,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
 
         capabilities = str(self._capabilities)
         if capabilities:
-            command += f" --per-worker-capabilities {capabilities}"
+            command += f" --per-worker-capabilities={capabilities}"
 
         command += f" --worker-manager-id {self._worker_manager_id}"
 

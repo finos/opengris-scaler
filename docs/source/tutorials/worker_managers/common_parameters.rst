@@ -56,6 +56,7 @@ These parameters control individual worker processes started by the worker manag
 * ``--hard-processor-suspend`` (``-hps``): When set, suspends worker processors using SIGTSTP instead of a synchronization event.
 * ``--io-threads`` (``-it``): Number of IO threads per worker (default: ``1``).
 * ``--per-worker-capabilities`` (``-pwc``): Comma-separated capability names (e.g., ``"linux,gpu"``).
+  If the value starts with a hyphen, attach it with ``=``, as in ``--per-worker-capabilities=-gpu,linux``.
   Use ``""`` for no capabilities.
   Each name must contain one or more letters, digits, dots, underscores or hyphens.
 

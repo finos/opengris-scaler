@@ -35,5 +35,5 @@ class TestOCIInstanceWorkerProvisionerCreate(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(handle, "ocid1.containerinstance.test")
         details = client.create_container_instance.call_args.kwargs["create_container_instance_details"]
-        self.assertIn("--per-worker-capabilities gpu,linux", details.containers[0].environment_variables["COMMAND"])
+        self.assertIn("--per-worker-capabilities=gpu,linux", details.containers[0].environment_variables["COMMAND"])
         client.get_container_instance.assert_not_called()

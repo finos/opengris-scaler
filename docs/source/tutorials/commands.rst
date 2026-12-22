@@ -486,6 +486,7 @@ Arguments (shared by all subcommands)
      - Empty
      - Comma-separated capability names (for example ``linux,cpu,gpu``). An empty string means no capabilities.
        Each name must contain one or more letters, digits, dots, underscores or hyphens.
+       If the value starts with a hyphen, attach it with ``=``, as in ``--per-worker-capabilities=-gpu,linux``.
    * - ``-wtqs``, ``--per-worker-task-queue-size``
      - No
      - ``1000``

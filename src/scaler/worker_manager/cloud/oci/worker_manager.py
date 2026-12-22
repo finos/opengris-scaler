@@ -112,7 +112,7 @@ class OCIInstanceWorkerProvisioner(UnitProvisioner):
 
         capabilities_str = str(self._capabilities)
         if capabilities_str:
-            command += f" --per-worker-capabilities {capabilities_str}"
+            command += f" --per-worker-capabilities={capabilities_str}"
 
         image_pull_secrets = None
         if container_instance_config.image_pull_username and container_instance_config.image_pull_password:
