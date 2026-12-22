@@ -38,3 +38,9 @@ WORKER_MANAGER_MAX_RESTART_BACKOFF_DOUBLINGS = 5
 
 # AWS Batch rejects every job submitted with a shorter timeout
 AWS_BATCH_MIN_JOB_TIMEOUT_SECONDS = 60
+
+# a task's processor runs this much nicer than its worker agent: more would starve tasks beside other busy processes
+WORKER_PROCESSOR_NICE_INCREMENT = 5
+
+# the nicest value, the lowest priority, that Linux and macOS both accept
+WORKER_PROCESSOR_NICE_VALUE_MAX = 19
