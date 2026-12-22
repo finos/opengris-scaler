@@ -17,6 +17,7 @@ from scaler.config.constants import (
     WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     WORKER_MANAGER_UNIT_STABLE_SECONDS,
 )
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
 from scaler.utility.cooldown import Cooldown
 from scaler.worker_manager.desired_concurrency import extract_desired_count
@@ -72,7 +73,7 @@ class ProvisionerUnitController(UnitController):
     def __init__(
         self,
         provisioner: UnitProvisioner,
-        capabilities: Dict[str, int],
+        capabilities: CapabilitiesConfig,
         worker_manager_config: WorkerManagerConfig,
         restart_backoff_seconds: float = WORKER_MANAGER_RESTART_BACKOFF_SECONDS,
     ) -> None:
@@ -99,7 +100,7 @@ class ProvisionerUnitController(UnitController):
 
     @override
     def on_command(self, requests: List[WorkerManagerCommand.DesiredTaskConcurrencyRequest]) -> None:
-        self.set_desired_task_concurrency(extract_desired_count(requests, self._capabilities))
+        self.set_desired_task_concurrency(extract_desired_count(requests, self._capabilities.capabilities))
 
     def set_desired_task_concurrency(self, task_concurrency: int) -> None:
         if task_concurrency != self._desired_task_concurrency:
@@ -220,7 +221,7 @@ class ProvisionerUnitController(UnitController):
         active = self._units_in(UnitState.active)
         return UnitControllerStatus(
             max_task_concurrency=max_task_concurrency,
-            capabilities=self._capabilities,
+            capabilities=self._capabilities.capabilities,
             active_task_concurrency=sum(unit.active_task_concurrency for unit in active),
             assigned_tasks=sum(unit.assigned_tasks for unit in self._units.values()),
             units=UnitCounts(

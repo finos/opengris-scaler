@@ -17,7 +17,6 @@ from scaler.protocol.capnp import (
     WorkerState,
     WorkerStatus,
 )
-from scaler.protocol.helpers import capabilities_to_dict, dict_to_capabilities
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import TaskController, WorkerController
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
@@ -66,13 +65,10 @@ class VanillaWorkerController(WorkerController, Looper, Reporter):
         return worker
 
     async def on_heartbeat(self, worker_id: WorkerID, info: WorkerHeartbeat) -> None:
-        info.capabilities = capabilities_to_dict(info.capabilities)
-        if self._allocation_policy.add_worker(worker_id, info.capabilities, info.queueSize):
+        if self._allocation_policy.add_worker(worker_id, set(info.capabilities), info.queueSize):
             logger.info(f"worker {worker_id!r} connected")
             await self._binder_monitor.send(
-                StateWorker(
-                    workerId=worker_id, state=WorkerState.active, capabilities=dict_to_capabilities(info.capabilities)
-                )
+                StateWorker(workerId=worker_id, state=WorkerState.active, capabilities=info.capabilities)
             )
             await self._task_controller.on_worker_connect(worker_id)
 

@@ -2,7 +2,7 @@ import logging
 import multiprocessing
 import sys
 import warnings
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import psutil
 
@@ -32,12 +32,13 @@ from scaler.config.defaults import (
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig, SocketType
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import ConnectorRemoteType, NetworkBackend, SyncConnector
 from scaler.io.network_backends import get_network_backend_from_env
 from scaler.io.utility import generate_identity_from_name
 from scaler.io.ymq import YMQException
 from scaler.protocol.capnp import UnitShutdown
+from scaler.utility.capability import Capabilities
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.network_util import OS_PICKED_PORT
 from scaler.utility.process_bootstrap import bootstrap_process
@@ -63,7 +64,7 @@ class SchedulerClusterCombo:
         scheduler_address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
-        per_worker_capabilities: Optional[Dict[str, int]] = None,
+        per_worker_capabilities: Optional[Capabilities] = None,
         worker_io_threads: int = DEFAULT_IO_THREADS,
         scheduler_io_threads: int = DEFAULT_IO_THREADS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
@@ -95,6 +96,11 @@ class SchedulerClusterCombo:
             )
             scheduler_address = address
 
+        capabilities_config = (
+            CapabilitiesConfig()
+            if per_worker_capabilities is None
+            else CapabilitiesConfig.from_set(per_worker_capabilities)
+        )
         self._drain_timeout_seconds = drain_timeout_seconds
         self._security_config = security_config if security_config is not None else SecurityConfig()
 
@@ -181,7 +187,7 @@ class SchedulerClusterCombo:
                         drain_timeout_seconds=drain_timeout_seconds,
                     ),
                     worker_config=WorkerConfig(
-                        per_worker_capabilities=WorkerCapabilities(per_worker_capabilities or {}),
+                        per_worker_capabilities=capabilities_config,
                         per_worker_task_queue_size=per_worker_task_queue_size,
                         heartbeat_interval_seconds=heartbeat_interval_seconds,
                         death_timeout_seconds=death_timeout_seconds,

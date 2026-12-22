@@ -1,14 +1,16 @@
 import time
-from typing import Dict, Optional, Tuple
+from typing import Optional, Tuple
 
 import psutil
 
 from scaler.config.common.security import SecurityConfig
 from scaler.config.constants import HEARTBEAT_ECHO_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig, SocketType
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import ProcessorStatus, Resource, WorkerHeartbeat, WorkerHeartbeatEcho, WorkerState
-from scaler.protocol.helpers import dict_to_capabilities, to_capnp_cpu
+from scaler.protocol.helpers import to_capnp_cpu
+from scaler.utility.capability import capabilities_to_list
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper
@@ -36,7 +38,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
     def __init__(
         self,
         object_storage_address: Optional[AddressConfig],
-        capabilities: Dict[str, int],
+        capabilities: CapabilitiesConfig,
         task_queue_size: int,
         worker_manager_id: WorkerManagerID,
         security_config: Optional[SecurityConfig] = None,
@@ -123,7 +125,7 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
             latencyMicroseconds=self._latency_microseconds,
             taskLock=not self._processor_manager.can_accept_task(),
             processors=[self.__get_processor_status_from_holder(processor) for processor in processors],
-            capabilities=dict_to_capabilities(self._capabilities),
+            capabilities=capabilities_to_list(self._capabilities.capabilities),
             workerManagerID=self._worker_manager_id,
             hostname=get_hostname(),
             netSentBytes=net_sent,

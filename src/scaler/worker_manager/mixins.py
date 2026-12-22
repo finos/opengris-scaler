@@ -1,9 +1,10 @@
 import dataclasses
 import enum
 from abc import ABC, abstractmethod
-from typing import Dict, Hashable, List
+from typing import Hashable, List
 
 from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
+from scaler.utility.capability import FrozenCapabilities
 from scaler.utility.mixins import Looper, Reporter
 
 UnitHandle = Hashable  # opaque to the controller: each provisioner picks its own type
@@ -20,7 +21,7 @@ class UnitControllerStatus:
     """What a worker manager reports to its parent in each heartbeat."""
 
     max_task_concurrency: int  # NO_LIMIT = unlimited
-    capabilities: Dict[str, int]
+    capabilities: FrozenCapabilities
     active_task_concurrency: int
     assigned_tasks: int
     units: UnitCounts

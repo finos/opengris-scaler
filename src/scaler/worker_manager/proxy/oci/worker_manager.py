@@ -25,7 +25,7 @@ class OCIJobWorkerProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._config = config
         self._base_concurrency = config.max_concurrent_jobs
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
 
     async def create_unit(self, unit_id: str) -> UnitHandle:
         config = self._config
@@ -117,7 +117,7 @@ class OCIJobWorkerManager:
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             create_unit_controller=lambda children_address: ProvisionerUnitController(
                 OCIJobWorkerProvisioner(config, max_units, children_address),
-                config.worker_config.per_worker_capabilities.capabilities,
+                config.worker_config.per_worker_capabilities,
                 config.worker_manager_config,
             ),
             children_address=local_children_address(config.worker_manager_config),

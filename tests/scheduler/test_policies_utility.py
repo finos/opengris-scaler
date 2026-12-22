@@ -1,6 +1,5 @@
 import operator
 import unittest
-from typing import Dict, Optional
 
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerState
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -22,53 +21,34 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertEqual(state.n_workers, 0)
         self.assertEqual(state.n_draining_workers, 0)
         self.assertEqual(state.n_tasks_by_capset, {})
-        self.assertEqual(state.capset_representatives, {})
         self.assertIs(state.managers[manager_id], managers[manager_id])
 
     def test_tasks_without_capabilities_land_in_empty_capset(self) -> None:
         """Tasks with no capabilities are grouped under the empty frozenset."""
-        tasks = {TaskID.generate_task_id(): _create_mock_task({}) for _ in range(3)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task([]) for _ in range(3)}
 
         state = build_cluster_state(tasks, {}, {})
 
         self.assertEqual(state.n_tasks, 3)
         self.assertEqual(state.n_tasks_by_capset, {frozenset(): 3})
-        self.assertEqual(state.capset_representatives, {frozenset(): {}})
 
-    def test_multiple_capsets_get_counts_and_first_task_representative(self) -> None:
-        """Each capset gets its count and a live view of the first task's capabilities."""
-        gpu_first = _create_mock_task({"gpu": 1})
-        gpu_second = _create_mock_task({"gpu": 2})
-        tpu = _create_mock_task({"tpu": 1})
-        tasks = {
-            TaskID.generate_task_id(): gpu_first,
-            TaskID.generate_task_id(): gpu_second,
-            TaskID.generate_task_id(): tpu,
-        }
+    def test_tasks_group_by_capability_set(self) -> None:
+        """Wire order does not split a group, but a strict subset forms a separate group."""
+        tasks = [_create_mock_task(["gpu", "linux"]), _create_mock_task(["linux", "gpu"]), _create_mock_task(["gpu"])]
 
-        state = build_cluster_state(tasks, {}, {})
+        state = build_cluster_state({task.taskId: task for task in tasks}, {}, {})
 
         self.assertEqual(state.n_tasks, 3)
-        self.assertEqual(state.n_tasks_by_capset, {frozenset({"gpu"}): 2, frozenset({"tpu"}): 1})
-        self.assertEqual(state.capset_representatives[frozenset({"gpu"})], {"gpu": 1})
-        self.assertEqual(state.capset_representatives[frozenset({"tpu"})], {"tpu": 1})
-
-        gpu_first.capabilities["gpu"] = 3
-        gpu_second.capabilities["gpu"] = 4
-        self.assertEqual(state.capset_representatives[frozenset({"gpu"})], {"gpu": 3})
+        self.assertEqual(state.n_tasks_by_capset, {frozenset({"gpu", "linux"}): 2, frozenset({"gpu"}): 1})
 
     def test_summary_mappings_reject_policy_mutation(self) -> None:
-        """Task counts, representatives, nested capabilities, and manager lookups reject mutation."""
-        task = _create_mock_task({"gpu": 1})
+        """Task counts and manager lookups reject mutation."""
+        task = _create_mock_task(["gpu"])
         capset = frozenset({"gpu"})
         state = build_cluster_state({task.taskId: task}, {}, {})
 
-        with self.subTest(surface="task capabilities"):
-            self.assertRaises(TypeError, operator.setitem, state.capset_representatives[capset], "gpu", 0)
         with self.subTest(surface="task counts"):
             self.assertRaises(TypeError, operator.setitem, state.n_tasks_by_capset, capset, 0)
-        with self.subTest(surface="representatives"):
-            self.assertRaises(TypeError, operator.delitem, state.capset_representatives, capset)
         with self.subTest(surface="managers"):
             with self.assertRaises(AttributeError):
                 getattr(state.managers, "clear")()
@@ -108,7 +88,7 @@ class TestBuildClusterState(unittest.TestCase):
         self.assertNotIn(manager_id, state.managers)
 
 
-def _create_mock_task(capabilities: Dict[str, int]) -> Task:
+def _create_mock_task(capabilities: list[str]) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=TaskID.generate_task_id(),
@@ -121,16 +101,13 @@ def _create_mock_task(capabilities: Dict[str, int]) -> Task:
 
 
 def _create_worker_manager_info(
-    worker_manager_id: WorkerManagerID,
-    max_task_concurrency: int = 10,
-    capabilities: Optional[Dict[str, int]] = None,
-    worker_count: int = 0,
+    worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, worker_count: int = 0
 ) -> WorkerManagerInfo:
     return WorkerManagerInfo(
         manager_id=worker_manager_id,
         max_task_concurrency=max_task_concurrency,
         worker_count=worker_count,
-        capabilities=capabilities or {},
+        capabilities=frozenset(),
     )
 
 
@@ -143,7 +120,7 @@ def _create_mock_worker_heartbeat(draining: bool = False) -> WorkerHeartbeat:
         latencyMicroseconds=100,
         taskLock=False,
         processors=[],
-        capabilities={},
+        capabilities=[],
         workerManagerID=WorkerManagerID(b"test"),
         state=WorkerState.draining if draining else WorkerState.active,
     )

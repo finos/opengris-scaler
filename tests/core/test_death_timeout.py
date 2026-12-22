@@ -16,6 +16,7 @@ from scaler.config.defaults import (
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
 )
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.network_util import OS_PICKED_PORT
@@ -44,7 +45,7 @@ class TestDeathTimeout(unittest.TestCase):
             address=AddressConfig.from_string(f"tcp://127.0.0.1:{refusing_port}"),
             object_storage_address=None,
             preload=None,
-            capabilities={},
+            capabilities=CapabilitiesConfig(),
             io_threads=DEFAULT_IO_THREADS,
             task_queue_size=DEFAULT_PER_WORKER_QUEUE_SIZE,
             heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
