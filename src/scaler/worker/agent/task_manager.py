@@ -9,7 +9,7 @@ from scaler.utility.identifiers import TaskID
 from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.mixins import Looper
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
-from scaler.worker.agent.mixins import ProcessorManager, TaskManager
+from scaler.worker.agent.mixins import ProcessorManagerMixin, TaskManagerMixin
 
 
 class _TaskState(enum.Enum):
@@ -114,16 +114,16 @@ class _TaskTable:
                 return None
 
 
-class VanillaTaskManager(Looper, TaskManager):
+class TaskManager(Looper, TaskManagerMixin):
     def __init__(self, on_drained: Callable[[], None]) -> None:
         self._on_drained = on_drained
 
         self._tasks = _TaskTable()
 
         self._connector_external: AsyncConnector
-        self._processor_manager: ProcessorManager
+        self._processor_manager: ProcessorManagerMixin
 
-    def register(self, connector: AsyncConnector, processor_manager: ProcessorManager) -> None:
+    def register(self, connector: AsyncConnector, processor_manager: ProcessorManagerMixin) -> None:
         self._connector_external = connector
         self._processor_manager = processor_manager
 

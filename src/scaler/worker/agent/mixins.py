@@ -15,7 +15,7 @@ from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.worker.agent.processor_holder import ProcessorHolder
 
 
-class HeartbeatManager(metaclass=abc.ABCMeta):
+class HeartbeatManagerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     async def on_heartbeat_echo(self, heartbeat: WorkerHeartbeatEcho) -> None:
         raise NotImplementedError()
@@ -25,13 +25,13 @@ class HeartbeatManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
 
-class TimeoutManager(metaclass=abc.ABCMeta):
+class TimeoutManagerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def update_last_seen_time(self) -> None:
         raise NotImplementedError()
 
 
-class TaskManager(metaclass=abc.ABCMeta):
+class TaskManagerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     async def on_task_new(self, task: Task) -> None:
         raise NotImplementedError()
@@ -63,7 +63,7 @@ class TaskManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
 
-class ProcessorManager(metaclass=abc.ABCMeta):
+class ProcessorManagerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def can_accept_task(self) -> bool:
         raise NotImplementedError()
@@ -131,7 +131,7 @@ class ProcessorManager(metaclass=abc.ABCMeta):
         raise NotImplementedError()
 
 
-class ProfilingManager(metaclass=abc.ABCMeta):
+class ProfilingManagerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def on_process_start(self, pid: int) -> None:
         raise NotImplementedError()

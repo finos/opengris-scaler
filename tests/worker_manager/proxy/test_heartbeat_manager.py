@@ -8,7 +8,7 @@ from scaler.io.mixins import AsyncConnector, AsyncObjectStorageConnector
 from scaler.protocol.capnp import ProcessorStatus, WorkerHeartbeat
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
-from scaler.worker.agent.mixins import TimeoutManager
+from scaler.worker.agent.mixins import TimeoutManagerMixin
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
 from scaler.worker_manager.proxy.mixins import ProcessorStatusProvider
 from scaler.worker_manager.proxy.task_manager import TaskManager
@@ -38,7 +38,7 @@ class TestHeartbeatManagerTaskLock(unittest.IsolatedAsyncioTestCase):
         self.connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
         self.task_manager = MagicMock(spec=TaskManager)
         self.task_manager.get_queued_size.return_value = 0
-        self.timeout_manager = MagicMock(spec=TimeoutManager)
+        self.timeout_manager = MagicMock(spec=TimeoutManagerMixin)
         self.task_manager.is_draining.return_value = False
         self.hm.register(
             self.connector_external,

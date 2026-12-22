@@ -13,7 +13,7 @@ from scaler.protocol.capnp import (
 )
 from scaler.utility.identifiers import ClientID, ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.worker.agent import processor_manager
-from scaler.worker.agent.processor_manager import VanillaProcessorManager
+from scaler.worker.agent.processor_manager import ProcessorManager
 
 UNUSED_ADDRESS = AddressConfig.from_string("tcp://127.0.0.1:1")
 
@@ -24,7 +24,7 @@ class TestDestroy(unittest.IsolatedAsyncioTestCase):
         connector_external = AsyncMock()
         connector_external.destroy = MagicMock(side_effect=RuntimeError("cannot close"))
 
-        manager = VanillaProcessorManager(
+        manager = ProcessorManager(
             identity=WorkerID(b"worker"),
             event_loop="builtin",
             address_internal=UNUSED_ADDRESS,
@@ -63,7 +63,7 @@ class TestResume(unittest.IsolatedAsyncioTestCase):
         profiling_manager = MagicMock()
         profiling_manager.on_task_end.return_value.serialize.return_value = b""
 
-        manager = VanillaProcessorManager(
+        manager = ProcessorManager(
             identity=WorkerID(b"worker"),
             event_loop="builtin",
             address_internal=UNUSED_ADDRESS,
@@ -119,7 +119,7 @@ class TestCancel(unittest.IsolatedAsyncioTestCase):
         connector_external = AsyncMock()
         connector_storage = AsyncMock()
 
-        manager = VanillaProcessorManager(
+        manager = ProcessorManager(
             identity=WorkerID(b"worker"),
             event_loop="builtin",
             address_internal=UNUSED_ADDRESS,

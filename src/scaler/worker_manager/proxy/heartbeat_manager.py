@@ -13,8 +13,7 @@ from scaler.utility.capability import capabilities_to_list
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper
-from scaler.worker.agent.mixins import HeartbeatManager as HeartbeatManagerMixin
-from scaler.worker.agent.mixins import TimeoutManager
+from scaler.worker.agent.mixins import HeartbeatManagerMixin, TimeoutManagerMixin
 from scaler.worker_manager.proxy.mixins import ProcessorStatusProvider
 
 if TYPE_CHECKING:
@@ -43,7 +42,7 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
         self._connector_manager: AsyncConnector
         self._connector_storage: AsyncObjectStorageConnector
         self._task_manager: "TaskManager"
-        self._timeout_manager: TimeoutManager
+        self._timeout_manager: TimeoutManagerMixin
 
         self._start_timestamp_nanoseconds = 0
         self._latency_microseconds = 0
@@ -56,7 +55,7 @@ class HeartbeatManager(Looper, HeartbeatManagerMixin):
         connector_manager: AsyncConnector,
         connector_storage: AsyncObjectStorageConnector,
         worker_task_manager: "TaskManager",
-        timeout_manager: TimeoutManager,
+        timeout_manager: TimeoutManagerMixin,
     ) -> None:
         self._connector_external = connector_external
         self._connector_manager = connector_manager

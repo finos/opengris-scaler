@@ -21,7 +21,7 @@ from scaler.protocol.capnp import (
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.logging.utility import setup_logger
 from scaler.utility.metadata.profile_result import retrieve_profiling_result_from_task_result
-from scaler.worker.agent.mixins import HeartbeatManager
+from scaler.worker.agent.mixins import HeartbeatManagerMixin
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, TaskDeserializer, TaskInputLoader
 from scaler.worker_manager.proxy.task_manager import TaskManager
 from tests.utility.utility import logging_test_name
@@ -40,7 +40,7 @@ class _TaskManagerTestCase(unittest.IsolatedAsyncioTestCase):
         self.backend = _make_backend()
         self.connector_external = AsyncMock(spec=AsyncConnector)
         self.connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
-        self.heartbeat_manager = MagicMock(spec=HeartbeatManager)
+        self.heartbeat_manager = MagicMock(spec=HeartbeatManagerMixin)
         self.tm = TaskManager(self.BASE_CONCURRENCY, self.backend, on_drained=MagicMock())
         self.tm.register(self.connector_external, self.connector_storage, self.heartbeat_manager)
 
@@ -87,7 +87,7 @@ class TestTaskManagerRegister(unittest.TestCase):
         tm = TaskManager(1, self.backend, on_drained=MagicMock())
         connector_external = AsyncMock(spec=AsyncConnector)
         connector_storage = AsyncMock(spec=AsyncObjectStorageConnector)
-        heartbeat_manager = MagicMock(spec=HeartbeatManager)
+        heartbeat_manager = MagicMock(spec=HeartbeatManagerMixin)
         tm.register(connector_external, connector_storage, heartbeat_manager)
         self.backend.register.assert_called_once()
         registered_callable = self.backend.register.call_args[0][0]

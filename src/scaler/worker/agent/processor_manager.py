@@ -23,13 +23,18 @@ from scaler.utility.identifiers import ObjectID, ProcessorID, TaskID, WorkerID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.metadata.worker_info import get_worker_info
 from scaler.utility.serialization import serialize_failure
-from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, ProfilingManager, TaskManager
+from scaler.worker.agent.mixins import (
+    HeartbeatManagerMixin,
+    ProcessorManagerMixin,
+    ProfilingManagerMixin,
+    TaskManagerMixin,
+)
 from scaler.worker.agent.processor_holder import ProcessorHolder
 
 logger = logging.getLogger(__name__)
 
 
-class VanillaProcessorManager(ProcessorManager):
+class ProcessorManager(ProcessorManagerMixin):
     def __init__(
         self,
         identity: WorkerID,
@@ -56,9 +61,9 @@ class VanillaProcessorManager(ProcessorManager):
         self._logging_paths = logging_paths
         self._logging_level = logging_level
 
-        self._heartbeat_manager: HeartbeatManager
-        self._task_manager: TaskManager
-        self._profiling_manager: ProfilingManager
+        self._heartbeat_manager: HeartbeatManagerMixin
+        self._task_manager: TaskManagerMixin
+        self._profiling_manager: ProfilingManagerMixin
         self._connector_external: AsyncConnector
         self._connector_storage: AsyncObjectStorageConnector
 
@@ -74,9 +79,9 @@ class VanillaProcessorManager(ProcessorManager):
 
     def register(
         self,
-        heartbeat_manager: HeartbeatManager,
-        task_manager: TaskManager,
-        profiling_manager: ProfilingManager,
+        heartbeat_manager: HeartbeatManagerMixin,
+        task_manager: TaskManagerMixin,
+        profiling_manager: ProfilingManagerMixin,
         connector_external: AsyncConnector,
         binder_internal: AsyncBinder,
         connector_storage: AsyncObjectStorageConnector,

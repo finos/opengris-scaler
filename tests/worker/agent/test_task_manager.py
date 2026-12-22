@@ -7,7 +7,7 @@ from typing_extensions import override
 from scaler.protocol.capnp import Task, TaskCancel, TaskCancelConfirm, TaskCancelConfirmType, TaskResult, TaskResultType
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.metadata.task_flags import TaskFlags
-from scaler.worker.agent.task_manager import VanillaTaskManager, _TaskState, _TaskTable
+from scaler.worker.agent.task_manager import TaskManager, _TaskState, _TaskTable
 
 NEXT_TIMEOUT_SECONDS = 1
 LOW_PRIORITY = 0
@@ -86,14 +86,14 @@ class TestTaskTable(unittest.IsolatedAsyncioTestCase):
         self.assertIs(await asyncio.wait_for(next_entry, NEXT_TIMEOUT_SECONDS), added)
 
 
-class TestVanillaTaskManager(unittest.IsolatedAsyncioTestCase):
+class TestTaskManager(unittest.IsolatedAsyncioTestCase):
     async def test_a_forced_cancel_of_an_ending_task_fails_and_its_result_is_sent(self) -> None:
         """An ending task's result is already on its way: a forced cancel fails, like the proxy's REPORTING state."""
         connector_external = AsyncMock()
         processor_manager = AsyncMock()
         processor_manager.current_task = MagicMock(return_value=None)
 
-        task_manager = VanillaTaskManager(on_drained=MagicMock())
+        task_manager = TaskManager(on_drained=MagicMock())
         task_manager.register(connector_external, processor_manager)
 
         task = _task("ending", LOW_PRIORITY)

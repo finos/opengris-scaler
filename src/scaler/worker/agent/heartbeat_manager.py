@@ -14,7 +14,12 @@ from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.memory import get_memory_limit_and_available, get_process_memory
 from scaler.utility.mixins import Looper
 from scaler.utility.network_util import get_hostname
-from scaler.worker.agent.mixins import HeartbeatManager, ProcessorManager, TaskManager, TimeoutManager
+from scaler.worker.agent.mixins import (
+    HeartbeatManagerMixin,
+    ProcessorManagerMixin,
+    TaskManagerMixin,
+    TimeoutManagerMixin,
+)
 from scaler.worker.agent.processor_holder import ProcessorHolder
 
 
@@ -33,7 +38,7 @@ def _host_network_counters() -> Tuple[int, int]:
     return counters.bytes_sent, counters.bytes_recv
 
 
-class VanillaHeartbeatManager(Looper, HeartbeatManager):
+class HeartbeatManager(Looper, HeartbeatManagerMixin):
     def __init__(
         self,
         object_storage_address: Optional[AddressConfig],
@@ -51,9 +56,9 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         self._connector_external: AsyncConnector
         self._connector_manager: AsyncConnector
         self._connector_storage: AsyncObjectStorageConnector
-        self._worker_task_manager: TaskManager
-        self._timeout_manager: TimeoutManager
-        self._processor_manager: ProcessorManager
+        self._worker_task_manager: TaskManagerMixin
+        self._timeout_manager: TimeoutManagerMixin
+        self._processor_manager: ProcessorManagerMixin
 
         self._start_timestamp_nanoseconds = 0
         self._latency_microseconds = 0
@@ -65,9 +70,9 @@ class VanillaHeartbeatManager(Looper, HeartbeatManager):
         connector_external: AsyncConnector,
         connector_manager: AsyncConnector,
         connector_storage: AsyncObjectStorageConnector,
-        worker_task_manager: TaskManager,
-        timeout_manager: TimeoutManager,
-        processor_manager: ProcessorManager,
+        worker_task_manager: TaskManagerMixin,
+        timeout_manager: TimeoutManagerMixin,
+        processor_manager: ProcessorManagerMixin,
     ) -> None:
         self._connector_external = connector_external
         self._connector_manager = connector_manager

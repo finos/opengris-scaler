@@ -36,7 +36,7 @@ from scaler.protocol.capnp import (
 from scaler.utility.capability import capabilities_to_list
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
 from scaler.utility.signal_handler import install_async_shutdown_handler
-from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.timeout_manager import TimeoutManager
 from scaler.worker_manager.mixins import HelloAnswer, UnitController
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ class WorkerManagerRunner:
         self._io_threads = io_threads
         self._security_config = security_config
         self._ready_file = pathlib.Path(ready_file) if ready_file is not None else None
-        self._parent_timeout_manager = VanillaTimeoutManager(
+        self._parent_timeout_manager = TimeoutManager(
             death_timeout_seconds=WORKER_MANAGER_PARENT_TIMEOUT_SECONDS, on_timeout=self._on_parent_timeout
         )
         self._sigterm_drain_task: Optional[asyncio.Task[None]] = None  # set on SIGTERM; the loop holds tasks weakly

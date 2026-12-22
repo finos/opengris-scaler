@@ -8,7 +8,7 @@ import psutil
 from scaler.utility.identifiers import TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.mixins import Looper
-from scaler.worker.agent.mixins import ProfilingManager
+from scaler.worker.agent.mixins import ProfilingManagerMixin
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ class _ProcessProfiler:
     peak_memory_rss: Optional[int] = None
 
 
-class VanillaProfilingManager(ProfilingManager, Looper):
+class ProfilingManager(ProfilingManagerMixin, Looper):
     def __init__(self) -> None:
         self._process_profiler_by_pid: Dict[int, _ProcessProfiler] = {}
 

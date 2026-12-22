@@ -29,7 +29,7 @@ from scaler.utility.event_loop import create_async_loop_routine, register_event_
 from scaler.utility.exceptions import ObjectStorageException
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 from scaler.utility.process_bootstrap import bootstrap_process
-from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
+from scaler.worker.agent.timeout_manager import TimeoutManager
 from scaler.worker.agent.unit_handshake import say_hello_until_admitted
 from scaler.worker_manager.proxy.heartbeat_manager import HeartbeatManager
 from scaler.worker_manager.proxy.mixins import ExecutionBackend, ProcessorStatusProvider
@@ -211,10 +211,10 @@ class WorkerProcess(_SpawnProcess):
             execution_backend=self._execution_backend,
             on_drained=self.__on_drained,
         )
-        self._timeout_manager = VanillaTimeoutManager(
+        self._timeout_manager = TimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
         )
-        self._manager_timeout_manager = VanillaTimeoutManager(
+        self._manager_timeout_manager = TimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_manager_timeout
         )
 
