@@ -54,15 +54,23 @@ class TestClientCapabilities(unittest.TestCase):
         self.combo.shutdown()
 
     def test_every_submission_takes_the_client_capabilities(self) -> None:
-        names = {"linux", "gpu"}
+        names = frozenset({"linux", "gpu"})
         with Client(self.address, capabilities=names) as client:
             self.assertEqual(client.submit(task_capabilities).result(), names)
             self.assertEqual(client.map(task_capabilities, [1, 2]), [names, names])
             self.assertEqual(client.get({"a": 1, "b": (task_capabilities, "a")}, keys=["b"]), {"b": names})
 
+    def test_client_snapshots_capability_keys_at_construction(self) -> None:
+        workers = {"gpu": 1}
+        names = workers.keys()
+        with Client(self.address, capabilities=names) as client:
+            workers.clear()
+            self.assertEqual(client.submit(task_capabilities).result(), GPU)
+            self.assertEqual(client.map(task_capabilities, [1], capabilities=names), [set()])
+
     def test_capabilities_require_sets(self) -> None:
         with Client(self.address) as client:
-            for value in (dict[str, int](), "gpu"):
+            for value in (dict[str, int](), {"gpu": 1}, ["gpu"], "gpu"):
                 with self.subTest(value=value):
                     with self.assertRaises(TypeError):
                         Client(self.address, capabilities=value)  # type: ignore[arg-type]
@@ -73,7 +81,7 @@ class TestClientCapabilities(unittest.TestCase):
 
     def test_a_submission_capabilities_replace_the_client_ones(self) -> None:
         with Client(self.address, capabilities=GPU) as client:
-            future = client.submit_verbose(task_capabilities, args=(), kwargs={}, capabilities=set())
+            future = client.submit_verbose(task_capabilities, args=(), kwargs={}, capabilities=frozenset())
             self.assertEqual(future.result(), set())
 
     def test_a_client_outside_a_worker_defaults_to_no_capabilities(self) -> None:

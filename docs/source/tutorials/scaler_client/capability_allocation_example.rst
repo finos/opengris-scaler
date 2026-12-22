@@ -28,6 +28,9 @@ Client capabilities
 -------------------
 
 Pass a set of capability names to ``Client`` to apply them to every task it submits.
+The client copies the names at construction.
+Clients and task submissions accept any ``collections.abc.Set``, including frozen sets and dictionary key views.
+Pass ``mapping.keys()`` rather than the dictionary itself.
 Each name must contain one or more letters, digits, dots, underscores or hyphens.
 A submission's own ``capabilities`` overrides the client's set. Pass ``set()`` to require none.
 A client serialized into a task keeps its capabilities.

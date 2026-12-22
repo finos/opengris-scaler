@@ -2,7 +2,7 @@ import logging
 import multiprocessing
 import sys
 import warnings
-from typing import List, Optional, Tuple
+from typing import AbstractSet, List, Optional, Tuple
 
 import psutil
 
@@ -63,7 +63,7 @@ class SchedulerClusterCombo:
         scheduler_address: Optional[str] = None,
         object_storage_address: Optional[str] = None,
         monitor_address: Optional[str] = None,
-        per_worker_capabilities: Optional[set[str]] = None,
+        per_worker_capabilities: Optional[AbstractSet[str]] = None,
         worker_io_threads: int = DEFAULT_IO_THREADS,
         scheduler_io_threads: int = DEFAULT_IO_THREADS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,

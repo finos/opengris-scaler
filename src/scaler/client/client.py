@@ -8,7 +8,21 @@ import weakref
 from collections import Counter
 from contextlib import suppress
 from types import TracebackType
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
+from typing import (
+    AbstractSet,
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Self,
+    Tuple,
+    Type,
+    TypeVar,
+    Union,
+)
 
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
@@ -81,7 +95,7 @@ class Client:
         stream_output: bool = False,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
-        capabilities: Optional[set[str]] = None,
+        capabilities: Optional[AbstractSet[str]] = None,
         address: Optional[str] = None,
     ) -> None:
         """
@@ -107,7 +121,7 @@ class Client:
         :param capabilities: Capabilities of every task this client submits, e.g. `{"gpu"}`. A submission's own
                              `capabilities` replaces them. If None, a client inside a worker takes the capabilities of
                              the task it runs in, and any other client uses `set()`.
-        :type capabilities: Optional[set[str]]
+        :type capabilities: Optional[AbstractSet[str]]
         :param address: Deprecated name of `scheduler_address`.
         :type address: Optional[str]
         """
@@ -140,7 +154,7 @@ class Client:
         stream_output: bool = False,
         object_storage_address: Optional[str] = None,
         security_config: Optional[SecurityConfig] = None,
-        capabilities: Optional[set[str]] = None,
+        capabilities: Optional[AbstractSet[str]] = None,
     ) -> None:
         check_browser_runtime()
 
@@ -271,7 +285,7 @@ class Client:
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
         *,
-        capabilities: Optional[set[str]] = None,
+        capabilities: Optional[AbstractSet[str]] = None,
     ) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future. Possibly route the task to
@@ -283,7 +297,7 @@ class Client:
         :param kwargs: keyword arguments will be passed to function
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[set[str]]
+        :type capabilities: Optional[AbstractSet[str]]
         :return: future of the submitted task
         :rtype: ScalerFuture
         """
@@ -306,7 +320,7 @@ class Client:
         return future
 
     def map(
-        self, fn: Callable[..., _T], *iterables: Iterable[Any], capabilities: Optional[set[str]] = None
+        self, fn: Callable[..., _T], *iterables: Iterable[Any], capabilities: Optional[AbstractSet[str]] = None
     ) -> List[_T]:
         """
         Apply function to every item of iterables, collecting the results in a list.
@@ -325,7 +339,7 @@ class Client:
         :type iterables: Iterable[Any]
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[set[str]]
+        :type capabilities: Optional[AbstractSet[str]]
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
@@ -335,7 +349,11 @@ class Client:
         return self.starmap(fn, zip(*iterables), capabilities=capabilities)
 
     def starmap(
-        self, fn: Callable[..., _T], iterable: Iterable[Iterable[Any]], *, capabilities: Optional[set[str]] = None
+        self,
+        fn: Callable[..., _T],
+        iterable: Iterable[Iterable[Any]],
+        *,
+        capabilities: Optional[AbstractSet[str]] = None,
     ) -> List[_T]:
         """
         Apply function to every item of iterable, where each item is an iterable of arguments to unpack.
@@ -354,7 +372,7 @@ class Client:
         :type iterable: Iterable[Iterable[Any]]
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[set[str]]
+        :type capabilities: Optional[AbstractSet[str]]
         :return: list of results, where each result is the return value of fn
         :rtype: List[_T]
         """
@@ -391,7 +409,7 @@ class Client:
         keys: Iterable[str],
         *,
         block: bool = True,
-        capabilities: Optional[set[str]] = None,
+        capabilities: Optional[AbstractSet[str]] = None,
     ) -> Dict[str, Any]:
         """
         .. code-block:: python
@@ -412,7 +430,7 @@ class Client:
         :return: dictionary of mapping keys to futures, or map to results if block=True is specified
         :param capabilities: capabilities used for routing the tasks, e.g. `{"gpu"}`.
                              If None, uses the client's capabilities.
-        :type capabilities: Optional[set[str]]
+        :type capabilities: Optional[AbstractSet[str]]
         :rtype: Dict[str, Any]
         """
 
@@ -733,7 +751,7 @@ class Client:
 
         return graph_task, compute_futures, ready_futures
 
-    def __task_capabilities(self, capabilities: Optional[set[str]]) -> list[str]:
+    def __task_capabilities(self, capabilities: Optional[AbstractSet[str]]) -> list[str]:
         if capabilities is None:
             return capabilities_to_list(self._capabilities)
         validate_capabilities(capabilities)
@@ -780,11 +798,11 @@ class Client:
         return retrieve_task_flags_from_task(current_task).priority
 
     @staticmethod
-    def __resolve_capabilities(capabilities: Optional[set[str]]) -> set[str]:
+    def __resolve_capabilities(capabilities: Optional[AbstractSet[str]]) -> set[str]:
         """The capabilities of the client's tasks: a client inside a worker given none takes its task's."""
         if capabilities is not None:
             validate_capabilities(capabilities)
-            return capabilities.copy()
+            return set(capabilities)
 
         current_processor = Processor.get_current_processor() if Processor is not None else None
         if current_processor is None:

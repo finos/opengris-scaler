@@ -1,3 +1,4 @@
+import collections.abc
 import dataclasses
 import re
 from typing import AbstractSet, Self
@@ -5,7 +6,7 @@ from typing import AbstractSet, Self
 from scaler.config.mixins import ConfigType
 
 
-def validate_capabilities(capabilities: set[str]) -> None:
+def validate_capabilities(capabilities: AbstractSet[str]) -> None:
     _require_set(capabilities)
     _validate_names(capabilities)
 
@@ -26,7 +27,7 @@ class CapabilitiesConfig(ConfigType):
         _validate_names(self.capabilities)
 
     @classmethod
-    def from_set(cls, capabilities: set[str]) -> Self:
+    def from_set(cls, capabilities: AbstractSet[str]) -> Self:
         _require_set(capabilities)
         return cls(frozenset(capabilities))
 
@@ -38,8 +39,8 @@ class CapabilitiesConfig(ConfigType):
         return ",".join(sorted(self.capabilities))
 
 
-def _require_set(capabilities: set[str]) -> None:
-    if not isinstance(capabilities, set):
+def _require_set(capabilities: AbstractSet[str]) -> None:
+    if not isinstance(capabilities, collections.abc.Set):
         raise TypeError("Capabilities must be a set of names")
 
 

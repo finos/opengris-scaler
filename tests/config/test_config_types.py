@@ -90,9 +90,16 @@ class TestConfigTypes(unittest.TestCase):
             with self.assertRaises(dataclasses.FrozenInstanceError):
                 setattr(value, "capabilities", frozenset())
 
+    def test_capabilities_config_accepts_frozen_sets_and_key_views(self) -> None:
+        for names in (frozenset({"gpu"}), {"gpu": 1}.keys()):
+            with self.subTest(names=names):
+                config = CapabilitiesConfig.from_set(names)
+                self.assertIsInstance(config.capabilities, frozenset)
+                self.assertEqual(config.capabilities, {"gpu"})
+
     def test_capabilities_config_requires_a_set_of_strings(self) -> None:
         empty_mapping: dict[str, int] = {}
-        for value in (empty_mapping, {"gpu": 1}, "", "gpu", ["gpu"], frozenset({"gpu"}), {1}):
+        for value in (empty_mapping, {"gpu": 1}, "", "gpu", ["gpu"], {1}, {1: "gpu"}.keys()):
             with self.subTest(value=value), self.assertRaises(TypeError):
                 CapabilitiesConfig.from_set(value)  # type: ignore[arg-type]
 
