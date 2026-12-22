@@ -293,8 +293,7 @@ class ProcessorRunForeverTest(unittest.TestCase):
         self.processor._object_cache = Mock()
 
     def test_system_exit_is_logged_and_re_raised(self) -> None:
-        # A task calling sys.exit(3) raises SystemExit, which __process_task's `except Exception` does not
-        # catch, so it unwinds into __run_forever.
+        # A task calling sys.exit(3) raises SystemExit, which __process_task re-raises into __run_forever.
         agent: Any = self.processor._connector_agent
         agent.receive.side_effect = SystemExit(3)
 
@@ -353,7 +352,7 @@ class ProcessorPriorityTest(unittest.TestCase):
         """User code runs at a lower scheduling priority than the worker agent that sends the heartbeat."""
         cluster = SchedulerClusterCombo(n_workers=1)
         self.addCleanup(cluster.shutdown)
-        with Client(address=cluster.get_address()) as client:
+        with Client(scheduler_address=cluster.scheduler_address) as client:
             task_nice, agent_nice = client.submit(_task_and_agent_nice).result()
 
         self.assertEqual(task_nice, _lowered(agent_nice))

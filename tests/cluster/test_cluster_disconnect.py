@@ -15,7 +15,7 @@ from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.defaults import DEFAULT_LOGGING_PATHS
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.exceptions import DisconnectedError
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -45,16 +45,15 @@ def _build_worker_manager(combo: SchedulerClusterCombo, manager_id: str) -> Nati
     return NativeWorkerManager(
         NativeWorkerManagerConfig(
             worker_manager_config=WorkerManagerConfig(
-                scheduler_address=combo._address,
+                scheduler_address=combo._scheduler_address,
                 worker_manager_id=WorkerManagerID.from_string(manager_id),
                 object_storage_address=combo._object_storage_address,
                 max_task_concurrency=1,
             ),
             worker_config=WorkerConfig(
-                per_worker_capabilities=WorkerCapabilities({}),
+                per_worker_capabilities=CapabilitiesConfig(),
                 per_worker_task_queue_size=base_worker_config.per_worker_task_queue_size,
                 heartbeat_interval_seconds=base_worker_config.heartbeat_interval_seconds,
-                task_timeout_seconds=base_worker_config.task_timeout_seconds,
                 death_timeout_seconds=base_worker_config.death_timeout_seconds,
                 garbage_collect_interval_seconds=base_worker_config.garbage_collect_interval_seconds,
                 trim_memory_threshold_bytes=base_worker_config.trim_memory_threshold_bytes,
@@ -77,7 +76,7 @@ class TestClusterDisconnect(unittest.TestCase):
         setup_logger()
         logging_test_name(self)
         self.combo = SchedulerClusterCombo(n_workers=0, event_loop="builtin")
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
 
     @override
     def tearDown(self) -> None:
@@ -119,7 +118,7 @@ class TestClusterDisconnect(unittest.TestCase):
             assert self.combo._scheduler is not None
             self.combo._scheduler.kill()  # scheduler vanishes: crash / network partition
 
-            with self.assertRaises((DisconnectedError, TimeoutError)):
+            with self.assertRaises(DisconnectedError):
                 future.result(timeout=30)
         finally:
             try:
@@ -141,7 +140,7 @@ class TestGracefulWorkerShutdown(unittest.TestCase):
         self.combo = SchedulerClusterCombo(
             n_workers=0, event_loop="builtin", worker_timeout_seconds=_HEARTBEAT_TIMEOUT_SECONDS
         )
-        self.address = self.combo.get_address()
+        self.address = self.combo.scheduler_address
         self.client = Client(self.address)
         self._manager_processes: List[multiprocessing.Process] = []
 

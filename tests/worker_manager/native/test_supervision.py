@@ -18,8 +18,8 @@ from tests.utility.utility import logging_test_name
 # Short, so the scheduler forgets the killed worker instead of assigning the next task to it.
 WORKER_TIMEOUT_SECONDS = 5
 
-# Short, so the manager declares the killed worker lost well within the test's budget.
-UNIT_TIMEOUT_SECONDS = 5
+# Longer than the test: only the exit of the worker's process can make the manager replace it in time.
+UNIT_TIMEOUT_SECONDS = 3600
 
 REPLACEMENT_TIMEOUT_SECONDS = 60
 
@@ -35,13 +35,13 @@ class TestNativeWorkerSupervision(unittest.TestCase):
         logging_test_name(self)
 
     def test_a_killed_worker_is_replaced(self) -> None:
-        """A worker killed without notice sends no heartbeat; its manager declares it lost and replaces it."""
+        """A killed worker sends nothing: its manager sees its process exit and replaces it at once."""
         combo = SchedulerClusterCombo(n_workers=0, worker_timeout_seconds=WORKER_TIMEOUT_SECONDS)
         manager_process = multiprocessing.get_context("spawn").Process(
             target=NativeWorkerManager(
                 NativeWorkerManagerConfig(
                     worker_manager_config=WorkerManagerConfig(
-                        scheduler_address=AddressConfig.from_string(combo.get_address()),
+                        scheduler_address=AddressConfig.from_string(combo.scheduler_address),
                         worker_manager_id=WorkerManagerID(b"supervision-test"),
                         max_task_concurrency=1,
                         unit_timeout_seconds=UNIT_TIMEOUT_SECONDS,
@@ -52,7 +52,7 @@ class TestNativeWorkerSupervision(unittest.TestCase):
         )
         try:
             manager_process.start()
-            with Client(address=combo.get_address()) as client:
+            with Client(scheduler_address=combo.scheduler_address) as client:
                 processor_pid = client.submit(_processor_pid).result(timeout=REPLACEMENT_TIMEOUT_SECONDS)
                 agent = psutil.Process(processor_pid).parent()
                 assert agent is not None

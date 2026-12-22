@@ -49,12 +49,6 @@ class WorkerState(IntEnum):
     disconnected = 1
     draining = 2
 
-class TaskCapability(CapnpStruct):
-    name: str
-    value: int
-    @staticmethod
-    def new_msg(name: str, value: int) -> "TaskCapability": ...
-
 class ObjectMetadata(CapnpStruct):
     class ObjectContentType(IntEnum):
         serializer = 0
@@ -176,11 +170,13 @@ class Task(BaseMessage):
     metadata: bytes
     funcObjectId: ScalerObjectID
     functionArgs: Any
-    capabilities: Any
+    capabilities: list[str]
 
     class Argument(CapnpStruct):
         type: Any
         data: bytes
+        keyword: str
+        shared: bool
 
         class ArgumentType(IntEnum):
             task = 0
@@ -243,7 +239,7 @@ class WorkerHeartbeat(BaseMessage):
     latencyMicroseconds: int
     taskLock: bool
     processors: Any
-    capabilities: Any
+    capabilities: list[str]
     workerManagerID: WorkerManagerID
     memLimit: int
     hostname: str
@@ -256,7 +252,7 @@ class WorkerHeartbeatEcho(BaseMessage):
 
 class WorkerManagerHeartbeat(BaseMessage):
     maxTaskConcurrency: int
-    capabilities: Any
+    capabilities: list[str]
     workerManagerID: WorkerManagerID
     activeTaskConcurrency: int
     assignedTasks: int
@@ -269,7 +265,7 @@ class WorkerManagerCommand(BaseMessage):
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int
-        capabilities: Any
+        capabilities: list[str]
 
 class ObjectInstruction(BaseMessage):
     instructionType: "ObjectInstruction.ObjectInstructionType"
@@ -283,6 +279,9 @@ class ObjectInstruction(BaseMessage):
 
 class WorkerDisconnectNotification(BaseMessage): ...
 class UnitShutdown(BaseMessage): ...
+class UnitHello(BaseMessage): ...
+class UnitAdmit(BaseMessage): ...
+class UnitDraining(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
 
 class ClientDisconnect(BaseMessage):
@@ -326,14 +325,14 @@ class StateScheduler(BaseMessage):
 class StateWorker(BaseMessage):
     workerId: WorkerID
     state: WorkerState
-    capabilities: Any
+    capabilities: list[str]
 
 class StateTask(BaseMessage):
     taskId: TaskID
     functionName: bytes
     state: TaskState
     worker: WorkerID
-    capabilities: Any
+    capabilities: list[str]
     metadata: bytes
     objectBytes: int
     client: ClientID
@@ -350,6 +349,7 @@ class StateGraphTask(BaseMessage):
         target = 1
 
 class ProcessorInitialized(BaseMessage): ...
+class ProcessorStop(BaseMessage): ...
 
 class InformationRequest(BaseMessage):
     request: bytes
@@ -387,6 +387,10 @@ class Message(CapnpUnionStruct):
     workerDisconnectNotification: WorkerDisconnectNotification
     unitShutdown: UnitShutdown
     workerManagerDisconnectNotification: WorkerManagerDisconnectNotification
+    processorStop: ProcessorStop
+    unitHello: UnitHello
+    unitAdmit: UnitAdmit
+    unitDraining: UnitDraining
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]

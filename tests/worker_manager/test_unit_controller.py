@@ -5,11 +5,15 @@ from unittest.mock import patch
 
 from typing_extensions import override
 
+from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
+from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
+from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
-from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
-from scaler.worker_manager.unit_controller import UnitController, UnitState
+from scaler.worker_manager.mixins import HelloAnswer, UnitHandle, UnitLiveness, UnitProvisioner
+from scaler.worker_manager.unit_controller import ProvisionerUnitController, UnitState
 from tests.utility.utility import logging_test_name
 
 TASK_CONCURRENCY_PER_UNIT = 2
@@ -29,6 +33,7 @@ class _FakeProvisioner(UnitProvisioner):
         self._max_units = max_units
         self._drain_deadline_margin_seconds = drain_deadline_margin_seconds
         self.existing: Set[str] = set()
+        self.ended: Dict[str, UnitLiveness] = {}  # how each unit that ended did, as its provisioner saw it
         self.created: List[str] = []
         self.destroyed: List[str] = []
         self.fail_creates = False
@@ -62,6 +67,10 @@ class _FakeProvisioner(UnitProvisioner):
         self.destroyed.append(handle)
         self.existing.discard(handle)
 
+    def check_unit_liveness(self, handle: UnitHandle) -> UnitLiveness:
+        assert isinstance(handle, str)
+        return self.ended.get(handle, UnitLiveness.alive)
+
     def max_units(self) -> int:
         return self._max_units
 
@@ -75,7 +84,7 @@ class _FakeProvisioner(UnitProvisioner):
         return self._drain_deadline_margin_seconds
 
 
-class TestUnitController(unittest.IsolatedAsyncioTestCase):
+class TestProvisionerUnitController(unittest.IsolatedAsyncioTestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
@@ -87,23 +96,31 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
     def __make_controller(
         provisioner: UnitProvisioner,
         scale_down_cooldown_seconds: float = 0,
-        drain_timeout_seconds: float = DRAIN_TIMEOUT_SECONDS,
-    ) -> UnitController:
-        return UnitController(
-            provisioner,
+        drain_timeout_seconds: int = DRAIN_TIMEOUT_SECONDS,
+    ) -> ProvisionerUnitController:
+        worker_manager_config = WorkerManagerConfig(
+            scheduler_address=AddressConfig.from_string("tcp://127.0.0.1:1"),
+            worker_manager_id=WorkerManagerID(b"manager"),
             scale_down_cooldown_seconds=scale_down_cooldown_seconds,
             unit_timeout_seconds=UNIT_TIMEOUT_SECONDS,
             drain_timeout_seconds=drain_timeout_seconds,
-            restart_backoff_seconds=RESTART_BACKOFF_SECONDS,
+        )
+        return ProvisionerUnitController(
+            provisioner, CapabilitiesConfig(), worker_manager_config, restart_backoff_seconds=RESTART_BACKOFF_SECONDS
         )
 
-    async def __tick(self, controller: UnitController) -> None:
+    async def __tick(self, controller: ProvisionerUnitController) -> None:
         """Run one routine, then let the provisioner calls it started finish."""
         await controller.routine()
         for _ in range(3):
             await asyncio.sleep(0)
 
-    def __heartbeat_all(self, controller: UnitController, provisioner: _FakeProvisioner) -> None:
+    def __hello_all(self, controller: ProvisionerUnitController, provisioner: _FakeProvisioner) -> None:
+        """Every unit that exists says hello."""
+        for unit_id in provisioner.existing:
+            controller.on_unit_hello(unit_id)
+
+    def __heartbeat_all(self, controller: ProvisionerUnitController, provisioner: _FakeProvisioner) -> None:
         """Every unit that exists sends one heartbeat."""
         for unit_id in provisioner.existing:
             controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=0)
@@ -114,7 +131,7 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         assert unit.last_heartbeat is not None
         unit.last_heartbeat -= UNIT_TIMEOUT_SECONDS + 1
 
-    def __states(self, controller: UnitController) -> Dict[UnitState, int]:
+    def __states(self, controller: ProvisionerUnitController) -> Dict[UnitState, int]:
         states: Dict[UnitState, int] = {}
         for unit in controller._units.values():
             states[unit.state] = states.get(unit.state, 0) + 1
@@ -138,24 +155,43 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
         await self.__tick(self.controller)
-        self.assertEqual(self.__states(self.controller), {UnitState.pending: 1})
+        self.assertEqual(self.__states(self.controller), {UnitState.creating: 1})
 
         self.provisioner.release_creates()
         await self.__tick(self.controller)
-        self.__heartbeat_all(self.controller, self.provisioner)
+        self.__hello_all(self.controller, self.provisioner)
         await self.__tick(self.controller)
         self.assertEqual(self.provisioner.created, list(self.controller._units))
         self.assertEqual(self.__states(self.controller), {UnitState.active: 1})
 
-    async def test_a_unit_becomes_active_on_its_first_heartbeat(self) -> None:
-        """Existing is not enough: a unit that never reports stays pending."""
+    async def test_a_unit_becomes_active_on_its_hello(self) -> None:
+        """Existing is not enough, and neither is a heartbeat: a unit that never says hello stays pending."""
         self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
         await self.__tick(self.controller)
         self.assertEqual(self.__states(self.controller), {UnitState.pending: 1})
 
         self.__heartbeat_all(self.controller, self.provisioner)
+        self.assertEqual(self.__states(self.controller), {UnitState.pending: 1})
+
+        self.__hello_all(self.controller, self.provisioner)
         self.assertEqual(self.__states(self.controller), {UnitState.active: 1})
+
+    async def test_a_hello_that_beats_its_create_waits_for_the_next_one(self) -> None:
+        """An active unit always has a handle, so a unit is admitted only once its create returned."""
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (unit_id,) = self.provisioner.create_releases
+
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.ask_again)
+        self.assertEqual(self.__states(self.controller), {UnitState.creating: 1})
+
+        self.provisioner.release_creates()
+        await self.__tick(self.controller)
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.admit)
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.admit, "a repeat hello is admitted again")
+        self.assertTrue(self.controller.is_unit_active(unit_id))
 
     async def test_a_unit_that_never_sends_a_heartbeat_is_destroyed_after_the_startup_timeout(self) -> None:
         self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
@@ -247,8 +283,41 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
     async def __active_units(self, count: int) -> List[str]:
         self.controller.set_desired_task_concurrency(count * TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
+        self.__hello_all(self.controller, self.provisioner)
         self.__heartbeat_all(self.controller, self.provisioner)
         return list(self.controller._units)
+
+    async def test_scale_down_sheds_a_unit_not_admitted_before_an_active_one(self) -> None:
+        """A scaling policy can lower the count while a new unit boots: the active unit keeps its tasks."""
+        (active_unit_id,) = await self.__active_units(1)
+        self.controller.set_desired_task_concurrency(2 * TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (new_unit_id,) = set(self.controller._units) - {active_unit_id}
+
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+
+        self.assertTrue(self.controller.is_unit_active(active_unit_id))
+        self.assertFalse(self.controller.is_unit_serving(new_unit_id))
+        self.assertEqual(self.provisioner.destroyed, [new_unit_id], "a unit not admitted holds no task")
+
+    async def test_a_unit_shed_while_its_create_is_in_flight_is_destroyed_as_soon_as_its_create_returns(self) -> None:
+        """The destroy needs the handle the create returns, and waits for no routine once it has it."""
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (unit_id,) = self.provisioner.create_releases
+
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__states(self.controller), {UnitState.abandoned: 1})
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.refuse)
+        self.assertEqual(self.provisioner.destroy_calls, 0)
+
+        self.provisioner.release_creates()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
 
     async def test_scale_down_drains_the_least_occupied_units(self) -> None:
         busy, idle, half = await self.__active_units(3)
@@ -344,6 +413,43 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.provisioner.destroyed, [unit_id])
         self.assertEqual(self.controller._consecutive_unit_losses, 0, "a finished drain is not a loss")
 
+    async def test_a_unit_that_drains_on_its_own_is_replaced_at_once_and_is_no_loss(self) -> None:
+        """A unit its platform retires keeps its running tasks while its replacement starts, as a unit shed does."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
+
+        self.controller.on_unit_draining(unit_id)
+        await self.__tick(self.controller)
+        self.assertEqual(self.__states(self.controller), {UnitState.draining: 1, UnitState.pending: 1})
+        self.assertIsNotNone(self.controller._units[unit_id].drain_deadline, "the drain timeout applies")
+        self.assertEqual(self.provisioner.destroyed, [])
+
+        self.controller.on_unit_disconnect(unit_id)
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 0)
+
+    async def test_a_unit_not_admitted_that_drains_on_its_own_is_destroyed_at_once(self) -> None:
+        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (unit_id,) = self.controller._units
+
+        self.controller.on_unit_draining(unit_id)
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id], "a unit not admitted holds no task")
+        self.assertEqual(self.controller._consecutive_unit_losses, 0)
+
+    async def test_a_repeated_draining_message_changes_nothing(self) -> None:
+        """A unit sends UnitDraining with every heartbeat of its drain."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.on_unit_draining(unit_id)
+        unit = self.controller._units[unit_id]
+        state_since = unit.state_since
+
+        self.controller.on_unit_draining(unit_id)
+        self.controller.on_unit_draining("unknown")
+        self.assertEqual((unit.state, unit.state_since), (UnitState.draining, state_since))
+
     async def test_a_unit_that_exits_while_serving_is_destroyed_and_counts_as_lost(self) -> None:
         """A disconnect notification from a unit nobody told to drain means it gave up on its own."""
         (unit_id,) = await self.__active_units(1)
@@ -353,6 +459,47 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.provisioner.destroyed, [unit_id])
         self.assertNotIn(unit_id, self.controller._units)
         self.assertEqual(self.controller._consecutive_unit_losses, 1)
+
+    async def test_a_unit_that_its_provisioner_saw_die_is_destroyed_at_once_and_counts_as_lost(self) -> None:
+        """A killed local process sends nothing: the unit timeout would replace it only after a long wait."""
+        (unit_id,) = await self.__active_units(1)
+
+        self.provisioner.ended[unit_id] = UnitLiveness.died
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 1)
+
+    async def test_a_draining_unit_that_died_is_logged_as_dead_and_not_as_drained(self) -> None:
+        """A unit killed mid-drain, such as by the OOM killer, ended its tasks: no log may read as a finished drain."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        self.provisioner.ended[unit_id] = UnitLiveness.died
+        with self.assertLogs(unit_controller.logger, "INFO") as logs:
+            await self.__tick(self.controller)
+        self.assertTrue(any(f"unit {unit_id!r} died from state draining" in line for line in logs.output))
+        self.assertFalse(any("finished its drain" in line for line in logs.output))
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 0, "a unit already shed is not a loss")
+
+    async def test_a_drained_unit_seen_to_exit_before_its_notification_finished_its_drain(self) -> None:
+        """A unit notifies, then exits: a busy manager can see the exit first, and it must not read as a death."""
+        (unit_id,) = await self.__active_units(1)
+        self.controller.set_desired_task_concurrency(0)
+        await self.__tick(self.controller)
+
+        self.provisioner.ended[unit_id] = UnitLiveness.exited
+        with self.assertLogs(unit_controller.logger, "INFO") as logs:
+            await self.__tick(self.controller)
+        self.assertTrue(any(f"unit {unit_id!r} finished its drain" in line for line in logs.output))
+        self.assertFalse(any(line.startswith("WARNING") for line in logs.output))
+
+        self.controller.on_unit_disconnect(unit_id)  # the notification, late
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 0)
 
     async def test_an_unknown_unit_is_not_serving(self) -> None:
         self.assertFalse(self.controller.is_unit_serving("unknown"))
@@ -371,64 +518,47 @@ class TestUnitController(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.controller.is_shut_down())
         self.assertEqual(len(self.provisioner.created), 2)
 
-    async def test_shutdown_destroys_units_that_never_sent_a_heartbeat(self) -> None:
-        """A shutdown destroys a created unit without a heartbeat at once, not after its startup timeout."""
-        self.controller.set_desired_task_concurrency(2 * TASK_CONCURRENCY_PER_UNIT)
-        await self.__tick(self.controller)
-        self.assertEqual(self.__states(self.controller), {UnitState.pending: 2})
-
-        self.controller.begin_shutdown()
-        await self.__tick(self.controller)
-        self.assertEqual(sorted(self.provisioner.destroyed), sorted(self.provisioner.created))
-        self.assertTrue(self.controller.is_shut_down())
-
-    async def test_shutdown_destroys_a_unit_whose_create_was_in_flight(self) -> None:
-        """A create that returns during a shutdown is destroyed without waiting for a heartbeat."""
-        self.provisioner.hold_creates = True
+    async def test_shutdown_destroys_units_not_admitted_without_waiting_for_their_boot(self) -> None:
+        """A unit not admitted holds no task: a created one is destroyed at once, one being created once it is."""
         self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
+        (created_unit_id,) = self.provisioner.created
+        self.provisioner.hold_creates = True
+        self.controller.set_desired_task_concurrency(2 * TASK_CONCURRENCY_PER_UNIT)
+        await self.__tick(self.controller)
+        (creating_unit_id,) = self.provisioner.create_releases
+        self.assertEqual(self.__states(self.controller), {UnitState.pending: 1, UnitState.creating: 1})
 
         self.controller.begin_shutdown()
+        await self.__tick(self.controller)
+        self.assertEqual(self.provisioner.destroyed, [created_unit_id])
+        self.assertEqual(self.__states(self.controller), {UnitState.abandoned: 1})
+
         self.provisioner.release_creates()
         await self.__tick(self.controller)
         await self.__tick(self.controller)
-        self.assertEqual(self.provisioner.destroyed, self.provisioner.created)
+        self.assertEqual(self.provisioner.destroyed, [created_unit_id, creating_unit_id])
+        self.assertEqual(self.controller._consecutive_unit_losses, 0)
         self.assertTrue(self.controller.is_shut_down())
 
-    async def test_a_unit_destroyed_for_a_shutdown_is_never_served_when_it_boots(self) -> None:
-        """A heartbeat from a unit whose destroy is in flight leaves it out of service, so it is told to shut down."""
+    async def test_a_unit_being_destroyed_is_never_admitted(self) -> None:
+        """A hello from a unit whose destroy is in flight leaves it out of service, so it is refused."""
         self.provisioner.hold_destroys = True
         self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(self.controller)
         self.controller.begin_shutdown()
         await self.__tick(self.controller)
-
         (unit_id,) = self.provisioner.created
-        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=0)
+
+        self.assertEqual(self.controller.on_unit_hello(unit_id), HelloAnswer.refuse)
         self.assertEqual(self.__states(self.controller), {UnitState.destroying: 1})
         self.assertFalse(self.controller.is_unit_serving(unit_id))
-
-    async def test_shutdown_drains_a_unit_whose_heartbeat_beat_its_create(self) -> None:
-        """A pending unit that sent a heartbeat may hold tasks, so a shutdown drains it."""
-        self.provisioner.hold_creates = True
-        self.controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
-        await self.__tick(self.controller)
-        (unit_id,) = self.provisioner.create_releases
-        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
-
-        self.controller.begin_shutdown()
-        self.provisioner.release_creates()
-        await self.__tick(self.controller)
-        self.controller.on_unit_heartbeat(unit_id, TASK_CONCURRENCY_PER_UNIT, assigned_tasks=1)
-        await self.__tick(self.controller)
-        self.assertEqual(self.__states(self.controller), {UnitState.draining: 1})
-        self.assertEqual(self.provisioner.destroyed, [])
 
     async def test_scale_down_waits_for_the_cooldown(self) -> None:
         controller = self.__make_controller(self.provisioner, scale_down_cooldown_seconds=60)
         controller.set_desired_task_concurrency(TASK_CONCURRENCY_PER_UNIT)
         await self.__tick(controller)
-        self.__heartbeat_all(controller, self.provisioner)
+        self.__hello_all(controller, self.provisioner)
 
         controller.set_desired_task_concurrency(0)
         await self.__tick(controller)

@@ -51,7 +51,6 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModCommon, TaskCancelConfirmType);
     REG_STRUCT(kModCommon, TaskState);
     REG_STRUCT(kModCommon, WorkerState);
-    REG_STRUCT(kModCommon, TaskCapability);
     REG_STRUCT(kModCommon, ObjectMetadata);
     REG_STRUCT(kModCommon, ObjectStorageAddress);
 
@@ -90,10 +89,14 @@ bool SchemaRegistry::init()
     REG_STRUCT(kModMessage, StateTask);
     REG_STRUCT(kModMessage, StateGraphTask);
     REG_STRUCT(kModMessage, ProcessorInitialized);
+    REG_STRUCT(kModMessage, ProcessorStop);
     REG_STRUCT(kModMessage, InformationRequest);
     REG_STRUCT(kModMessage, InformationResponse);
     REG_STRUCT(kModMessage, WorkerDisconnectNotification);
     REG_STRUCT(kModMessage, UnitShutdown);
+    REG_STRUCT(kModMessage, UnitHello);
+    REG_STRUCT(kModMessage, UnitAdmit);
+    REG_STRUCT(kModMessage, UnitDraining);
     REG_STRUCT(kModMessage, WorkerManagerDisconnectNotification);
     REG_STRUCT(kModMessage, Message);
 

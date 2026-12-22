@@ -13,11 +13,9 @@ from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_IO_THREADS,
-    DEFAULT_LOAD_BALANCE_SECONDS,
+    DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
     DEFAULT_LOGGING_PATHS,
-    DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
-    DEFAULT_OBJECT_RETENTION_SECONDS,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
@@ -61,11 +59,9 @@ class TestAdvertisedObjectStorageAddress(unittest.TestCase):
             advertised_object_storage_address=AddressConfig.from_string("tcp://127.0.0.1:0"),
             monitor_address=None,
             io_threads=DEFAULT_IO_THREADS,
-            max_number_of_tasks_waiting=DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            object_retention_seconds=DEFAULT_OBJECT_RETENTION_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
             policy=PolicyConfig(policy_content="allocate=even_load; scaling=static"),
@@ -92,5 +88,5 @@ class TestAdvertisedObjectStorageAddress(unittest.TestCase):
             multiprocessing.get_context("spawn").Process(target=_run_native_worker_manager, args=(worker_manager,))
         )
 
-        with Client(address=repr(scheduler_address)) as client:
+        with Client(scheduler_address=repr(scheduler_address)) as client:
             self.assertEqual(client.submit(abs, -3).result(timeout=TASK_TIMEOUT_SECONDS), 3)

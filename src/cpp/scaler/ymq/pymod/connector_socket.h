@@ -267,6 +267,12 @@ static PyObject* PyConnectorSocket_send_message(PyConnectorSocket* self, PyObjec
             args, kwargs, "OO!", (char**)kwlist, &callback, (PyTypeObject*)state->PyBytesType.get(), &messagePayload))
         return nullptr;
 
+    // shutdown() moves the socket out under the GIL, so this check cannot race it
+    if (!self->socket) {
+        YMQException_setFromCoreError(state, scaler::ymq::Error {scaler::ymq::Error::ErrorCode::SocketStopRequested});
+        return nullptr;
+    }
+
     try {
         self->socket->sendMessage(
             std::move(messagePayload->bytes),
@@ -306,6 +312,12 @@ static PyObject* PyConnectorSocket_recv_message(PyConnectorSocket* self, PyObjec
 
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "O", (char**)kwlist, &callback))
         return nullptr;
+
+    // shutdown() moves the socket out under the GIL, so this check cannot race it
+    if (!self->socket) {
+        YMQException_setFromCoreError(state, scaler::ymq::Error {scaler::ymq::Error::ErrorCode::SocketStopRequested});
+        return nullptr;
+    }
 
     try {
         self->socket->recvMessage([callback_ = OwnedPyObject<>::fromBorrowed(callback),

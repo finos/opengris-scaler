@@ -103,7 +103,7 @@ struct ScalingManagerStatus {
         workerManagerID @0 :Data;
         identity @1 :Text;
         lastSeenSeconds @2 :UInt16;
-        maxTaskConcurrency @3 :UInt32;
+        maxTaskConcurrency @3 :Int32;  # -1 for no limit
         capabilities @4 :Text;
         units @5 :UnitCounts;  # as the manager reports them
     }

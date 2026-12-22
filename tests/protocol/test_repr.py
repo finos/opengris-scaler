@@ -13,7 +13,6 @@ from scaler.protocol.capnp import (
     StateTask,
     Task,
     TaskCancel,
-    TaskCapability,
     TaskState,
     WorkerManagerHeartbeatEcho,
 )
@@ -65,19 +64,18 @@ class TestCapnpStructRepr(unittest.TestCase):
         )
 
     def test_list_field_of_structs_recurses(self) -> None:
-        # functionArgs is a list of Task.Argument; capabilities is a list of TaskCapability.
         task = Task(
             taskId=b"t" * 4,
             source=b"src",
             metadata=b"",
             funcObjectId=b"f" * 4,
-            functionArgs=[],
-            capabilities=[TaskCapability(name="gpu", value=1)],
+            functionArgs=[Task.Argument(data=b"arg")],
+            capabilities=["gpu"],
         )
         rendered = repr(task)
         self.assertTrue(rendered.startswith("Task("))
-        self.assertIn("capabilities=[TaskCapability(name='gpu', value=1)]", rendered)
-        self.assertIn("functionArgs=[]", rendered)
+        self.assertIn("capabilities=['gpu']", rendered)
+        self.assertIn(f"functionArgs=[{task.functionArgs[0]!r}]", rendered)
 
     def test_repr_is_idempotent_after_round_trip(self) -> None:
         # The first round-trip fills in defaults for any unspecified fields, so

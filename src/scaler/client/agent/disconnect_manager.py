@@ -1,7 +1,7 @@
 from scaler.client.agent.mixins import DisconnectManager
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import ClientDisconnect, ClientShutdownResponse
-from scaler.utility.exceptions import ClientQuitException, ClientShutdownException
+from scaler.utility.exceptions import ClientQuitError
 
 
 class ClientDisconnectManager(DisconnectManager):
@@ -17,9 +17,14 @@ class ClientDisconnectManager(DisconnectManager):
         await self._connector_external.send(disconnect, detached=True)
 
         if disconnect.disconnectType == ClientDisconnect.DisconnectType.disconnect:
-            raise ClientQuitException("client disconnecting")
+            raise ClientQuitError("the client is disconnected")
 
     async def on_client_shutdown_response(self, response: ClientShutdownResponse) -> None:
         await self._connector_internal.send(response, detached=True)
 
-        raise ClientShutdownException("cluster shutting down")
+        if not response.accepted:
+            # The client ends anyway: sent after its last heartbeat, this lets the scheduler drop it for good.
+            disconnect = ClientDisconnect(disconnectType=ClientDisconnect.DisconnectType.disconnect)
+            await self._connector_external.send(disconnect, detached=True)
+
+        raise ClientQuitError("the client is disconnected")

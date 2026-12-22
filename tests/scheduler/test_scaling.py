@@ -4,7 +4,7 @@ import signal
 import sys
 import time
 import unittest
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from typing_extensions import override
@@ -22,11 +22,8 @@ from scaler.config.defaults import (
     DEFAULT_HARD_PROCESSOR_SUSPEND,
     DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
     DEFAULT_IO_THREADS,
-    DEFAULT_LOAD_BALANCE_SECONDS,
+    DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
     DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
-    DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
-    DEFAULT_OBJECT_RETENTION_SECONDS,
-    DEFAULT_TASK_TIMEOUT_SECONDS,
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
@@ -35,9 +32,10 @@ from scaler.config.defaults import (
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.protocol.capnp import (
     Resource,
+    ScalingManagerStatus,
     Task,
     UnitCounts,
     WorkerHeartbeat,
@@ -94,11 +92,9 @@ class TestScaling(unittest.TestCase):
             monitor_address=None,
             policy=PolicyConfig(policy_content="allocate=even_load; scaling=vanilla"),
             io_threads=DEFAULT_IO_THREADS,
-            max_number_of_tasks_waiting=DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            object_retention_seconds=DEFAULT_OBJECT_RETENTION_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
             event_loop="builtin",
@@ -149,11 +145,9 @@ class TestScaling(unittest.TestCase):
             advertised_object_storage_address=None,
             monitor_address=None,
             io_threads=DEFAULT_IO_THREADS,
-            max_number_of_tasks_waiting=DEFAULT_MAX_NUMBER_OF_TASKS_WAITING,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
-            object_retention_seconds=DEFAULT_OBJECT_RETENTION_SECONDS,
-            load_balance_seconds=DEFAULT_LOAD_BALANCE_SECONDS,
+            load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
             policy=PolicyConfig(policy_content="allocate=even_load; scaling=capability"),
@@ -246,12 +240,12 @@ class TestAtCapacityEmission(unittest.TestCase):
         """Vanilla: ratio asks for current+1, cap clamps to current -> emits setDesired(current)."""
         manager_id = WorkerManagerID(b"mgr")
         policy = VanillaScalingPolicy({})
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(100)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         managed = [WorkerID(f"w{i}".encode()) for i in range(10)]
-        workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=10) for wid in managed}
+        workers = {wid: _create_mock_worker_heartbeat(queued_tasks=10) for wid in managed}
         manager_infos = {
             manager_id: WorkerManagerInfo(
-                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities={}
+                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities=frozenset()
             )
         }
 
@@ -267,12 +261,12 @@ class TestAtCapacityEmission(unittest.TestCase):
         """Vanilla: when ratio's desired differs from current connected, emit."""
         manager_id = WorkerManagerID(b"mgr")
         policy = VanillaScalingPolicy({})
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(100)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         managed = [WorkerID(b"w0")]
-        workers = {wid: _create_mock_worker_heartbeat({}, queued_tasks=10) for wid in managed}
+        workers = {wid: _create_mock_worker_heartbeat(queued_tasks=10) for wid in managed}
         manager_infos = {
             manager_id: WorkerManagerInfo(
-                manager_id=manager_id, max_task_concurrency=10, worker_count=1, capabilities={}
+                manager_id=manager_id, max_task_concurrency=10, worker_count=1, capabilities=frozenset()
             )
         }
 
@@ -292,10 +286,10 @@ class TestAtCapacityEmission(unittest.TestCase):
         tasks = {}
         for _ in range(50):
             tid = TaskID.generate_task_id()
-            tasks[tid] = _create_mock_task(tid, {"gpu": 1})
+            tasks[tid] = _create_mock_task(tid, {"gpu"})
         manager_infos = {
             manager_id: WorkerManagerInfo(
-                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities={"gpu": -1}
+                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities=frozenset({"gpu"})
             )
         }
 
@@ -316,13 +310,13 @@ class TestAtCapacityEmission(unittest.TestCase):
         task_id = TaskID.generate_task_id()
         manager_infos = {
             manager_id: WorkerManagerInfo(
-                manager_id=manager_id, max_task_concurrency=10, worker_count=0, capabilities={}
+                manager_id=manager_id, max_task_concurrency=10, worker_count=0, capabilities=frozenset()
             )
         }
 
         commands = policy.get_scaling_commands(
             worker_manager_id=manager_id,
-            cluster_state=build_cluster_state({task_id: _create_mock_task(task_id, {"gpu": 1})}, {}, manager_infos),
+            cluster_state=build_cluster_state({task_id: _create_mock_task(task_id, {"gpu"})}, {}, manager_infos),
         )
 
         self.assertEqual(len(commands), 1)
@@ -336,10 +330,10 @@ class TestAtCapacityEmission(unittest.TestCase):
         rules = [WaterfallRule(priority=1, worker_manager_id=manager_id, max_task_concurrency=10)]
         policy = WaterfallScalingPolicy(rules)
         # ceil(100/10) = 10; cap=10; desired=10 -> emits setDesired(10).
-        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id(), {}) for _ in range(100)}
+        tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         manager_infos = {
             manager_id: WorkerManagerInfo(
-                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities={}
+                manager_id=manager_id, max_task_concurrency=10, worker_count=10, capabilities=frozenset()
             )
         }
 
@@ -369,8 +363,8 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         self.task_controller._task_id_to_task = dict[TaskID, Task]()
         self.worker_controller = MagicMock()
         self.worker_controller._worker_alive_since = {
-            WorkerID(b"w0"): (0.0, _create_mock_worker_heartbeat({})),
-            WorkerID(b"w1"): (0.0, _create_mock_worker_heartbeat({})),
+            WorkerID(b"w0"): (0.0, _create_mock_worker_heartbeat()),
+            WorkerID(b"w1"): (0.0, _create_mock_worker_heartbeat()),
         }
 
         self.controller.register(self.binder, self.task_controller, self.worker_controller)
@@ -387,7 +381,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
             ]
         ).get_scaling_commands
         self.task_controller._task_id_to_task = {
-            task_id: _create_mock_task(task_id, {})
+            task_id: _create_mock_task(task_id)
             for task_id in (TaskID.generate_task_id() for _ in range(3 * TASKS_PER_WORKER))
         }
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
@@ -477,7 +471,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         binder = AsyncMock()
         task_controller = MagicMock()
         task_ids = [TaskID.generate_task_id() for _ in range(5)]
-        task_controller._task_id_to_task = {task_id: _create_mock_task(task_id, {}) for task_id in task_ids}
+        task_controller._task_id_to_task = {task_id: _create_mock_task(task_id) for task_id in task_ids}
         self.worker_controller._worker_alive_since = dict[WorkerID, Tuple[float, WorkerHeartbeat]]()
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         controller.register(binder, task_controller, self.worker_controller)
@@ -486,9 +480,8 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
             with self.subTest(advertised_max=advertised_max):
                 binder.send.reset_mock()
                 holder = controller._managers.get(manager_id)
-                await controller.on_heartbeat(
-                    b"mgr-src", _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
-                )
+                heartbeat = _create_worker_manager_heartbeat(manager_id, max_task_concurrency=advertised_max)
+                await controller.on_heartbeat(b"mgr-src", WorkerManagerHeartbeat.from_bytes(heartbeat.to_bytes()))
 
                 if holder is not None:
                     self.assertIs(controller._managers[manager_id], holder)
@@ -504,7 +497,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
                     if isinstance(call.args[1], WorkerManagerCommand)
                 ]
                 (request,) = command.setDesiredTaskConcurrencyRequests
-                (detail,) = controller.get_status().workerManagerDetails
+                (detail,) = ScalingManagerStatus.from_bytes(controller.get_status().to_bytes()).workerManagerDetails
                 self.assertEqual(detail.workerManagerID, manager_id)
                 self.assertEqual((request.taskConcurrency, detail.maxTaskConcurrency), (desired, advertised_max))
 
@@ -528,7 +521,7 @@ class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
         }
         worker_controller = MagicMock()
         worker_controller._worker_alive_since = {
-            WorkerID(worker_id): (0.0, _create_mock_worker_heartbeat({}, draining=draining))
+            WorkerID(worker_id): (0.0, _create_mock_worker_heartbeat(draining=draining))
             for workers in workers_by_manager.values()
             for worker_id, draining in workers.items()
         }
@@ -557,7 +550,7 @@ class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.taskConcurrency, 1)
 
 
-def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
+def _create_mock_task(task_id: TaskID, capabilities: Optional[set[str]] = None) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,
@@ -565,13 +558,11 @@ def _create_mock_task(task_id: TaskID, capabilities: Dict[str, int]) -> Task:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities=capabilities,
+        capabilities=list(capabilities or ()),
     )
 
 
-def _create_mock_worker_heartbeat(
-    capabilities: Dict[str, int], queued_tasks: int = 0, draining: bool = False
-) -> WorkerHeartbeat:
+def _create_mock_worker_heartbeat(queued_tasks: int = 0, draining: bool = False) -> WorkerHeartbeat:
     return WorkerHeartbeat(
         agent=Resource(cpu=1, rss=1000000),
         rssFree=500000,
@@ -580,21 +571,18 @@ def _create_mock_worker_heartbeat(
         latencyMicroseconds=100,
         taskLock=False,
         processors=[],
-        capabilities=capabilities,
+        capabilities=[],
         workerManagerID=WorkerManagerID(b"test"),
         state=WorkerState.draining if draining else WorkerState.active,
     )
 
 
 def _create_worker_manager_heartbeat(
-    worker_manager_id: WorkerManagerID,
-    max_task_concurrency: int = 10,
-    capabilities: Optional[Dict[str, int]] = None,
-    units: Optional[UnitCounts] = None,
+    worker_manager_id: WorkerManagerID, max_task_concurrency: int = 10, units: Optional[UnitCounts] = None
 ) -> WorkerManagerHeartbeat:
     return WorkerManagerHeartbeat(
         maxTaskConcurrency=max_task_concurrency,
-        capabilities=capabilities or {},
+        capabilities=[],
         workerManagerID=worker_manager_id,
         units=units or UnitCounts(),
     )
@@ -614,10 +602,9 @@ def _run_native_worker_manager(
                 max_task_concurrency=max_task_concurrency,
             ),
             worker_config=WorkerConfig(
-                per_worker_capabilities=WorkerCapabilities({}),
+                per_worker_capabilities=CapabilitiesConfig(),
                 per_worker_task_queue_size=10,
                 heartbeat_interval_seconds=DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-                task_timeout_seconds=DEFAULT_TASK_TIMEOUT_SECONDS,
                 death_timeout_seconds=DEFAULT_WORKER_DEATH_TIMEOUT,
                 garbage_collect_interval_seconds=DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
                 trim_memory_threshold_bytes=DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,

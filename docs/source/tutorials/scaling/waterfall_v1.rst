@@ -29,14 +29,14 @@ This example uses two native worker managers to simulate two tiers.
             """
 
             [[worker_manager]]
-            type = "baremetal_native"
+            type = "native"
             scheduler_address = "tcp://127.0.0.1:8516"
             object_storage_address = "tcp://127.0.0.1:8517"
             worker_manager_id = "NAT|local1"
             max_task_concurrency = 8
 
             [[worker_manager]]
-            type = "baremetal_native"
+            type = "native"
             scheduler_address = "tcp://127.0.0.1:8516"
             object_storage_address = "tcp://127.0.0.1:8517"
             worker_manager_id = "NAT|burst1"
@@ -57,11 +57,11 @@ This example uses two native worker managers to simulate two tiers.
                 --object-storage-address tcp://127.0.0.1:8517 \
                 --policy-engine-type waterfall_v1 \
                 --policy-content $'1,NAT|local1,8\n2,NAT|burst1,50' &
-            scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 \
+            scaler_worker_manager native tcp://127.0.0.1:8516 \
                 --object-storage-address tcp://127.0.0.1:8517 \
                 --worker-manager-id NAT|local1 \
                 --max-task-concurrency 8 &
-            scaler_worker_manager baremetal_native tcp://127.0.0.1:8516 \
+            scaler_worker_manager native tcp://127.0.0.1:8516 \
                 --object-storage-address tcp://127.0.0.1:8517 \
                 --worker-manager-id NAT|burst1 \
                 --max-task-concurrency 50
@@ -118,7 +118,9 @@ max_task_concurrency
 ``max_task_concurrency`` defines the rule-level capacity cap for a manager.
 
 * Type: integer.
-* The effective cap is ``min(rule.max_task_concurrency, heartbeat.max_task_concurrency)``.
+* The effective cap is ``min(rule.max_task_concurrency, heartbeat.max_task_concurrency)`` over the finite values.
+* A heartbeat ``max_task_concurrency`` of ``-1`` means no limit: an online manager with no effective cap absorbs all
+  remaining demand at its priority, while a finite rule cap still caps it.
 * A lower-priority manager only scales above its floor after all higher-priority managers reach their effective caps.
 * A higher-priority manager only scales down after lower-priority managers are drained to their floors.
 * A manager's worker count includes active workers only: a draining worker takes no new task.
@@ -131,7 +133,8 @@ min_task_concurrency
 
 * Type: non-negative integer, at most the rule's ``max_task_concurrency``.
 * Omitted: the floor is ``0``.
-* The effective floor is ``min(rule.min_task_concurrency, heartbeat.max_task_concurrency)``.
+* The effective floor is ``min(rule.min_task_concurrency, heartbeat.max_task_concurrency)`` for finite heartbeat caps.
+* A heartbeat cap of ``-1`` leaves the floor unchanged.
 * The manager never gets fewer than its floor, even with no tasks.
 * The floor applies to tasks without capabilities only; capability requests stay driven by demand.
 * Every floor counts toward the demand first: only demand beyond the sum of the floors fills tiers in priority order.

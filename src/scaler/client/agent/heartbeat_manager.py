@@ -14,6 +14,8 @@ from scaler.client.agent.mixins import HeartbeatManager, ObjectManager
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import ClientHeartbeat, ClientHeartbeatEcho, Resource
+from scaler.protocol.helpers import to_capnp_cpu
+from scaler.utility.exceptions import DisconnectedError
 from scaler.utility.mixins import Looper
 from scaler.utility.network_util import get_hostname
 
@@ -38,7 +40,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
 
     async def send_heartbeat(self) -> None:
         if self._process is not None:
-            cpu = int(self._process.cpu_percent() * 10)
+            cpu = to_capnp_cpu(self._process.cpu_percent())
             rss = self._process.memory_info().rss
         else:
             cpu = 0
@@ -52,11 +54,16 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
             detached=True,
         )
 
+    def notice_scheduler_activity(self) -> None:
+        # After a longer silence this process did not run, and the scheduler dropped it: `routine()` ends the client.
+        now = time.time()
+        if now - self._last_scheduler_contact <= self._death_timeout_seconds:
+            self._last_scheduler_contact = now
+
     async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho) -> None:
         if not self._connected:
             self._connected = True
 
-        self._last_scheduler_contact = time.time()
         if self._start_timestamp_nanoseconds == 0:
             # not handling echo if we didn't send out heartbeat
             return
@@ -85,9 +92,9 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
         # interrupt the kernel manually, so skip the local check in browser.
         if sys.platform != "emscripten":
             if time.time() - self._last_scheduler_contact > self._death_timeout_seconds:
-                raise TimeoutError(
-                    f"Timeout when connecting to scheduler {self._connector_external.address} "
-                    f"in {self._death_timeout_seconds} seconds"
+                raise DisconnectedError(
+                    f"scheduler {self._connector_external.address!r} did not answer for "
+                    f"{self._death_timeout_seconds} seconds"
                 )
 
         if self._start_timestamp_nanoseconds != 0:

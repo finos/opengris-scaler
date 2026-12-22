@@ -1,18 +1,18 @@
-"""Unit tests for ``ObjectBuffer`` dedup (identity- and content-based).
+"""Unit tests for what ``ObjectBuffer`` serializes and uploads, and what it does only once.
 
 These tests use stub connectors so they exercise the buffering / dedup logic
 without spinning up a scheduler or object-storage server.
 """
 
 import asyncio
-import gc
+import functools
 import unittest
 from concurrent.futures import Future
-from typing import Any, Coroutine, List, Tuple, TypeVar
+from typing import Any, Coroutine, Dict, List, Tuple, TypeVar
 
 import numpy as np
 
-from scaler.client.object_buffer import ObjectBuffer
+from scaler.client.object_buffer import ObjectBuffer, ObjectCache
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.protocol.capnp import BaseMessage
 from scaler.utility.identifiers import ClientID, ObjectID
@@ -71,336 +71,98 @@ def _make_buffer() -> Tuple[ObjectBuffer, _FakeAgentConnector, _FakeStorageConne
     return buf, agent, storage
 
 
+class _Box:
+    def __init__(self, values: List[int]) -> None:
+        self.values = values
+
+
 class TestObjectBufferDedup(unittest.TestCase):
-    def test_same_object_uploaded_only_once_within_batch(self) -> None:
-        """Buffer the same Python object N times in one cycle, commit once -> 1 upload."""
+    def test_a_call_serializes_the_same_object_once(self) -> None:
         buf, _agent, storage = _make_buffer()
+        shared = np.zeros(10_000, dtype=np.float64)
 
-        shared = np.zeros(10_000, dtype=np.float64)  # weakreffable, non-trivial payload
-
-        caches = [buf.buffer_send_object(shared, None, reserialize=False, dedup=True) for _ in range(5)]
+        call_cache: Dict[int, ObjectCache] = {}
+        caches = [buf.buffer_send_object(shared, None, call_cache) for _ in range(5)]
         buf.commit_send_objects()
 
-        # All returned caches should be the SAME entry.
-        first_id = caches[0].object_id
-        for c in caches[1:]:
-            self.assertEqual(c.object_id, first_id)
-            self.assertIs(c, caches[0])
+        for cache in caches:
+            self.assertIs(cache, caches[0])
+        self.assertEqual([object_id for object_id, _ in storage.calls], [caches[0].object_id])
 
-        # Storage should have seen exactly one set_object call.
-        self.assertEqual(len(storage.calls), 1)
-        self.assertEqual(storage.calls[0][0], first_id)
+    def test_the_next_call_sends_a_changed_object_as_it_is(self) -> None:
+        buf, _agent, storage = _make_buffer()
+        box = _Box([1, 2, 3])
+        first = buf.buffer_send_object(box, None, {})
+        buf.commit_send_objects()
+
+        box.values.append(4)
+        second = buf.buffer_send_object(box, None, {})
+        buf.commit_send_objects()
+
+        self.assertEqual(DefaultSerializer.deserialize(second.object_payload).values, [1, 2, 3, 4])
+        self.assertEqual([object_id for object_id, _ in storage.calls], [first.object_id, second.object_id])
+
+    def test_the_next_call_sends_a_changed_function_as_it_is(self) -> None:
+        buf, _agent, storage = _make_buffer()
+        numbers = [1]
+        add_up = functools.partial(sum, numbers)
+        buf.buffer_send_function(add_up, {})
+        buf.commit_send_objects()
+
+        numbers.append(5)
+        cache = buf.buffer_send_function(add_up, {})
+        buf.commit_send_objects()
+
+        self.assertEqual(DefaultSerializer.deserialize(cache.object_payload)(), 6)
+        self.assertEqual(len(storage.calls), 2)
 
     def test_distinct_content_gets_distinct_uploads(self) -> None:
         buf, _agent, storage = _make_buffer()
 
-        a = np.zeros(100, dtype=np.float64)
-        b = np.ones(100, dtype=np.float64)  # different content
-
-        ca = buf.buffer_send_object(a, None, reserialize=False, dedup=True)
-        cb = buf.buffer_send_object(b, None, reserialize=False, dedup=True)
+        zeros = buf.buffer_send_object(np.zeros(100), None, {})
+        ones = buf.buffer_send_object(np.ones(100), None, {})
         buf.commit_send_objects()
 
-        self.assertNotEqual(ca.object_id, cb.object_id)
+        self.assertNotEqual(zeros.object_id, ones.object_id)
         self.assertEqual(len(storage.calls), 2)
 
-    def test_equal_content_distinct_objects_share_one_upload(self) -> None:
-        """Identical serialized content uploads only once: two *distinct* Python objects
-        with identical bytes share one object ID and one upload -- a win the identity
-        cache (keyed on id(obj)) cannot capture on its own."""
+    def test_equal_content_is_uploaded_once(self) -> None:
+        """Within one commit and across commits, for the same object and for another one with the same bytes."""
         buf, _agent, storage = _make_buffer()
+        shared = np.zeros(100)
 
-        a = np.zeros(100, dtype=np.float64)
-        b = np.zeros(100, dtype=np.float64)  # equal contents, different identity
-
-        ca = buf.buffer_send_object(a, None, reserialize=False, dedup=True)
-        cb = buf.buffer_send_object(b, None, reserialize=False, dedup=True)
+        caches = [buf.buffer_send_object(shared, None, {}), buf.buffer_send_object(np.zeros(100), None, {})]
+        buf.commit_send_objects()
+        caches.append(buf.buffer_send_object(shared, None, {}))
         buf.commit_send_objects()
 
-        self.assertEqual(ca.object_id, cb.object_id)
+        self.assertEqual(len({cache.object_id for cache in caches}), 1)
         self.assertEqual(len(storage.calls), 1)
 
-    def test_equal_content_reuses_one_object_id(self) -> None:
-        """Equal payloads reuse one object ID; changed payload -> different ID. (Hold
-        references like real callers do, so temporaries can't be GC'd and id-recycled.)"""
-        buf, _agent, _storage = _make_buffer()
-
-        a1 = np.zeros(64, dtype=np.uint8)
-        a2 = np.zeros(64, dtype=np.uint8)
-        b = np.ones(64, dtype=np.uint8)
-
-        c_a1 = buf.buffer_send_object(a1, None, reserialize=False, dedup=True)
-        c_a2 = buf.buffer_send_object(a2, None, reserialize=False, dedup=True)
-        c_b = buf.buffer_send_object(b, None, reserialize=False, dedup=True)
-
-        self.assertEqual(c_a1.object_id, c_a2.object_id)
-        self.assertNotEqual(c_a1.object_id, c_b.object_id)
-
-    def test_function_dedup(self) -> None:
+    def test_equal_functions_are_uploaded_once(self) -> None:
         buf, _agent, storage = _make_buffer()
 
-        def fn(x: Any) -> Any:  # noqa: D401
+        def fn(x: Any) -> Any:
             return x
 
-        c1 = buf.buffer_send_function(fn)
-        c2 = buf.buffer_send_function(fn)
+        caches = [buf.buffer_send_function(fn, {}) for _ in range(2)]
         buf.commit_send_objects()
 
-        self.assertEqual(c1.object_id, c2.object_id)
+        self.assertEqual(caches[0].object_id, caches[1].object_id)
         self.assertEqual(len(storage.calls), 1)
 
-    def test_non_weakreffable_arg_deduped_within_batch(self) -> None:
-        """Non-weakreffable args (list / dict / tuple) dedup within a batch via the
-        per-cycle cache. The per-cycle serialize-cache resets on commit, but the
-        upload stays deduped across the commit because the content dedup map still
-        points the identical bytes at the already-uploaded ID the server holds."""
+    def test_clear_uploads_the_same_content_again(self) -> None:
+        """The storage dropped the old object, and a new ID cannot collide with one that clear() is still deleting."""
         buf, _agent, storage = _make_buffer()
-
-        shared_list = list(range(1000))
-
-        c1 = buf.buffer_send_object(shared_list, None, reserialize=False, dedup=True)
-        c2 = buf.buffer_send_object(shared_list, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-
-        # One upload within the batch.
-        self.assertEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 1)
-
-        # After the commit the per-cycle cache is dropped (so the list is
-        # re-serialized), but the content dedup map still maps these bytes to the
-        # already-uploaded ID known to the server, so no second upload happens.
-        c3 = buf.buffer_send_object(shared_list, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(c1.object_id, c3.object_id)
-        self.assertEqual(len(storage.calls), 1)
-
-    def test_dedup_survives_commit(self) -> None:
-        """A weakref-able object reused across separate commit cycles is uploaded
-        only once: the persistent identity cache is not dropped on commit."""
-        buf, _agent, storage = _make_buffer()
-
-        shared = np.zeros(1024, dtype=np.uint8)
-
-        c1 = buf.buffer_send_object(shared, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(len(storage.calls), 1)
-
-        c2 = buf.buffer_send_object(shared, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-
-        # Same cached upload reused across the intervening commit.
-        self.assertEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 1)
-
-    def test_mutation_without_reserialize_serves_cached_snapshot(self) -> None:
-        """By default the persistent cache is reused across commits, so mutating
-        an object in place and re-buffering it returns the cached pre-mutation
-        snapshot. Callers who mutate must pass reserialize=True (see below)."""
-        buf, _agent, storage = _make_buffer()
-
-        class _Box:
-            def __init__(self, v: List[int]) -> None:
-                self.v = v
-
-        obj = _Box([1, 2, 3])
-        c1 = buf.buffer_send_object(obj, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-
-        obj.v.append(4)  # in-place mutation after the upload
-        c2 = buf.buffer_send_object(obj, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-
-        # Cache hit: same object_id, no second upload, stale snapshot served.
-        self.assertEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 1)
-
-    def test_reserialize_reuploads_mutated_object_and_refreshes_cache(self) -> None:
-        """reserialize=True re-serializes a mutated object, uploads the new
-        contents, and refreshes the persistent cache so a later default call
-        reuses the new snapshot (not the original)."""
-        buf, _agent, storage = _make_buffer()
-
-        class _Box:
-            def __init__(self, v: List[int]) -> None:
-                self.v = v
-
-        obj = _Box([1, 2, 3])
-        c1 = buf.buffer_send_object(obj, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(len(storage.calls), 1)
-
-        obj.v.append(4)  # in-place mutation after the upload
-        c2 = buf.buffer_send_object(obj, None, reserialize=True, dedup=True)
-        buf.commit_send_objects()
-
-        # Re-uploaded with the mutated contents.
-        self.assertNotEqual(c1.object_id, c2.object_id)
-        self.assertNotEqual(c1.object_payload, c2.object_payload)
-        self.assertEqual(len(storage.calls), 2)
-
-        # The cache now holds the refreshed snapshot: a later default call hits
-        # c2, not c1, and does not re-upload.
-        c3 = buf.buffer_send_object(obj, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(c3.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 2)
-
-    def test_reserialize_dedups_repeats_within_one_cycle(self) -> None:
-        """A shared, mutated object passed many times in one reserialize call is
-        re-serialized and re-uploaded once, then deduped within that commit cycle
-        -- not re-uploaded per task."""
-        buf, _agent, storage = _make_buffer()
-
-        shared = np.zeros(10_000, dtype=np.float64)
-
-        # Prime the persistent cache in an earlier cycle.
-        buf.buffer_send_object(shared, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(len(storage.calls), 1)
-
-        shared[0] = 1.0  # mutate so the refresh has genuinely new content
-
-        # Now reserialize the same object across five tasks in one cycle.
-        caches = [buf.buffer_send_object(shared, None, reserialize=True, dedup=True) for _ in range(5)]
-        buf.commit_send_objects()
-
-        # Exactly one extra upload (the refresh), all five share it.
-        first_id = caches[0].object_id
-        for cache in caches[1:]:
-            self.assertEqual(cache.object_id, first_id)
-        self.assertNotEqual(first_id, storage.calls[0][0])  # different from the pre-mutation upload
-        self.assertEqual(len(storage.calls), 2)
-
-    def test_reserialize_unchanged_content_skips_reupload(self) -> None:
-        """The content-dedup payoff: reserialize=True on an object that turns out not
-        to have changed re-serializes it but does NOT re-upload, because the unchanged
-        bytes still map to the object ID the server already holds."""
-        buf, _agent, storage = _make_buffer()
-
-        shared = np.zeros(10_000, dtype=np.float64)
-
-        c1 = buf.buffer_send_object(shared, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(len(storage.calls), 1)
-
-        # No mutation; force a re-serialize anyway.
-        c2 = buf.buffer_send_object(shared, None, reserialize=True, dedup=True)
-        buf.commit_send_objects()
-
-        # Same content -> same dedup-mapped ID -> no second upload.
-        self.assertEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 1)
-
-    def test_send_object_path_bypasses_identity_cache(self) -> None:
-        """The send_object() path (dedup=False) opts out of the identity cache: it
-        never records the object, so it can't serialize-dedup against earlier calls
-        and can't serve a stale snapshot to a later submit(). The upload itself is
-        still content-deduped, so identical bytes upload only once."""
-        buf, _agent, storage = _make_buffer()
-
-        class _Box:
-            def __init__(self, v: bytes) -> None:
-                self.v = v
-
-        obj = _Box(b"data")
-        c1 = buf.buffer_send_object(obj, None, reserialize=False, dedup=False)
-        c2 = buf.buffer_send_object(obj, None, reserialize=False, dedup=False)
-        buf.commit_send_objects()
-
-        # Opted out of the identity cache: nothing remembered under id(obj).
-        self.assertNotIn(id(obj), buf._dedup_cache)
-        self.assertNotIn(id(obj), buf._cycle_dedup_cache)
-
-        # But the upload is content-deduped, so the identical bytes upload once.
-        self.assertEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 1)
-
-    def test_clear_invalidates_dedup_cache(self) -> None:
-        """After clear(), the same object must be re-uploaded because the server has
-        discarded its prior copy. clear() drops valid_object_ids AND the content dedup
-        map, so the re-upload mints a brand-new object ID (it cannot reuse, or collide
-        with, the cleared one)."""
-        buf, _agent, storage = _make_buffer()
-
         shared = np.ones(1024, dtype=np.uint8)
-
-        c1 = buf.buffer_send_object(shared, None, reserialize=False, dedup=True)
+        before = buf.buffer_send_object(shared, None, {})
         buf.commit_send_objects()
-        self.assertEqual(len(storage.calls), 1)
 
         buf.clear()
-
-        c2 = buf.buffer_send_object(shared, None, reserialize=False, dedup=True)
+        after = buf.buffer_send_object(shared, None, {})
         buf.commit_send_objects()
 
-        # clear() reset the content dedup map, so the same bytes get a brand-new object ID
-        # (never the cleared one) and a genuine re-upload.
-        self.assertNotEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 2)
-
-    def test_id_recycled_after_gc_does_not_serve_stale_cache(self) -> None:
-        """An object GC'd after its commit, whose id is later reused by a
-        different object, must miss: the persistent cache survives the commit,
-        but the parallel weakref guard detects that id() now names a different
-        object and drops the stale entry."""
-        buf, _agent, storage = _make_buffer()
-
-        class _Box:
-            def __init__(self, v: bytes) -> None:
-                self.v = v
-
-        first = _Box(b"a" * 256)
-        c1 = buf.buffer_send_object(first, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        first_id = id(first)
-
-        del first
-        gc.collect()
-
-        # Try to place another object such that its id() collides with the freed
-        # one.  Allocate until we get a match, with a small budget.
-        second = None
-        for _ in range(10_000):
-            candidate = _Box(b"b" * 256)
-            if id(candidate) == first_id:
-                second = candidate
-                break
-        if second is None:
-            self.skipTest("could not provoke id recycling on this interpreter")
-
-        c2 = buf.buffer_send_object(second, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-
-        # Must NOT have returned the stale cache entry.
-        self.assertNotEqual(c1.object_id, c2.object_id)
-        self.assertEqual(len(storage.calls), 2)
-
-    def test_weakref_guard_rejects_recycled_id(self) -> None:
-        """Deterministic counterpart to the id-recycling test: when id(obj) collides
-        with a stale persistent entry left by a different, now-collected object, the
-        weakref guard rejects the stale cache so the new object is serialized under
-        its own object ID instead of being served the other's snapshot."""
-        buf, _agent, storage = _make_buffer()
-
-        first = np.zeros(1024, dtype=np.uint8)
-        c1 = buf.buffer_send_object(first, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-        self.assertEqual(len(storage.calls), 1)
-
-        # Simulate id recycling: a different object `second` (different content)
-        # whose id() matches the still-cached entry for `first`, while the weakref
-        # for that id no longer resolves to a live object.
-        second = np.ones(1024, dtype=np.uint8)
-        stale_key = id(second)
-        buf._dedup_cache[stale_key] = c1  # stale entry -> first's cache
-        buf._dedup_alive.pop(stale_key, None)  # weakref does not resolve to `second`
-
-        c2 = buf.buffer_send_object(second, None, reserialize=False, dedup=True)
-        buf.commit_send_objects()
-
-        # Guard rejected the stale entry: `second` got its own object ID
-        # and a real upload, NOT first's snapshot.
-        self.assertNotEqual(c2.object_id, c1.object_id)
+        self.assertNotEqual(before.object_id, after.object_id)
         self.assertEqual(len(storage.calls), 2)
 
 
