@@ -18,7 +18,7 @@ Nested client capabilities
 --------------------------
 
 A nested ``Client`` given no ``capabilities`` takes the capabilities of the task it runs in.
-Pass ``capabilities={}`` to submit tasks that require none.
+Pass ``capabilities=set()`` to submit tasks that require none.
 See :ref:`client-capabilities`.
 
 Nested client addresses

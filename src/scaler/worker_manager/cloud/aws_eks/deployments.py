@@ -4,7 +4,8 @@ from typing import Any, Callable, Dict, List, Tuple, TypeVar
 
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_EKS_JOB_TTL_SECONDS
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
-from scaler.config.types.worker import WorkerCapabilities
+from scaler.config.types.capability import CapabilitiesConfig
+from scaler.utility.capability import FrozenCapabilities
 from scaler.worker_manager.cloud.aws_eks.kubernetes_api import KubernetesAPI
 
 NumberT = TypeVar("NumberT", int, float)
@@ -24,7 +25,7 @@ class UnitDeployment:
     """
 
     name: str
-    capabilities: Dict[str, int]
+    capabilities: FrozenCapabilities
     workers_per_unit: int
     max_units: int  # NO_LIMIT without the annotation
     scale_down_hysteresis_units: float
@@ -60,7 +61,7 @@ def read_deployments(
 
     deployments: Dict[str, UnitDeployment] = {}
     refused: Dict[str, str] = {}
-    names_by_capabilities: Dict[Tuple[str, ...], str] = {}
+    names_by_capabilities: Dict[FrozenCapabilities, str] = {}
     for item in sorted(items, key=lambda item: item["metadata"]["name"]):
         annotations = item["metadata"].get("annotations") or {}
         if annotations.get(annotation_key) != annotation_value:
@@ -73,13 +74,12 @@ def read_deployments(
             refused[name] = str(error)
             continue
 
-        # Each request goes to the first Deployment with its capability names, so a second one would never scale.
-        capabilities_key = tuple(sorted(deployment.capabilities))
-        if capabilities_key in names_by_capabilities:
-            refused[name] = f"it has the capability names of Deployment {names_by_capabilities[capabilities_key]!r}"
+        # Each request goes to the first Deployment with its capabilities, so a second one would never scale.
+        if deployment.capabilities in names_by_capabilities:
+            refused[name] = f"it has the capabilities of Deployment {names_by_capabilities[deployment.capabilities]!r}"
             continue
 
-        names_by_capabilities[capabilities_key] = name
+        names_by_capabilities[deployment.capabilities] = name
         deployments[name] = deployment
 
     return deployments, refused
@@ -124,7 +124,7 @@ def _parse_deployment(
     if not 0 <= scale_down_hysteresis_units < 1:
         raise ValueError(f"{config.scale_down_hysteresis_annotation} must be at least 0 and below 1")
 
-    capabilities = WorkerCapabilities.from_string(annotations.get(config.capabilities_annotation, "")).capabilities
+    capabilities = CapabilitiesConfig.from_string(annotations.get(config.capabilities_annotation, "")).capabilities
 
     pod_template = item["spec"]["template"]
     containers: List[Dict[str, Any]] = pod_template["spec"]["containers"]

@@ -13,7 +13,7 @@ How It Works
 * Each Deployment's annotations give the capabilities of its workers and the number of workers in each pod.
 * The scheduler asks for workers by capabilities, and each request goes to one Deployment that serves it: the one with the fewest capabilities, then the first by name.
   So tasks without capabilities go to the Deployment with the fewest capabilities, such as one with none.
-  A Deployment serves a request when it offers every requested capability name: values are not compared, as in task allocation.
+  A Deployment serves a request when it offers every capability that the request asks for.
 * One unit is one pod:
 
   * ``unit_kind = "replica"`` (the default): the worker manager sets the replica count of the Deployment.
@@ -45,7 +45,7 @@ Each Deployment that runs units needs:
 * The annotation of ``deployment_annotation``, such as ``scaler/worker-manager: prod``.
 * ``scaler/workers-per-unit``: the number of workers in each pod, at least 1.
 * ``scaler/capabilities`` (optional): the capabilities of the workers, in the format of ``--per-worker-capabilities``.
-  A second Deployment with the same capability names is refused.
+  A second Deployment with the same capabilities is refused.
 * ``scaler/max-units`` (optional): the most pods of the Deployment that serve at once, at least 0, such as a cap on the pods of an expensive image.
   The demand above it waits: it does not go to another Deployment.
   Pods that drain their tasks after a scale-down, and the extra pods of a rolling update, may run beyond it.
@@ -84,7 +84,7 @@ The container of the pod:
      namespace: scaler
      annotations:
        scaler/worker-manager: prod
-       scaler/capabilities: linux,cpu=4
+       scaler/capabilities: linux,cpu
        scaler/workers-per-unit: "4"
    spec:
      replicas: 0
@@ -108,7 +108,7 @@ The container of the pod:
                - --worker-manager-id=prod
                - --parent-address=tcp://$(SCALER_WORKER_MANAGER_SERVICE_HOST):8519
                - --unit-id=$(POD_NAME)
-               - --per-worker-capabilities=linux,cpu=4
+               - --per-worker-capabilities=linux,cpu
                - --max-task-concurrency=4
                - --ready-file=/tmp/scaler-ready
                - --drain-timeout-seconds=86100

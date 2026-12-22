@@ -6,7 +6,7 @@ including remote function execution, object referencing, and waiting for task co
 
 import atexit
 import concurrent.futures
-from typing import Any, Callable, Dict, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
+from typing import Any, Callable, Generic, Iterator, List, Optional, ParamSpec, Tuple, TypeVar, Union, cast
 from unittest.mock import Mock, patch
 
 import ray._private.worker
@@ -34,6 +34,7 @@ from scaler.config.defaults import (
     DEFAULT_WORKER_TIMEOUT_SECONDS,
 )
 from scaler.config.section.scheduler import PolicyConfig
+from scaler.utility.capability import Capabilities
 
 
 def _not_implemented(*args: Any, **kwargs: Any) -> None:
@@ -90,7 +91,7 @@ def scaler_init(
     n_workers: int = DEFAULT_MAX_TASK_CONCURRENCY,
     object_storage_address: Optional[str] = None,
     monitor_address: Optional[str] = None,
-    per_worker_capabilities: Optional[Dict[str, int]] = None,
+    per_worker_capabilities: Optional[Capabilities] = None,
     worker_io_threads: int = DEFAULT_IO_THREADS,
     scheduler_io_threads: int = DEFAULT_IO_THREADS,
     heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,

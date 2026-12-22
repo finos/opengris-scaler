@@ -22,7 +22,7 @@ class NativeWorkerProvisioner(UnitProvisioner):
         self._children_address = children_address
         self._advertised_scheduler_address = config.worker_manager_config.effective_advertised_scheduler_address
         self._object_storage_address = config.worker_manager_config.object_storage_address
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._io_threads = config.worker_config.io_threads
         self._task_queue_size = config.worker_config.per_worker_task_queue_size
@@ -106,7 +106,7 @@ class NativeWorkerManager:
             heartbeat_interval_seconds=self._config.worker_config.heartbeat_interval_seconds,
             create_unit_controller=lambda children_address: ProvisionerUnitController(
                 NativeWorkerProvisioner(self._config, children_address),
-                self._config.worker_config.per_worker_capabilities.capabilities,
+                self._config.worker_config.per_worker_capabilities,
                 self._config.worker_manager_config,
             ),
             children_address=local_children_address(self._config.worker_manager_config),

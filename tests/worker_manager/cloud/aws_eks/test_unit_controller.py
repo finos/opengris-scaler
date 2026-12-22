@@ -1,12 +1,11 @@
 import asyncio
 import time
 import unittest
-from typing import Dict, Optional
+from typing import Optional
 
 from typing_extensions import override
 
 from scaler.config.constants import (
-    NAME_ONLY_CAPABILITY_VALUE,
     NO_LIMIT,
     WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
     WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS,
@@ -14,7 +13,7 @@ from scaler.config.constants import (
 )
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.protocol.capnp import WorkerManagerCommand
-from scaler.protocol.helpers import dict_to_capabilities
+from scaler.utility.capability import Capabilities, capabilities_to_list
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.cloud.aws_eks.deployments import read_deployments
 from scaler.worker_manager.cloud.aws_eks.unit_controller import EKSUnitController, UnitState
@@ -49,9 +48,9 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
         self.controller.on_unit_hello(unit_id)
         self.controller.on_unit_heartbeat(unit_id, WORKERS_PER_UNIT, assigned_tasks)
 
-    def _command(self, task_concurrency: int, capabilities: Optional[Dict[str, int]] = None) -> None:
+    def _command(self, task_concurrency: int, capabilities: Capabilities = frozenset()) -> None:
         request = WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-            taskConcurrency=task_concurrency, capabilities=dict_to_capabilities(capabilities or {})
+            taskConcurrency=task_concurrency, capabilities=capabilities_to_list(capabilities)
         )
         self.controller.on_command([request])
 
@@ -139,40 +138,40 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_request_goes_to_the_deployment_with_the_fewest_capabilities_that_serves_it(self) -> None:
         self.api.add_deployment("cpu", replicas=0)
-        self.api.add_deployment("gpu", replicas=0, capabilities="gpu=2")
+        self.api.add_deployment("gpu", replicas=0, capabilities="gpu")
         self._start()
 
         self._command(WORKERS_PER_UNIT)
         self.assertEqual(self.controller._targets, {"cpu": 1, "gpu": 0})
 
-        self._command(2 * WORKERS_PER_UNIT, {"gpu": 1})
+        self._command(2 * WORKERS_PER_UNIT, {"gpu"})
         self.assertEqual(self.controller._targets, {"cpu": 0, "gpu": 2})
 
-        self._command(WORKERS_PER_UNIT, {"fpga": -1})
+        self._command(WORKERS_PER_UNIT, {"fpga"})
         self.assertEqual(self.controller._targets, {"cpu": 0, "gpu": 0}, "no Deployment serves an fpga task")
 
-    async def test_a_tie_goes_to_the_first_deployment_by_name_whatever_the_values(self) -> None:
-        self.api.add_deployment("gpu-fpga", replicas=0, capabilities="gpu=1,fpga=1")
-        self.api.add_deployment("gpu-memory", replicas=0, capabilities="gpu=8,memory=64")
+    async def test_a_tie_goes_to_the_first_deployment_by_name(self) -> None:
+        self.api.add_deployment("gpu-fpga", replicas=0, capabilities="gpu,fpga")
+        self.api.add_deployment("gpu-memory", replicas=0, capabilities="gpu,memory")
         self._start()
 
-        self._command(WORKERS_PER_UNIT, {"gpu": 8})
+        self._command(WORKERS_PER_UNIT, {"gpu"})
         self.assertEqual(self.controller._targets, {"gpu-fpga": 1, "gpu-memory": 0})
 
     async def test_max_task_concurrency_is_shared_a_unit_at_a_time(self) -> None:
         """A Deployment over its share keeps its units for the cooldown, and the other one grows only into the room."""
         self.api.add_deployment("a", replicas=4)
-        self.api.add_deployment("b", replicas=0, capabilities="gpu=1")
+        self.api.add_deployment("b", replicas=0, capabilities="gpu")
         self._start(make_config(max_task_concurrency=4 * WORKERS_PER_UNIT, scale_down_cooldown_seconds=60))
 
         def command() -> None:
             self.controller.on_command(
                 [
                     WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                        taskConcurrency=4 * WORKERS_PER_UNIT, capabilities=dict_to_capabilities({})
+                        taskConcurrency=4 * WORKERS_PER_UNIT, capabilities=[]
                     ),
                     WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                        taskConcurrency=4 * WORKERS_PER_UNIT, capabilities=dict_to_capabilities({"gpu": 1})
+                        taskConcurrency=4 * WORKERS_PER_UNIT, capabilities=["gpu"]
                     ),
                 ]
             )
@@ -187,7 +186,7 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
     async def test_max_units_caps_a_deployment_whose_extra_demand_waits(self) -> None:
         """The demand over the cap stays with its Deployment, and does not go to one that offers more."""
         self.api.add_deployment("cpu", replicas=0, max_units="2")
-        self.api.add_deployment("big", replicas=0, capabilities="memory=64")
+        self.api.add_deployment("big", replicas=0, capabilities="memory")
         self._start()
         self._command(5 * WORKERS_PER_UNIT)
         await self._sync()
@@ -204,14 +203,14 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_status_reports_the_caps_once_every_deployment_has_one(self) -> None:
         self.api.add_deployment("cpu", replicas=0, max_units="2")
-        self.api.add_deployment("gpu", replicas=0, capabilities="gpu=1", max_units="3")
+        self.api.add_deployment("gpu", replicas=0, capabilities="gpu", max_units="3")
         self._start()
         self.assertEqual(self.controller.get_status().max_task_concurrency, 5 * WORKERS_PER_UNIT)
 
         self._start(make_config(max_task_concurrency=4))
         self.assertEqual(self.controller.get_status().max_task_concurrency, 4)
 
-        self.api.add_deployment("any", replicas=0, capabilities="memory=1")
+        self.api.add_deployment("any", replicas=0, capabilities="memory")
         self._start()
         self.assertEqual(self.controller.get_status().max_task_concurrency, NO_LIMIT)
 
@@ -340,16 +339,14 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_failing_write_holds_up_no_other(self) -> None:
         self.api.add_deployment("a", replicas=0)
-        self.api.add_deployment("b", replicas=0, capabilities="gpu=1")
+        self.api.add_deployment("b", replicas=0, capabilities="gpu")
         self._start()
         self.api.failing_paths.add("/apis/apps/v1/namespaces/default/deployments/a/scale")
         self.controller.on_command(
             [
+                WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=WORKERS_PER_UNIT, capabilities=[]),
                 WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                    taskConcurrency=WORKERS_PER_UNIT, capabilities=dict_to_capabilities({})
-                ),
-                WorkerManagerCommand.DesiredTaskConcurrencyRequest(
-                    taskConcurrency=WORKERS_PER_UNIT, capabilities=dict_to_capabilities({"gpu": 1})
+                    taskConcurrency=WORKERS_PER_UNIT, capabilities=["gpu"]
                 ),
             ]
         )
@@ -448,7 +445,7 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
         """A Deployment added while no request could reach it is found by a command, not only by a write."""
         self.api.add_deployment("cpu", replicas=0)
         self._start()
-        self.api.add_deployment("gpu", replicas=0, capabilities="gpu=1")
+        self.api.add_deployment("gpu", replicas=0, capabilities="gpu")
         self._command(0)
         await self._sync()
         self.assertNotIn("gpu", self.controller.get_status().capabilities)
@@ -456,16 +453,16 @@ class TestEKSUnitController(unittest.IsolatedAsyncioTestCase):
         self._age_last_read()
         self._command(0)
         await self._sync()
-        self.assertEqual(self.controller.get_status().capabilities, {"gpu": NAME_ONLY_CAPABILITY_VALUE})
+        self.assertEqual(self.controller.get_status().capabilities, {"gpu"})
 
-    async def test_the_status_reports_every_capability_by_name_and_the_limit(self) -> None:
-        self.api.add_deployment("small", replicas=1, capabilities="gpu=2")
-        self.api.add_deployment("large", replicas=0, capabilities="gpu=4,memory=64")
+    async def test_the_status_reports_every_capability_and_the_limit(self) -> None:
+        self.api.add_deployment("small", replicas=1, capabilities="gpu")
+        self.api.add_deployment("large", replicas=0, capabilities="gpu,memory")
         self._start()
         self._heartbeat(replica_pod("small", "aaaaa"), assigned_tasks=1)
 
         status = self.controller.get_status()
-        self.assertEqual(status.capabilities, {"gpu": NAME_ONLY_CAPABILITY_VALUE, "memory": NAME_ONLY_CAPABILITY_VALUE})
+        self.assertEqual(status.capabilities, {"gpu", "memory"})
         self.assertEqual(status.max_task_concurrency, NO_LIMIT)
         self.assertEqual(status.assigned_tasks, 1)
         self.assertEqual((status.units.pending, status.units.active, status.units.draining), (0, 1, 0))

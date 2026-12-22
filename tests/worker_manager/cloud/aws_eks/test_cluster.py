@@ -223,7 +223,7 @@ def _make_task() -> Callable[[str, float, str, int], str]:
 
 def _submit(client: Client, tag: str, capability: str, seconds: float, recorder_port: int) -> Future[str]:
     arguments = (tag, seconds, HOST_FROM_PODS, recorder_port)
-    return client.submit_verbose(_make_task(), arguments, {}, capabilities={capability: -1})
+    return client.submit_verbose(_make_task(), arguments, {}, capabilities={capability})
 
 
 def _run_tasks(

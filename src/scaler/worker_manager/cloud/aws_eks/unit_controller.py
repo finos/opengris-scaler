@@ -10,7 +10,6 @@ from typing import Dict, List, Optional, Set, assert_never
 from typing_extensions import override
 
 from scaler.config.constants import (
-    NAME_ONLY_CAPABILITY_VALUE,
     NO_LIMIT,
     WORKER_MANAGER_EKS_LOST_POD_GRACE_SECONDS,
     WORKER_MANAGER_EKS_READ_MAX_AGE_SECONDS,
@@ -20,6 +19,7 @@ from scaler.config.constants import (
 )
 from scaler.config.section.aws_eks_worker_manager import EKSUnitKind, EKSWorkerManagerConfig
 from scaler.protocol.capnp import UnitCounts, WorkerManagerCommand
+from scaler.utility.capability import FrozenCapabilities, capabilities_to_list
 from scaler.utility.cooldown import Cooldown
 from scaler.worker_manager.cloud.aws_eks.deployments import (
     UnitDeployment,
@@ -276,7 +276,7 @@ class EKSUnitController(UnitController):
         """
         task_concurrencies = dict.fromkeys(self._deployments, 0)
         for request in requests:
-            requested = {capability.name: capability.value for capability in request.capabilities}
+            requested = set(request.capabilities)
             candidates = [d for d in self._deployments.values() if serves(d.capabilities, requested)]
             if not candidates:
                 continue
@@ -477,7 +477,7 @@ class EKSUnitController(UnitController):
             deployment = deployments[name]
             logger.info(
                 f"Deployment {name!r}: {deployment.workers_per_unit} worker(s) per unit, capabilities "
-                f"{deployment.capabilities}, {deployment.replicas} replica(s)"
+                f"{capabilities_to_list(deployment.capabilities)}, {deployment.replicas} replica(s)"
             )
 
         self._deployments = deployments
@@ -575,10 +575,9 @@ class EKSUnitController(UnitController):
             return
         self._shut_down.set()
 
-    def _get_capabilities(self) -> Dict[str, int]:
-        """Every capability that a Deployment offers, by name only: the scheduler and the router compare names only."""
-        names = {name for deployment in self._deployments.values() for name in deployment.capabilities}
-        return dict.fromkeys(sorted(names), NAME_ONLY_CAPABILITY_VALUE)
+    def _get_capabilities(self) -> FrozenCapabilities:
+        """Every capability that a Deployment offers."""
+        return frozenset(name for deployment in self._deployments.values() for name in deployment.capabilities)
 
     def _count_busy_leaving(self, deployment_name: str) -> int:
         """The leaving units that still run tasks, each of which holds its pod. A silent one has likely lost it."""

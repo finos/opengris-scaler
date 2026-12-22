@@ -8,6 +8,7 @@ from typing_extensions import override
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT, WORKER_MANAGER_UNIT_STABLE_SECONDS
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager import unit_controller
@@ -105,7 +106,7 @@ class TestProvisionerUnitController(unittest.IsolatedAsyncioTestCase):
             drain_timeout_seconds=drain_timeout_seconds,
         )
         return ProvisionerUnitController(
-            provisioner, {}, worker_manager_config, restart_backoff_seconds=RESTART_BACKOFF_SECONDS
+            provisioner, CapabilitiesConfig(), worker_manager_config, restart_backoff_seconds=RESTART_BACKOFF_SECONDS
         )
 
     async def __tick(self, controller: ProvisionerUnitController) -> None:
