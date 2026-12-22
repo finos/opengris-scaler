@@ -19,11 +19,14 @@ except ModuleNotFoundError as exc:
 from scaler.config.section.orb_aws_ec2_worker_manager import ORBAWSEC2WorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.utility.event_loop import register_event_loop, run_task_forever
+from scaler.utility.otel import worker_manager_service
 from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
+    check_unit_requirements_support_otel,
     child_link_arguments,
     load_requirements_content,
+    unit_environment,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -180,6 +183,7 @@ class ORBAWSEC2WorkerManager:
             assert requirements_txt is not None
             requirements_content = load_requirements_content(requirements_txt)
             self._validate_requirements(requirements_content)
+            check_unit_requirements_support_otel(requirements_content, config.worker_manager_config)
 
     def _build_app_config(self) -> Dict[str, Any]:
         region = self._config.aws_region
@@ -268,6 +272,7 @@ class ORBAWSEC2WorkerManager:
             create_unit_controller=create_unit_controller,
             children_address=children_address,
             io_threads=self._config.worker_config.io_threads,
+            otel_relay=self._config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:
@@ -299,7 +304,12 @@ class ORBAWSEC2WorkerManager:
         async with orb(app_config=app_config) as sdk:
             # bootstrap_process is called after the ORB context is entered because ORB reconfigures
             # the root logger during __aenter__, which would otherwise suppress scaler log output.
-            bootstrap_process(self._logging_paths, self._logging_config_file, self._logging_level)
+            bootstrap_process(
+                self._logging_paths,
+                self._logging_config_file,
+                self._logging_level,
+                otel_service=worker_manager_service(self._config.worker_manager_config, None),
+            )
             await self._setup(sdk)
             assert self._runner is not None
             try:
@@ -402,6 +412,7 @@ cat > /tmp/requirements.txt << 'REQUIREMENTS_EOF'
 REQUIREMENTS_EOF
 PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \\
 CMAKE_ARGS='{cmake_args}' \\
+SCALER_BUILD_OBJECT_STORAGE_SERVER=OFF \\
   uv pip install -r /tmp/requirements.txt
 ln -sf /opt/opengris-scaler/bin/scaler_* /usr/local/bin/
 set +e
@@ -423,7 +434,11 @@ set +e
 
 """
 
-        backend_prefix = f"SCALER_NETWORK_BACKEND={self._config.network_backend.name} "
+        environment = {
+            "SCALER_NETWORK_BACKEND": self._config.network_backend.name,
+            **unit_environment(self._config.worker_manager_config),
+        }
+        backend_prefix = "".join(f"{name}={shlex.quote(value)} " for name, value in environment.items())
         wm_id = shlex.quote(str(worker_manager_config.worker_manager_id))
         link_arguments = child_link_arguments(
             children_address,
@@ -447,6 +462,9 @@ set +e
 
         if worker_config.hard_processor_suspend:
             script += " \\\n    --hard-processor-suspend"
+
+        if not worker_manager_config.otel_relay:
+            script += " \\\n    --otel-relay false"
 
         if worker_manager_config.object_storage_address:
             script += f" \\\n    --object-storage-address {worker_manager_config.object_storage_address!r}"
