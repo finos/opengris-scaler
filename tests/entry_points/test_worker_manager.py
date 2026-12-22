@@ -1552,6 +1552,7 @@ class TestEKSWorkerManagerConfig(unittest.TestCase):
             "a worker option of the pods": ["--per-worker-task-queue-size", "4"],
             "the scheduler address of the pods' workers": ["--advertised-scheduler-address", "tcp://scheduler:6378"],
             "the drain timeout of the pods": ["--drain-timeout-seconds", "60"],
+            "the telemetry endpoint of the pods": ["--otel-advertised-endpoint", "http://collector:4318"],
         }
         for case, options in invalid_options.items():
             with self.subTest(case), self.assertRaises(ValueError):

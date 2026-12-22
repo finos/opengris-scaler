@@ -161,4 +161,6 @@ class EKSWorkerManagerConfig(ConfigClass):
             options.append("object_storage_address")
         if worker_manager_config.drain_timeout_seconds != defaults.DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS:
             options.append("drain_timeout_seconds")
+        if worker_manager_config.otel_advertised_endpoint is not None:
+            options.append("otel_advertised_endpoint")
         return options

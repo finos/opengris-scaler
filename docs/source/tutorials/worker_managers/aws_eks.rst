@@ -126,7 +126,7 @@ The container of the pod:
                requests:
                  cpu: "4"
 
-The worker options, ``--advertised-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds`` belong to this start command.
+The worker options, ``--advertised-scheduler-address``, ``--object-storage-address``, ``--drain-timeout-seconds`` and ``--otel-advertised-endpoint`` belong to this start command.
 The EKS worker manager refuses them, except ``--heartbeat-interval-seconds``, ``--io-threads`` and ``--event-loop``, which it uses itself.
 
 The Worker Manager
