@@ -11,9 +11,9 @@ from scaler.config.types.address import AddressConfig
 from scaler.io.mixins import AsyncBinder, AsyncObjectStorageConnector, AsyncPublisher, ObjectStorageTotals
 from scaler.protocol.capnp import ObjectMetadata
 from scaler.scheduler.controllers import object_controller
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import ClientController, WorkerController
-from scaler.scheduler.controllers.object_controller import VanillaObjectController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import ClientControllerMixin, WorkerControllerMixin
+from scaler.scheduler.controllers.object_controller import ObjectController
 from scaler.utility.identifiers import ClientID, ObjectID
 
 # asyncio.wait_for on Python 3.11 drops a cancel landing 0 to 2 loop iterations after the answer
@@ -22,8 +22,8 @@ LOOP_ITERATIONS_AFTER_THE_ANSWER = 5
 SHORT_TIMEOUT_SECONDS = 0.01
 
 
-def make_config_controller() -> VanillaConfigController:
-    return VanillaConfigController(
+def make_config_controller() -> ConfigController:
+    return ConfigController(
         SchedulerConfig(
             bind_address=AddressConfig.from_string("tcp://127.0.0.1:6378"),
             object_storage_address=AddressConfig.from_string("tcp://127.0.0.1:6379"),
@@ -31,8 +31,8 @@ def make_config_controller() -> VanillaConfigController:
     )
 
 
-def make_object_controller(sizes: List[Tuple[bytes, ObjectID, int]]) -> VanillaObjectController:
-    controller = VanillaObjectController(config_controller=make_config_controller())
+def make_object_controller(sizes: List[Tuple[bytes, ObjectID, int]]) -> ObjectController:
+    controller = ObjectController(config_controller=make_config_controller())
     client_id = ClientID.generate_client_id()
     for name, object_id, size in sizes:
         controller.on_add_object(client_id, object_id, ObjectMetadata.ObjectContentType.object, name, size)
@@ -57,7 +57,7 @@ class TestLargestObjects(unittest.TestCase):
     def test_an_object_the_client_released_is_no_longer_reported(self) -> None:
         client_id = ClientID.generate_client_id()
         ids = [ObjectID.generate_object_id(client_id) for _ in range(2)]
-        controller = VanillaObjectController(config_controller=make_config_controller())
+        controller = ObjectController(config_controller=make_config_controller())
         controller.on_add_object(client_id, ids[0], ObjectMetadata.ObjectContentType.object, b"kept", 10)
         controller.on_add_object(client_id, ids[1], ObjectMetadata.ObjectContentType.object, b"released", 4_000)
 
@@ -69,7 +69,7 @@ class TestLargestObjects(unittest.TestCase):
     def test_an_object_whose_client_reports_no_size_still_appears(self) -> None:
         client_id = ClientID.generate_client_id()
         object_id = ObjectID.generate_object_id(client_id)
-        controller = VanillaObjectController(config_controller=make_config_controller())
+        controller = ObjectController(config_controller=make_config_controller())
         controller.on_add_object(client_id, object_id, ObjectMetadata.ObjectContentType.object, b"unsized", 0)
 
         largest = controller.get_largest_objects(10)
@@ -102,16 +102,16 @@ class StorageServerStub:
         return await self.answer
 
 
-def make_storage_controller(storage: StorageServerStub) -> VanillaObjectController:
+def make_storage_controller(storage: StorageServerStub) -> ObjectController:
     connector = create_autospec(AsyncObjectStorageConnector, instance=True)
     connector.info_get_total.side_effect = storage.info_get_total
-    controller = VanillaObjectController(config_controller=make_config_controller())
+    controller = ObjectController(config_controller=make_config_controller())
     controller.register(
         binder=create_autospec(AsyncBinder, instance=True),
         binder_monitor=create_autospec(AsyncPublisher, instance=True),
         connector_storage=connector,
-        client_manager=create_autospec(ClientController, instance=True),
-        worker_manager=create_autospec(WorkerController, instance=True),
+        client_manager=create_autospec(ClientControllerMixin, instance=True),
+        worker_manager=create_autospec(WorkerControllerMixin, instance=True),
     )
     return controller
 

@@ -1,4 +1,4 @@
-"""Drives ``VanillaTaskController`` with stubbed collaborators.
+"""Drives ``TaskController`` with stubbed collaborators.
 
 The controller is the whole task state machine: legality and destination both live in the action that handles an
 event. There is no table to read, so the tests derive the graph by driving every (state, event) pair through the real
@@ -21,14 +21,14 @@ from scaler.protocol.capnp import (
     TaskResultType,
     TaskState,
 )
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
+from scaler.scheduler.controllers.config_controller import ConfigController
 from scaler.scheduler.controllers.mixins import (
-    ClientController,
-    GraphTaskController,
-    ObjectController,
-    WorkerController,
+    ClientControllerMixin,
+    GraphTaskControllerMixin,
+    ObjectControllerMixin,
+    WorkerControllerMixin,
 )
-from scaler.scheduler.controllers.task_controller import VanillaTaskController
+from scaler.scheduler.controllers.task_controller import TaskController
 from scaler.scheduler.task.task_event import (
     BalanceCancelRequested,
     CancelConfirmCanceled,
@@ -187,16 +187,16 @@ SCENARIOS: Tuple[Scenario, ...] = (
 
 
 class TaskControllerHarness:
-    """A ``VanillaTaskController`` whose collaborators are recording stubs."""
+    """A ``TaskController`` whose collaborators are recording stubs."""
 
     def __init__(self) -> None:
         self.binder = create_autospec(AsyncBinder, instance=True)
         self.binder_monitor = create_autospec(AsyncPublisher, instance=True)
         self.connector_storage = create_autospec(AsyncObjectStorageConnector, instance=True)
-        self.client_controller = create_autospec(ClientController, instance=True)
-        self.object_controller = create_autospec(ObjectController, instance=True)
-        self.worker_controller = create_autospec(WorkerController, instance=True)
-        self.graph_controller = create_autospec(GraphTaskController, instance=True)
+        self.client_controller = create_autospec(ClientControllerMixin, instance=True)
+        self.object_controller = create_autospec(ObjectControllerMixin, instance=True)
+        self.worker_controller = create_autospec(WorkerControllerMixin, instance=True)
+        self.graph_controller = create_autospec(GraphTaskControllerMixin, instance=True)
 
         self.client_controller.on_task_finish.return_value = CLIENT_ID
         self.client_controller.get_client_id.return_value = CLIENT_ID
@@ -207,7 +207,7 @@ class TaskControllerHarness:
         self.worker_controller.on_task_cancel.return_value = WORKER_ID
         self.worker_controller.get_worker_by_task_id.return_value = WORKER_ID
 
-        self.controller = VanillaTaskController(create_autospec(VanillaConfigController, instance=True))
+        self.controller = TaskController(create_autospec(ConfigController, instance=True))
         self.controller.register(
             binder=self.binder,
             binder_monitor=self.binder_monitor,
@@ -267,7 +267,7 @@ class TaskControllerHarness:
         ]
 
     async def route(self, event: TaskEvent) -> None:
-        await self.controller._VanillaTaskController__route(event)  # type: ignore[attr-defined]
+        await self.controller._TaskController__route(event)  # type: ignore[attr-defined]
 
     async def enter_state(self, state: TaskState) -> TaskStateMachine:
         """Drive a fresh task into ``state`` through the real message handlers."""

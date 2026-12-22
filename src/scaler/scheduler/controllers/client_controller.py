@@ -13,8 +13,8 @@ from scaler.protocol.capnp import (
     ObjectStorageAddress,
     TaskCancel,
 )
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import ClientController, ObjectController, TaskController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import ClientControllerMixin, ObjectControllerMixin, TaskControllerMixin
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.utility.identifiers import ClientID, TaskID
 from scaler.utility.mixins import Looper, Reporter
@@ -32,16 +32,16 @@ class _ConnectedClient:
     heartbeat: ClientHeartbeat
 
 
-class VanillaClientController(ClientController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController) -> None:
+class ClientController(ClientControllerMixin, Looper, Reporter):
+    def __init__(self, config_controller: ConfigController) -> None:
         self._config_controller = config_controller
 
         self._client_to_task_ids: OneToManyDict[ClientID, TaskID] = OneToManyDict()
 
         self._binder: AsyncBinder
         self._binder_monitor: AsyncPublisher
-        self._object_controller: ObjectController
-        self._task_controller: TaskController
+        self._object_controller: ObjectControllerMixin
+        self._task_controller: TaskControllerMixin
         self._worker_manager_controller: WorkerManagerController
 
         self._connected_clients: Dict[ClientID, _ConnectedClient] = dict()
@@ -50,8 +50,8 @@ class VanillaClientController(ClientController, Looper, Reporter):
         self,
         binder: AsyncBinder,
         binder_monitor: AsyncPublisher,
-        object_controller: ObjectController,
-        task_controller: TaskController,
+        object_controller: ObjectControllerMixin,
+        task_controller: TaskControllerMixin,
         worker_manager_controller: WorkerManagerController,
     ) -> None:
         self._binder = binder

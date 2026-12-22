@@ -20,7 +20,7 @@ from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, Wor
 from scaler.utility.mixins import Reporter
 
 
-class ConfigController(metaclass=abc.ABCMeta):
+class ConfigControllerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def get_config(self, path: str) -> Any:
         raise NotImplementedError()
@@ -41,7 +41,7 @@ class ObjectDetail:
     creator: ClientID
 
 
-class ObjectController(Reporter):
+class ObjectControllerMixin(Reporter):
     @abc.abstractmethod
     async def on_object_instruction(self, source: bytes, instruction: ObjectInstruction) -> None:
         raise NotImplementedError()
@@ -86,7 +86,7 @@ class ObjectController(Reporter):
         raise NotImplementedError()
 
 
-class ClientController(Reporter):
+class ClientControllerMixin(Reporter):
     @abc.abstractmethod
     def get_client_task_ids(self, client_id: ClientID) -> Set[TaskID]:
         raise NotImplementedError()
@@ -130,7 +130,7 @@ class ClientController(Reporter):
         raise NotImplementedError()
 
 
-class GraphTaskController(Reporter):
+class GraphTaskControllerMixin(Reporter):
     @abc.abstractmethod
     async def on_graph_task(self, client_id: ClientID, graph_task: GraphTask) -> None:
         raise NotImplementedError()
@@ -152,7 +152,7 @@ class GraphTaskController(Reporter):
         raise NotImplementedError()
 
 
-class TaskController(Reporter):
+class TaskControllerMixin(Reporter):
     @abc.abstractmethod
     async def on_task_new(self, task: Task) -> None:
         raise NotImplementedError()
@@ -186,7 +186,7 @@ class TaskController(Reporter):
         raise NotImplementedError()
 
 
-class WorkerController(Reporter):
+class WorkerControllerMixin(Reporter):
     @abc.abstractmethod
     def acquire_worker(self, task: Task) -> WorkerID:
         """this acquires worker should be atomic, means it cannot be async decorated, otherwise it will create gap that
@@ -232,7 +232,7 @@ class WorkerController(Reporter):
         raise NotImplementedError()
 
 
-class InformationController(metaclass=abc.ABCMeta):
+class InformationControllerMixin(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     async def on_request(self, request: InformationRequest) -> None:
         raise NotImplementedError()

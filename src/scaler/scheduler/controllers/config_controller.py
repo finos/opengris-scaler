@@ -2,12 +2,12 @@ import logging
 from typing import Any, Dict
 
 from scaler.config.section.scheduler import SchedulerConfig
-from scaler.scheduler.controllers.mixins import ConfigController
+from scaler.scheduler.controllers.mixins import ConfigControllerMixin
 
 logger = logging.getLogger(__name__)
 
 
-class VanillaConfigController(ConfigController):
+class ConfigController(ConfigControllerMixin):
     def __init__(self, config: SchedulerConfig) -> None:
         self._config: Dict[str, Any] = {}
 

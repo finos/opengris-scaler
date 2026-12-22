@@ -18,7 +18,7 @@ class TaskStateMachine:
 
     The machine holds no transition table. Legality lives in the action that handles an event: an action answers every
     source state and returns the state that the task lands in, or ``None`` when the event is not permitted. See
-    ``VanillaTaskController.__route``.
+    ``TaskController.__route``.
     """
 
     def __init__(self, debug: bool) -> None:

@@ -3,8 +3,8 @@ from typing import Dict, List
 
 from scaler.io.mixins import AsyncBinder, AsyncPublisher
 from scaler.protocol.capnp import StateBalanceAdvice
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import TaskController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import TaskControllerMixin
 from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
 from scaler.utility.identifiers import TaskID, WorkerID
 from scaler.utility.mixins import Looper
@@ -12,8 +12,8 @@ from scaler.utility.mixins import Looper
 logger = logging.getLogger(__name__)
 
 
-class VanillaBalanceController(Looper):
-    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
+class BalanceController(Looper):
+    def __init__(self, config_controller: ConfigController, allocation_policy: TaskAllocatePolicy) -> None:
         self._config_controller = config_controller
 
         self._allocation_policy = allocation_policy
@@ -24,9 +24,11 @@ class VanillaBalanceController(Looper):
         self._binder: AsyncBinder
         self._binder_monitor: AsyncPublisher
 
-        self._task_controller: TaskController
+        self._task_controller: TaskControllerMixin
 
-    def register(self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskController) -> None:
+    def register(
+        self, binder: AsyncBinder, binder_monitor: AsyncPublisher, task_controller: TaskControllerMixin
+    ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
 

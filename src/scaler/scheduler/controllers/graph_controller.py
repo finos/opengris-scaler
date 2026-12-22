@@ -17,8 +17,13 @@ from scaler.protocol.capnp import (
     TaskResult,
     TaskResultType,
 )
-from scaler.scheduler.controllers.config_controller import VanillaConfigController
-from scaler.scheduler.controllers.mixins import ClientController, GraphTaskController, ObjectController, TaskController
+from scaler.scheduler.controllers.config_controller import ConfigController
+from scaler.scheduler.controllers.mixins import (
+    ClientControllerMixin,
+    GraphTaskControllerMixin,
+    ObjectControllerMixin,
+    TaskControllerMixin,
+)
 from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.many_to_many_dict import ManyToManyDict
@@ -59,7 +64,7 @@ class _Graph:
     running_task_ids: Set[TaskID] = dataclasses.field(default_factory=set)
 
 
-class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
+class GraphTaskController(GraphTaskControllerMixin, Looper, Reporter):
     """
     Graph Task Manager is on top of normal task manager and will maintain a fake graph task once received graph task,
     In the end, will echo back to client for the graph task
@@ -82,16 +87,16 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
     }
     """
 
-    def __init__(self, config_controller: VanillaConfigController) -> None:
+    def __init__(self, config_controller: ConfigController) -> None:
         self._config_controller = config_controller
 
         self._binder: AsyncBinder
         self._binder_monitor: AsyncPublisher
         self._connector_storage: AsyncObjectStorageConnector
 
-        self._client_controller: ClientController
-        self._task_controller: TaskController
-        self._object_controller: ObjectController
+        self._client_controller: ClientControllerMixin
+        self._task_controller: TaskControllerMixin
+        self._object_controller: ObjectControllerMixin
 
         self._unassigned: Queue[Tuple[ClientID, GraphTask]] = Queue()
 
@@ -103,9 +108,9 @@ class VanillaGraphTaskController(GraphTaskController, Looper, Reporter):
         binder: AsyncBinder,
         binder_monitor: AsyncPublisher,
         connector_storage: AsyncObjectStorageConnector,
-        client_controller: ClientController,
-        task_controller: TaskController,
-        object_controller: ObjectController,
+        client_controller: ClientControllerMixin,
+        task_controller: TaskControllerMixin,
+        object_controller: ObjectControllerMixin,
     ) -> None:
         self._binder = binder
         self._binder_monitor = binder_monitor
