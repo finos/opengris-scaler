@@ -25,7 +25,7 @@ class SymphonyWorkerProvisioner(UnitProvisioner):
         self._object_storage_address = config.worker_manager_config.object_storage_address
         self._service_name = config.service_name
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
-        self._capabilities = config.worker_config.per_worker_capabilities.capabilities
+        self._capabilities = config.worker_config.per_worker_capabilities
         self._io_threads = config.worker_config.io_threads
         self._task_queue_size = config.worker_config.per_worker_task_queue_size
         self._heartbeat_interval_seconds = config.worker_config.heartbeat_interval_seconds
@@ -83,7 +83,7 @@ class SymphonyWorkerManager:
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
             create_unit_controller=lambda children_address: ProvisionerUnitController(
                 SymphonyWorkerProvisioner(config, children_address),
-                config.worker_config.per_worker_capabilities.capabilities,
+                config.worker_config.per_worker_capabilities,
                 config.worker_manager_config,
             ),
             children_address=local_children_address(config.worker_manager_config),

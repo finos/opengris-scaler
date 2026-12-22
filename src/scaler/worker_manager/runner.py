@@ -33,7 +33,7 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeat,
     WorkerManagerHeartbeatEcho,
 )
-from scaler.protocol.helpers import dict_to_capabilities
+from scaler.utility.capability import capabilities_to_list
 from scaler.utility.event_loop import create_async_loop_routine, run_task_forever
 from scaler.utility.signal_handler import install_async_shutdown_handler
 from scaler.worker.agent.timeout_manager import VanillaTimeoutManager
@@ -151,7 +151,7 @@ class WorkerManagerRunner:
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
                 maxTaskConcurrency=status.max_task_concurrency,
-                capabilities=dict_to_capabilities(status.capabilities),
+                capabilities=capabilities_to_list(status.capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,
                 assignedTasks=status.assigned_tasks,

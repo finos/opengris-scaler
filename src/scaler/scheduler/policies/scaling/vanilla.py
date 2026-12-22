@@ -1,6 +1,6 @@
 import logging
 from math import ceil
-from typing import Dict, List, Mapping, Tuple
+from typing import Dict, List, Mapping
 
 from scaler.config.constants import NO_LIMIT, VANILLA_LOWER_TASK_RATIO, VANILLA_UPPER_TASK_RATIO
 from scaler.protocol.capnp import WorkerManagerCommand
@@ -31,8 +31,7 @@ class VanillaScalingPolicy(ScalingPolicy):
         forget_departed_managers(self._logged_desired_by_manager, set(cluster_state.managers))
 
         desired = self._compute_desired_worker_count(worker_manager_id, cluster_state)
-        desired_per_capset: List[Tuple[Mapping[str, int], int]] = [({}, desired)]
-        return [build_set_desired_command(desired_per_capset)]
+        return [build_set_desired_command([(frozenset(), desired)])]
 
     def _compute_desired_worker_count(self, manager_id: WorkerManagerID, cluster_state: ClusterState) -> int:
         """Compute the target worker count for this manager from the cluster state."""

@@ -23,7 +23,6 @@ from scaler.utility.process_bootstrap import bootstrap_process
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
     child_link_arguments,
-    format_capabilities,
     load_requirements_content,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
@@ -257,9 +256,7 @@ class ORBAWSEC2WorkerManager:
                 startup_timeout_seconds=self._config.cloud_children_config.unit_startup_timeout_seconds,
             )
             return ProvisionerUnitController(
-                provisioner,
-                self._config.worker_config.per_worker_capabilities.capabilities,
-                self._config.worker_manager_config,
+                provisioner, self._config.worker_config.per_worker_capabilities, self._config.worker_manager_config
             )
 
         children_address = self._config.worker_manager_config.children_address
@@ -453,11 +450,9 @@ set +e
         if worker_manager_config.object_storage_address:
             script += f" \\\n    --object-storage-address {worker_manager_config.object_storage_address!r}"
 
-        capabilities = worker_config.per_worker_capabilities.capabilities
+        capabilities = str(worker_config.per_worker_capabilities)
         if capabilities:
-            cap_str = format_capabilities(capabilities)
-            if cap_str.strip():
-                script += f" \\\n    --per-worker-capabilities {cap_str}"
+            script += f" \\\n    --per-worker-capabilities={capabilities}"
 
         script += " > /var/log/opengris-scaler.log 2>&1 &\n"
 

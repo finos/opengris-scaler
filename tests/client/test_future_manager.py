@@ -157,7 +157,7 @@ class TestClientFutureManager(unittest.IsolatedAsyncioTestCase):
                 metadata=b"",
                 funcObjectId=ObjectID.generate_object_id(client_id),
                 functionArgs=[],
-                capabilities={},
+                capabilities=[],
             ),
             is_delayed=True,
             group_task_id=group_task_id,
