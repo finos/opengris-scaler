@@ -70,7 +70,8 @@ class WorkerManagerConfig(ConfigClass):
             short="-uts",
             help=(
                 "seconds a unit may go without a heartbeat before the worker manager counts it as lost, "
-                "destroys it by force, and replaces it"
+                "destroys it by force, and replaces it. "
+                "Also how long a worker manager keeps its units while its parent answers no heartbeat"
             ),
         ),
     )
@@ -83,7 +84,8 @@ class WorkerManagerConfig(ConfigClass):
                 "address this worker manager binds for its units to dial. "
                 "Defaults to 127.0.0.1 on port 0. On port 0, the units dial the port the OS picked. "
                 "A worker manager whose units are remote resources "
-                "(EC2 instances, ECS tasks, OCI container instances) needs an address those resources can reach."
+                "(EC2 instances, ECS tasks, OCI container instances, EKS pods) "
+                "needs an address those resources can reach."
             ),
         ),
     )

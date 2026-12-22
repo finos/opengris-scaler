@@ -41,6 +41,7 @@ A cloud worker manager (ECS, ORB AWS EC2, OCI) starts each unit with these of it
 - With ``otel_advertised_endpoint``: ``OTEL_EXPORTER_OTLP_ENDPOINT`` set to it, and the worker manager's ``OTEL_EXPORTER_OTLP_HEADERS``, ``OTEL_EXPORTER_OTLP_TIMEOUT``, ``OTEL_EXPORTER_OTLP_COMPRESSION``, and ``OTEL_EXPORTER_OTLP_PROTOCOL``. The unit reaches the same collector at another address, with the same credentials.
 - Never a signal-specific variable, such as ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_TRACES_HEADERS``: a signal-specific endpoint would override ``otel_advertised_endpoint``.
 - Never ``OTEL_EXPORTER_OTLP_CERTIFICATE``, ``OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE``, or ``OTEL_EXPORTER_OTLP_CLIENT_KEY``: they name files on the worker manager's host.
+- An EKS worker manager gives its pods none of these: a pod takes its ``OTEL_*`` variables and ``--otel-*`` options from its Deployment (see :doc:`worker_managers/aws_eks`).
 - The cloud provider stores these variables with the unit (the ECS task overrides, the EC2 user data, the OCI container). With ``otel_advertised_endpoint``, that includes an ``OTEL_EXPORTER_OTLP_HEADERS`` token, so set it only if those places may hold it.
 
 Configuration examples
@@ -206,6 +207,7 @@ A worker manager reconciles its units toward the desired task concurrency on its
 - A worker manager spans each AWS API call boto3 makes (ECS, ORB AWS EC2), such as ``EC2.DescribeInstances``, under the ``create_unit`` or ``destroy_unit`` span that made it, with ``rpc.service``, ``rpc.method``, ``aws.region``, and ``aws.request_id``.
 - Those calls carry the span's context to AWS in the ``X-Amzn-Trace-Id`` header.
 - OCI API calls have no spans: the OCI SDK has no OpenTelemetry support.
+- An EKS worker manager has no ``create_unit``, ``drain_unit``, or ``destroy_unit`` spans: Kubernetes creates and deletes its pods.
 
 Baggage
 -------
