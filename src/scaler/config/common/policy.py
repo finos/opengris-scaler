@@ -61,7 +61,7 @@ class VanillaScalingConfig(ConfigClass):
             _validate_managers(self.managers, VanillaManagerConfig)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True)
 class WaterfallManagerConfig(ConfigClass):
     priority: int
     min_task_concurrency: int = 0

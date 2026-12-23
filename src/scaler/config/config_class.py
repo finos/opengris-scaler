@@ -12,7 +12,7 @@ from scaler.config.loading import (
     _toml_section_defaults,
     _warn_about_unknown_keys,
 )
-from scaler.config.reconstruction import _from_args, _from_args_with_subcommands
+from scaler.config.reconstruction import _from_args, _from_args_with_subcommands, _section_values
 from scaler.config.section import SECTIONS
 
 # Re-export parse_bool so existing imports from this module continue to work.
@@ -225,7 +225,7 @@ class ConfigClass:
     @classmethod
     def configure_parser(cls: type, parser: argparse.ArgumentParser) -> None:
         for field in dataclasses.fields(cls):
-            if "subcommand" in field.metadata or "section" in field.metadata:
+            if any(key in field.metadata for key in ("subcommand", "section", "discriminator")):
                 continue  # handled by parse()
 
             if is_config_class(field.type):
@@ -309,7 +309,7 @@ class ConfigClass:
             toml_data = _load_toml(config_path, SECTIONS)
             section_data = toml_data.get(section, {})
             _warn_about_unknown_keys(section, section_data, cls)
-            toml_defs = _toml_section_defaults(section_data, cls)
+            toml_defs = _section_values(cls, section, section_data)
             if toml_defs:
                 parser.set_defaults(**toml_defs)
                 injected_dests.update(toml_defs)
@@ -374,7 +374,7 @@ class ConfigClass:
         cls.configure_parser(parser)
         argcomplete.autocomplete(parser)
 
-        toml_defs = _toml_section_defaults(section_data, cls)
+        toml_defs = _section_values(cls, program_name, section_data)
         injected_dests: Dict[str, Any] = {}
         if toml_defs:
             parser.set_defaults(**toml_defs)

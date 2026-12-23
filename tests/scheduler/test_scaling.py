@@ -16,6 +16,13 @@ from scaler import Client
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.policy import (
+    CapabilityScalingConfig,
+    EvenLoadAllocationConfig,
+    VanillaScalingConfig,
+    WaterfallManagerConfig,
+    WaterfallScalingConfig,
+)
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import NO_LIMIT
@@ -33,7 +40,6 @@ from scaler.config.defaults import (
     TASKS_PER_WORKER,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
 from scaler.config.types.capability import CapabilitiesConfig
 from scaler.protocol.capnp import (
@@ -48,12 +54,9 @@ from scaler.protocol.capnp import (
 )
 from scaler.scheduler.controllers import worker_manager_controller
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
-from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
-from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
-from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
-from scaler.scheduler.policies.scaling.waterfall import WaterfallRule, WaterfallScalingPolicy
+from scaler.scheduler.policies.scaling.waterfall import WaterfallScalingPolicy
 from scaler.scheduler.policies.utility import create_scaling_policy
 from scaler.scheduler.types import WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
@@ -95,7 +98,8 @@ class TestScaling(unittest.TestCase):
             object_storage_address=object_storage_address,
             advertised_object_storage_address=None,
             monitor_address=None,
-            policy=PolicyConfig(policy_content="allocate=even_load; scaling=vanilla"),
+            allocation=EvenLoadAllocationConfig(),
+            scaling=VanillaScalingConfig(),
             io_threads=DEFAULT_IO_THREADS,
             client_timeout_seconds=DEFAULT_CLIENT_TIMEOUT_SECONDS,
             worker_timeout_seconds=DEFAULT_WORKER_TIMEOUT_SECONDS,
@@ -155,7 +159,8 @@ class TestScaling(unittest.TestCase):
             load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
-            policy=PolicyConfig(policy_content="allocate=even_load; scaling=capability"),
+            allocation=EvenLoadAllocationConfig(),
+            scaling=CapabilityScalingConfig(),
             event_loop="builtin",
             logging_paths=("/dev/stdout",),
             logging_config_file=None,
@@ -183,55 +188,6 @@ class TestScaling(unittest.TestCase):
         manager_process.join()
 
 
-class TestScalingStringParsing(unittest.TestCase):
-    def test_a_colon_without_an_argument_is_refused(self) -> None:
-        """`name:` is a missing argument, not the bare name."""
-        for scaling in ["static:", "vanilla:", "capability:"]:
-            with self.subTest(scaling=scaling):
-                with self.assertRaises(ValueError):
-                    create_scaling_policy(scaling)
-
-    def test_only_ascii_digits_are_counts(self) -> None:
-        """Unicode digits are refused with the parser's message, not converted or crashed on in `int()`."""
-        for scaling in ["static:\u00b2", "static:\u0663", "static[a:\u00b2]", "vanilla[a:\u0663]"]:
-            with self.subTest(scaling=scaling):
-                with self.assertRaisesRegex(ValueError, "is not a non-negative task concurrency"):
-                    create_scaling_policy(scaling)
-
-    def test_whitespace_around_separators_is_ignored(self) -> None:
-        """Spaces around the name, the argument, and the entries parse the same as none."""
-        static = create_scaling_policy(" static : 4 ")
-        assert isinstance(static, StaticScalingPolicy)
-        self.assertEqual(static._task_concurrency, 4)
-
-        vanilla = create_scaling_policy("vanilla [native:8]")
-        assert isinstance(vanilla, VanillaScalingPolicy)
-        self.assertEqual(vanilla._bounds, {WorkerManagerID(b"native"): WorkerManagerBounds(8, 0)})
-
-    def test_an_argument_with_entries_is_refused_as_such(self) -> None:
-        with self.assertRaisesRegex(ValueError, "an argument or entries, not both"):
-            create_scaling_policy("static:2[native:4]")
-
-    def test_an_unknown_name_lists_the_known_ones(self) -> None:
-        with self.assertRaisesRegex(ValueError, "expected one of static, vanilla, capability"):
-            create_scaling_policy("nope")
-
-    def test_unclosed_entries_report_the_expected_shape(self) -> None:
-        """A missing `]` is a malformed string, whatever the policy takes."""
-        for scaling in ["capability[x", "static[native:4"]:
-            with self.subTest(scaling=scaling):
-                with self.assertRaisesRegex(
-                    ValueError, "scaling must be 'name', 'name:argument', or 'name\\[entries\\]'"
-                ):
-                    create_scaling_policy(scaling)
-
-    def test_a_worker_manager_id_with_a_bracket_is_refused(self) -> None:
-        for scaling in ["static[[native:4]", "vanilla[[native:8]", "static[nat]ive:4]"]:
-            with self.subTest(scaling=scaling):
-                with self.assertRaises(ValueError):
-                    create_scaling_policy(scaling)
-
-
 class TestAtCapacityEmission(unittest.TestCase):
     """Policies unconditionally emit setDesired even when the computed desired equals the
     manager's current connected worker count -- the worker manager always receives the
@@ -244,7 +200,7 @@ class TestAtCapacityEmission(unittest.TestCase):
     def test_vanilla_at_cap_emits_current(self) -> None:
         """Vanilla: ratio asks for current+1, cap clamps to current -> emits setDesired(current)."""
         manager_id = WorkerManagerID(b"mgr")
-        policy = VanillaScalingPolicy({})
+        policy = create_scaling_policy(VanillaScalingConfig())
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         managed = [WorkerID(f"w{i}".encode()) for i in range(10)]
         workers = {wid: _create_mock_worker_heartbeat(queued_tasks=10) for wid in managed}
@@ -265,7 +221,7 @@ class TestAtCapacityEmission(unittest.TestCase):
     def test_vanilla_changes_emit(self) -> None:
         """Vanilla: when ratio's desired differs from current connected, emit."""
         manager_id = WorkerManagerID(b"mgr")
-        policy = VanillaScalingPolicy({})
+        policy = create_scaling_policy(VanillaScalingConfig())
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         managed = [WorkerID(b"w0")]
         workers = {wid: _create_mock_worker_heartbeat(queued_tasks=10) for wid in managed}
@@ -286,7 +242,7 @@ class TestAtCapacityEmission(unittest.TestCase):
     def test_capability_at_cap_emits_current(self) -> None:
         """Capability: ratio's per-capset desired equals current connected -> emits setDesired(current)."""
         manager_id = WorkerManagerID(b"mgr")
-        policy = CapabilityScalingPolicy()
+        policy = create_scaling_policy(CapabilityScalingConfig())
         # ceil(50/5) = 10 desired for gpu capset; clamp at cap=10; emits setDesired(10).
         tasks = {}
         for _ in range(50):
@@ -311,7 +267,7 @@ class TestAtCapacityEmission(unittest.TestCase):
         """Capability: a request whose capabilities aren't a subset of the manager's caps
         is still forwarded -- the policy emits the capset command regardless of serviceability."""
         manager_id = WorkerManagerID(b"mgr")
-        policy = CapabilityScalingPolicy()
+        policy = create_scaling_policy(CapabilityScalingConfig())
         task_id = TaskID.generate_task_id()
         manager_infos = {
             manager_id: WorkerManagerInfo(
@@ -332,8 +288,9 @@ class TestAtCapacityEmission(unittest.TestCase):
     def test_waterfall_at_cap_emits_current(self) -> None:
         """Waterfall: when the manager is full per the priority chain, it still emits setDesired(current)."""
         manager_id = WorkerManagerID(b"mgr")
-        rules = [WaterfallRule(priority=1, worker_manager_id=manager_id, max_task_concurrency=10)]
-        policy = WaterfallScalingPolicy(rules)
+        policy = create_scaling_policy(
+            WaterfallScalingConfig(managers={"mgr": WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
+        )
         # ceil(100/10) = 10; cap=10; desired=10 -> emits setDesired(10).
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         manager_infos = {
@@ -380,10 +337,10 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         old_id = WorkerManagerID(b"old")
         new_id = WorkerManagerID(b"new")
         self.scaling_policy.get_scaling_commands.side_effect = WaterfallScalingPolicy(
-            [
-                WaterfallRule(priority=1, worker_manager_id=old_id, max_task_concurrency=3),
-                WaterfallRule(priority=2, worker_manager_id=new_id, max_task_concurrency=3),
-            ]
+            {
+                old_id: WaterfallManagerConfig(priority=1, max_task_concurrency=3),
+                new_id: WaterfallManagerConfig(priority=2, max_task_concurrency=3),
+            }
         ).get_scaling_commands
         self.task_controller._task_id_to_task = {
             task_id: _create_mock_task(task_id)
@@ -554,10 +511,10 @@ class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
         """A draining worker is not in a manager's worker count, so a holding tier keeps only its serving workers."""
         setup_logger()
         scaling_policy = WaterfallScalingPolicy(
-            [
-                WaterfallRule(priority=1, worker_manager_id=WorkerManagerID(b"burst"), max_task_concurrency=20),
-                WaterfallRule(priority=2, worker_manager_id=WorkerManagerID(b"warm"), max_task_concurrency=8),
-            ]
+            {
+                WorkerManagerID(b"burst"): WaterfallManagerConfig(priority=1, max_task_concurrency=20),
+                WorkerManagerID(b"warm"): WaterfallManagerConfig(priority=2, max_task_concurrency=8),
+            }
         )
         controller = WorkerManagerController(MagicMock(), scaling_policy)
 

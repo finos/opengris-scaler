@@ -1,5 +1,6 @@
 import dataclasses
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from typing import Any, get_args
@@ -20,7 +21,13 @@ from scaler.config.common.policy import (
 )
 from scaler.config.config_class import ConfigClass
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.section.worker_manager_union import WorkerManagerUnion
+from scaler.config.section.scheduler import SchedulerConfig
+from scaler.entry_points.scaler import ScalerAllConfig
+from scaler.scheduler.policies.allocation.capability import CapabilityAllocationPolicy
+from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocationPolicy
+from scaler.scheduler.policies.scaling.waterfall import WaterfallScalingPolicy
+from scaler.scheduler.scheduler import Scheduler
+from scaler.utility.identifiers import WorkerManagerID
 
 
 class TestPolicyConfig(unittest.TestCase):
@@ -112,37 +119,47 @@ class TestPolicyConfig(unittest.TestCase):
             WaterfallScalingConfig(managers={"native": wrong_manager})
 
 
-@dataclasses.dataclass
-class _Policies(ConfigClass):
-    allocation: AllocationUnion = dataclasses.field(
-        default_factory=EvenLoadAllocationConfig, metadata=dict(discriminator="policy")
-    )
-    scaling: ScalingUnion = dataclasses.field(
-        default_factory=VanillaScalingConfig, metadata=dict(discriminator="policy")
-    )
+_SCHEDULER_CONFIG = """
+[scheduler]
+bind_address = "tcp://127.0.0.1:6378"
+object_storage_address = "tcp://127.0.0.1:6379"
+"""
 
 
-@dataclasses.dataclass
-class _FileConfig(ConfigClass):
-    scheduler: _Policies = dataclasses.field(default_factory=_Policies, metadata=dict(section="scheduler"))
-    worker_managers: list[WorkerManagerUnion] = dataclasses.field(
-        default_factory=list, metadata=dict(section="worker_manager", discriminator="type")
-    )
-
-
-def _parse(text: str) -> _FileConfig:
+def _parse(text: str, *args: str) -> SchedulerConfig:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "config.toml"
-        path.write_text(text, encoding="utf-8")
-        with patch("sys.argv", ["scaler", "--config", str(path)]):
-            return _FileConfig.parse("scaler", "all")
+        path.write_text(_SCHEDULER_CONFIG + text, encoding="utf-8")
+        with patch("sys.argv", ["scaler_scheduler", "--config", str(path), *args]):
+            return SchedulerConfig.parse("Scaler Scheduler", "scheduler")
+
+
+def _parse_all(text: str) -> ScalerAllConfig:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "config.toml"
+        path.write_text(_SCHEDULER_CONFIG + text, encoding="utf-8")
+        with patch("sys.argv", ["scaler", str(path)]):
+            return ScalerAllConfig.parse("scaler", "all", disable_config_flag=True)
 
 
 class TestPolicyTOML(unittest.TestCase):
-    def test_capability_and_waterfall(self) -> None:
-        config = _parse("""
-            [scheduler.allocation]
-            policy = "capability"
+    def test_parse_with_section_reconstructs_policies(self) -> None:
+        section = tomllib.loads(
+            _SCHEDULER_CONFIG
+            + """
+            worker_timeout_seconds = 10
+            allocation.policy = "capability"
+            scaling.policy = "waterfall"
+            scaling.managers.local.priority = 2
+        """
+        )["scheduler"]
+        config = SchedulerConfig.parse_with_section("Scaler Scheduler", section, argv=["-wt", "15"])
+        self.assertEqual(config.worker_timeout_seconds, 15)
+        self.assertEqual(config.allocation, CapabilityAllocationConfig())
+        self.assertEqual(config.scaling, WaterfallScalingConfig({"local": WaterfallManagerConfig(2)}))
+
+    def test_waterfall_with_either_allocation(self) -> None:
+        waterfall = """
             [scheduler.scaling]
             policy = "waterfall"
             [scheduler.scaling.managers."NAT|local.1"]
@@ -150,31 +167,52 @@ class TestPolicyTOML(unittest.TestCase):
             max-task-concurrency = 4
             [scheduler.scaling.managers.gpu-pool]
             priority = 2
-        """)
-        self.assertEqual(config.scheduler.allocation, CapabilityAllocationConfig())
+        """
         managers = {"NAT|local.1": WaterfallManagerConfig(-1, 0, 4), "gpu-pool": WaterfallManagerConfig(2)}
-        self.assertEqual(config.scheduler.scaling, WaterfallScalingConfig(managers))
+        for tag, policy in (("even_load", EvenLoadAllocationPolicy), ("capability", CapabilityAllocationPolicy)):
+            with self.subTest(tag=tag), patch("scaler.scheduler.scheduler.get_network_backend_from_env"):
+                text = f'allocation.policy = "{tag}"\n' + waterfall
+                config = _parse(text)
+                self.assertEqual(_parse_all(text).scheduler, config)
+                self.assertEqual(config.scaling, WaterfallScalingConfig(managers))
+                scheduler = Scheduler(config)
+                self.assertIsInstance(scheduler._allocation_policy, policy)
+                scaling = scheduler._scaling_policy
+                assert isinstance(scaling, WaterfallScalingPolicy)
+                self.assertEqual(
+                    scaling._rules, {WorkerManagerID.from_string(key): manager for key, manager in managers.items()}
+                )
+
+    def test_cli_overrides_unrelated_settings(self) -> None:
+        config = _parse('worker_timeout_seconds = 10\nscaling.policy = "static"', "-wt", "15", "--no-protected")
+        self.assertEqual(config.worker_timeout_seconds, 15)
+        self.assertFalse(config.protected)
+        self.assertEqual(config.scaling, StaticScalingConfig())
 
     def test_capability_is_local_to_each_union(self) -> None:
-        config = _parse('[scheduler]\nallocation.policy = "capability"\nscaling.policy = "capability"')
-        self.assertEqual(config.scheduler, _Policies(CapabilityAllocationConfig(), CapabilityScalingConfig()))
+        config = _parse('allocation.policy = "capability"\nscaling.policy = "capability"')
+        self.assertEqual(config.allocation, CapabilityAllocationConfig())
+        self.assertEqual(config.scaling, CapabilityScalingConfig())
 
     def test_defaults(self) -> None:
-        for text in ("", "[scheduler]", "[scheduler.allocation]\n[scheduler.scaling]"):
+        for text in ("", "[scheduler.allocation]\n[scheduler.scaling]"):
             with self.subTest(text=text):
-                self.assertEqual(_parse(text).scheduler, _Policies(EvenLoadAllocationConfig(), VanillaScalingConfig()))
+                config = _parse(text)
+                self.assertEqual(config.allocation, EvenLoadAllocationConfig())
+                self.assertEqual(config.scaling, VanillaScalingConfig())
+                self.assertEqual(_parse_all(text).scheduler, config)
 
     def test_vanilla_with_and_without_selector(self) -> None:
         for selector in ("", '[scheduler.scaling]\npolicy = "vanilla"'):
             with self.subTest(selector=selector):
                 config = _parse(f"{selector}\n[scheduler.scaling.managers.local]\nmin_task_concurrency = 2")
-                self.assertEqual(config.scheduler.scaling, VanillaScalingConfig({"local": VanillaManagerConfig(2)}))
+                self.assertEqual(config.scaling, VanillaScalingConfig({"local": VanillaManagerConfig(2)}))
 
     def test_static(self) -> None:
         header = '[scheduler.scaling]\npolicy = "static"\n'
-        self.assertEqual(_parse(header + "task_concurrency = 3").scheduler.scaling, StaticScalingConfig(3))
+        self.assertEqual(_parse(header + "task_concurrency = 3").scaling, StaticScalingConfig(3))
         config = _parse(header + "[scheduler.scaling.managers.local]\ntask_concurrency = 0")
-        self.assertEqual(config.scheduler.scaling, StaticScalingConfig(managers={"local": StaticManagerConfig(0)}))
+        self.assertEqual(config.scaling, StaticScalingConfig(managers={"local": StaticManagerConfig(0)}))
 
     def test_invalid_settings(self) -> None:
         for settings, message in (
@@ -193,10 +231,10 @@ class TestPolicyTOML(unittest.TestCase):
             ('scaling.policy = "static"\nscaling.task_concurrency = 1\nscaling.managers = {}', "not both"),
         ):
             with self.subTest(settings=settings), self.assertRaisesRegex(ValueError, message):
-                _parse(f"[scheduler]\n{settings}")
+                _parse(settings)
 
     def test_worker_manager_list(self) -> None:
-        config = _parse("""
+        config = _parse_all("""
             [[worker_manager]]
             type = "native"
             scheduler_address = "tcp://127.0.0.1:6378"

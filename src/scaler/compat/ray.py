@@ -17,6 +17,7 @@ from scaler.client.object_reference import ObjectReference
 from scaler.client.serializer.default import DefaultSerializer
 from scaler.client.serializer.mixins import Serializer
 from scaler.cluster.combo import SchedulerClusterCombo
+from scaler.config.common.policy import AllocationUnion, ScalingUnion
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -33,7 +34,6 @@ from scaler.config.defaults import (
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
 )
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.utility.capability import Capabilities
 
 
@@ -105,7 +105,8 @@ def scaler_init(
     per_worker_task_queue_size: int = DEFAULT_PER_WORKER_QUEUE_SIZE,
     hard_processor_suspend: bool = DEFAULT_HARD_PROCESSOR_SUSPEND,
     protected: bool = True,
-    scaler_policy: PolicyConfig = PolicyConfig(policy_content="allocate=even_load; scaling=static"),
+    allocation: Optional[AllocationUnion] = None,
+    scaling: Optional[ScalingUnion] = None,
     event_loop: str = "builtin",
     logging_paths: Tuple[str, ...] = DEFAULT_LOGGING_PATHS,
     logging_level: str = DEFAULT_LOGGING_LEVEL,
@@ -153,7 +154,8 @@ def scaler_init(
             per_worker_task_queue_size=per_worker_task_queue_size,
             hard_processor_suspend=hard_processor_suspend,
             protected=protected,
-            scaler_policy=scaler_policy,
+            allocation=allocation,
+            scaling=scaling,
             event_loop=event_loop,
             logging_paths=logging_paths,
             logging_level=logging_level,

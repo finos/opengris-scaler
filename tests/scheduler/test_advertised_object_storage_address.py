@@ -8,6 +8,7 @@ from scaler.cluster.combo import _run_native_worker_manager
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.policy import EvenLoadAllocationConfig, StaticScalingConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.defaults import (
@@ -19,7 +20,6 @@ from scaler.config.defaults import (
     DEFAULT_WORKER_TIMEOUT_SECONDS,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -64,7 +64,8 @@ class TestAdvertisedObjectStorageAddress(unittest.TestCase):
             load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=DEFAULT_LOAD_BALANCE_TRIGGER_TIMES,
             protected=False,
-            policy=PolicyConfig(policy_content="allocate=even_load; scaling=static"),
+            allocation=EvenLoadAllocationConfig(),
+            scaling=StaticScalingConfig(),
             event_loop="builtin",
             logging_paths=DEFAULT_LOGGING_PATHS,
             logging_config_file=None,

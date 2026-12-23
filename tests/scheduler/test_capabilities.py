@@ -6,10 +6,10 @@ from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.policy import CapabilityAllocationConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -36,9 +36,7 @@ class TestCapabilities(unittest.TestCase):
         logging_test_name(self)
         self._workers = 3
         self.combo = SchedulerClusterCombo(
-            n_workers=self._workers,
-            event_loop="builtin",
-            scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
+            n_workers=self._workers, event_loop="builtin", allocation=CapabilityAllocationConfig()
         )
         self.addCleanup(self.combo.shutdown)
         wait_until_workers_ready(self.combo.monitor_address, self._workers, CLUSTER_READY_TIMEOUT_SECONDS)
@@ -145,7 +143,7 @@ class TestWorkerReceivesCapabilities(unittest.TestCase):
             n_workers=1,
             per_worker_capabilities={"gpu", "memory"},
             event_loop="builtin",
-            scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
+            allocation=CapabilityAllocationConfig(),
         )
 
     @override

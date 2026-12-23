@@ -4,22 +4,11 @@ from typing import Optional
 
 from scaler.config import defaults
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.policy import AllocationUnion, EvenLoadAllocationConfig, ScalingUnion, VanillaScalingConfig
 from scaler.config.common.security import SecurityConfig
 from scaler.config.config_class import ConfigClass
 from scaler.config.types.address import AddressConfig
 from scaler.utility.event_loop import EventLoopType
-
-
-@dataclasses.dataclass
-class PolicyConfig(ConfigClass):
-    policy_engine_type: str = dataclasses.field(
-        default="simple", metadata=dict(short="-et", help="Specify the policy config type, default to legacy")
-    )
-
-    policy_content: str = dataclasses.field(
-        default="allocate=even_load; scaling=vanilla",
-        metadata=dict(short="-pc", help="Policy string: 'allocate=VAL; scaling=VAL'"),
-    )
 
 
 @dataclasses.dataclass
@@ -121,7 +110,12 @@ class SchedulerConfig(ConfigClass):
     )
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
 
-    policy: PolicyConfig = dataclasses.field(default_factory=PolicyConfig)
+    allocation: AllocationUnion = dataclasses.field(
+        default_factory=EvenLoadAllocationConfig, metadata=dict(discriminator="policy")
+    )
+    scaling: ScalingUnion = dataclasses.field(
+        default_factory=VanillaScalingConfig, metadata=dict(discriminator="policy")
+    )
 
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)
 
