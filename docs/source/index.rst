@@ -38,7 +38,7 @@ Content
    tutorials/commands
    tutorials/scaler_client
    tutorials/compatibility
-   tutorials/policy_engine
+   tutorials/policies
    tutorials/worker_managers/index
    tutorials/additional_features
    tutorials/security

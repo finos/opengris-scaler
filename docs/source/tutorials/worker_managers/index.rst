@@ -2,14 +2,15 @@ Worker Managers
 ===============
 
 Worker managers handle the provisioning and destruction of worker resources. They bridge Scaler's
-:doc:`policy engine <../policy_engine>` and the underlying infrastructure — local processes, cloud
+:doc:`scheduler policies <../policies>` and the underlying infrastructure — local processes, cloud
 instances, or container orchestrators.
 
 .. note::
     For more details on Scaler configuration, see :doc:`../commands`.
 
 .. note::
-    By default, the scheduler uses ``allocate=even_load; scaling=vanilla``, which scales workers with the load. To choose another policy, pass ``--policy-content`` (``-pc``) to the scheduler.
+    The scheduler defaults to ``even_load`` allocation and ``vanilla`` scaling.
+    To choose another policy, pass ``--allocation-policy`` or ``--scaling-policy`` to the scheduler.
 
 Enabling Auto-Scaling
 ---------------------
@@ -22,12 +23,13 @@ Configure the scheduler with a scaling policy, then start a worker manager:
     scaler_object_storage_server tcp://127.0.0.1:8517
 
     # Terminal 2 — Scheduler
-    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 -pc "allocate=even_load; scaling=vanilla"
+    scaler_scheduler tcp://127.0.0.1:8516 \
+        --object-storage-address tcp://127.0.0.1:8517
 
     # Terminal 3 — Worker Manager (e.g., Native)
     scaler_worker_manager native tcp://127.0.0.1:8516 --max-task-concurrency 8
 
-The vanilla policy automatically scales workers up and down based on the task-to-worker ratio. For available policies and their parameters, see :doc:`../policy_engine`.
+The vanilla policy automatically scales workers up and down based on the task-to-worker ratio. For available policies and their parameters, see :doc:`../policies_scaling`.
 
 Worker Managers Overview
 ------------------------

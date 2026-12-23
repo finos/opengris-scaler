@@ -19,7 +19,7 @@ Why this matters:
 
 How tasks and workers are matched:
 
-* The scheduler only looks at capabilities if its allocation policy does, such as ``allocate=capability``. See :doc:`../policy_engine`.
+* Use ``--allocation-policy capability`` to match tasks to workers by capability. See :doc:`../policies`.
 * A worker must offer every capability the task requires.
 
 .. _client-capabilities:

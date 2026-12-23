@@ -86,7 +86,7 @@ and the YMQ-libuv networking/runtime transition.
 .. rubric:: Major Changes
 
 * **Scaling policy system reworked**: scaling controllers are stateless,
-  REST-driven scaling control is removed, ``waterfall_v1`` is introduced,
+  REST-driven scaling control is removed, waterfall scaling is introduced,
   capability-aware behavior is improved, and the default scheduler scaling
   policy is now ``vanilla`` (with ``fixed_elastic`` removed).
 

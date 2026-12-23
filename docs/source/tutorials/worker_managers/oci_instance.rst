@@ -93,8 +93,7 @@ Copy ``config.toml`` below, replace the placeholder values, then start services:
 
          scaler_object_storage_server tcp://127.0.0.1:8517
          scaler_scheduler tcp://0.0.0.0:8516 \
-             --object-storage-address tcp://127.0.0.1:8517 \
-             --policy-content "allocate=even_load; scaling=vanilla"
+             --object-storage-address tcp://127.0.0.1:8517
          scaler_worker_manager oci_instance tcp://127.0.0.1:8516 \
              --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \

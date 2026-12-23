@@ -158,7 +158,8 @@ services:
       .. code-block:: bash
 
          scaler_object_storage_server tcp://127.0.0.1:8517
-         scaler_scheduler tcp://0.0.0.0:8516 --object-storage-address tcp://127.0.0.1:8517 --policy-content "allocate=even_load; scaling=vanilla"
+         scaler_scheduler tcp://0.0.0.0:8516 \
+             --object-storage-address tcp://127.0.0.1:8517
          scaler_worker_manager aws_ecs tcp://127.0.0.1:8516 \
              --advertised-scheduler-address tcp://<PUBLIC_IP>:8516 \
              --children-address tcp://0.0.0.0:8519 \
@@ -212,8 +213,7 @@ The scheduler must be reachable from the Fargate tasks. Use your machine's publi
 
    scaler_object_storage_server tcp://127.0.0.1:8517
    scaler_scheduler tcp://0.0.0.0:8516 \
-       --object-storage-address tcp://127.0.0.1:8517 \
-       --policy-content "allocate=even_load; scaling=vanilla"
+       --object-storage-address tcp://127.0.0.1:8517
 
 
 .. important::

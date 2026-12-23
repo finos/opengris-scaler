@@ -16,7 +16,7 @@
 
 > **Documentation:** https://finos.github.io/opengris-scaler/
 >
-> Start there for installation options, command reference, worker manager guides, scaling policies, and examples.
+> Start there for installation options, command reference, worker manager guides, scheduler policies, and examples.
 
 ## What Is Scaler?
 
