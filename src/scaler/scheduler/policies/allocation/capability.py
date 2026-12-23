@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from sortedcontainers import SortedList
 
 from scaler.protocol.capnp import Task
-from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
+from scaler.scheduler.policies.allocation.mixins import TaskAllocationPolicy
 from scaler.utility.identifiers import TaskID, WorkerID
 
 
@@ -37,7 +37,7 @@ class _WorkerHolder:
         return _WorkerHolder(self.worker_id, self.capabilities, self.queue_size, self.task_id_to_task.copy())
 
 
-class CapabilityAllocatePolicy(TaskAllocatePolicy):
+class CapabilityAllocationPolicy(TaskAllocationPolicy):
     """
     This allocator policy assigns the tasks to workers supporting the requested task capabilities, trying to make all
     workers load as equal as possible.

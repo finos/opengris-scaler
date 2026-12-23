@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Set
 from typing_extensions import override
 
 from scaler.protocol.capnp import Task
-from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
+from scaler.scheduler.policies.allocation.capability import CapabilityAllocationPolicy
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
@@ -13,14 +13,14 @@ from tests.utility.utility import logging_test_name
 MAX_TASKS_PER_WORKER = 10
 
 
-class TestCapabilityAllocatePolicy(unittest.TestCase):
+class TestCapabilityAllocationPolicy(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
         logging_test_name(self)
 
     def test_assign_task(self) -> None:
-        allocator = CapabilityAllocatePolicy()
+        allocator = CapabilityAllocationPolicy()
 
         regular_task = self.__create_task(TaskID(b"task_regular"), set())
 
@@ -66,7 +66,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         self.assertFalse(assigned_worker.is_valid())
 
     def test_remove_task(self) -> None:
-        allocator = CapabilityAllocatePolicy()
+        allocator = CapabilityAllocationPolicy()
 
         allocator.add_worker(WorkerID(b"worker"), set(), MAX_TASKS_PER_WORKER)
 
@@ -88,7 +88,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
     def test_remove_worker(self) -> None:
         N_TASKS = MAX_TASKS_PER_WORKER + 3
 
-        allocator = CapabilityAllocatePolicy()
+        allocator = CapabilityAllocationPolicy()
 
         allocator.add_worker(WorkerID(b"worker_1"), set(), MAX_TASKS_PER_WORKER)
         allocator.add_worker(WorkerID(b"worker_2"), set(), MAX_TASKS_PER_WORKER)
@@ -123,7 +123,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
 
         n_workers = 0
 
-        allocator = CapabilityAllocatePolicy()
+        allocator = CapabilityAllocationPolicy()
 
         allocator.add_worker(WorkerID(b"worker_1"), {"linux", "gpu"}, MAX_TASKS_PER_WORKER)
         n_workers += 1
@@ -183,7 +183,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         N_TASKS = 5
         N_IDLE_WORKERS = 15  # far more workers than tasks: average load is 5/16 < 1
 
-        allocator = CapabilityAllocatePolicy()
+        allocator = CapabilityAllocationPolicy()
 
         # The first worker comes up alone and is handed every task.
         allocator.add_worker(WorkerID(b"worker_hoarder"), {"gpu"}, MAX_TASKS_PER_WORKER)
@@ -207,7 +207,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
         two idle. Shedding the single over-target task leaves two under-target workers; the balancer used
         to hand that task back and forth between them forever, pinning the scheduler's event loop at 100%.
         """
-        allocator = CapabilityAllocatePolicy()
+        allocator = CapabilityAllocationPolicy()
 
         # Four workers come up and are handed 13 tasks -- assign_task spreads them 4/3/3/3.
         for i in range(4):
@@ -225,7 +225,7 @@ class TestCapabilityAllocatePolicy(unittest.TestCase):
 
     @staticmethod
     def __balance_with_timeout(
-        allocator: CapabilityAllocatePolicy, timeout_seconds: float
+        allocator: CapabilityAllocationPolicy, timeout_seconds: float
     ) -> Optional[Dict[WorkerID, List[TaskID]]]:
         """Runs balance() in a daemon thread; returns its result, or None if it did not finish in time."""
         result: Dict[str, Dict[WorkerID, List[TaskID]]] = {}

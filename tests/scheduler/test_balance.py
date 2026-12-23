@@ -222,7 +222,7 @@ class TestBalance(unittest.TestCase):
         This complements test_balance_cancel_worker_death: that one SIGSTOPs the worker, so its socket
         stays open and the send succeeds (the task orphans until a timeout); this one SIGKILLs the whole
         process tree, so the socket closes and the send itself fails -- the case that killed the
-        scheduler. Uses the capability allocate policy.
+        scheduler. Uses the capability allocation policy.
         """
 
         TASK_SLEEP_SECONDS = 5

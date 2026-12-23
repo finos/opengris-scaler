@@ -7,7 +7,7 @@ from typing_extensions import override
 from scaler.config.constants import NO_LIMIT
 from scaler.config.defaults import TASKS_PER_WORKER
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
-from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
+from scaler.scheduler.policies.allocation.capability import CapabilityAllocationPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.waterfall import WaterfallRule, WaterfallScalingPolicy, parse_waterfall_rules
 from scaler.scheduler.policies.scaling.waterfall.policy import (
@@ -737,7 +737,7 @@ class TestWaterfallConfigParsing(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
-        # EvenLoadAllocatePolicy creates an AsyncPriorityQueue which requires an event loop.
+        # EvenLoadAllocationPolicy creates an AsyncPriorityQueue which requires an event loop.
         try:
             asyncio.get_event_loop()
         except RuntimeError:
@@ -745,8 +745,8 @@ class TestWaterfallConfigParsing(unittest.TestCase):
 
     def test_config_parsing_via_factory(self) -> None:
         """Verify the factory parses waterfall_v1 policy config correctly."""
-        allocate_policy, scaling_policy = create_policies("waterfall_v1", "1,manager_a,10\n2,manager_b,20")
-        self.assertIsInstance(allocate_policy, CapabilityAllocatePolicy)
+        allocation_policy, scaling_policy = create_policies("waterfall_v1", "1,manager_a,10\n2,manager_b,20")
+        self.assertIsInstance(allocation_policy, CapabilityAllocationPolicy)
         self.assertIsInstance(scaling_policy, WaterfallScalingPolicy)
 
     def test_config_parsing_with_comments(self) -> None:

@@ -12,7 +12,7 @@ from scaler.protocol.capnp import BaseMessage, Task, WorkerDisconnectNotificatio
 from scaler.scheduler.controllers.mixins import ConfigController, TaskController
 from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
-from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
+from scaler.scheduler.policies.allocation.mixins import TaskAllocationPolicy
 from scaler.scheduler.policies.utility import create_policies
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -95,7 +95,7 @@ class TestVanillaWorkerControllerOnDisconnectNotification(unittest.IsolatedAsync
         logging_test_name(self)
 
         config_controller = MagicMock(spec=ConfigController)
-        self.allocation_policy = MagicMock(spec=TaskAllocatePolicy)
+        self.allocation_policy = MagicMock(spec=TaskAllocationPolicy)
         self.allocation_policy.remove_worker.return_value = list[TaskID]()
 
         self.controller = VanillaWorkerController(config_controller, self.allocation_policy)

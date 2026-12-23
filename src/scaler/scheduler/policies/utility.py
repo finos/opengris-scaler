@@ -1,27 +1,27 @@
 from typing import Dict, List, Optional, Tuple
 
-from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
-from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocatePolicy
-from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
+from scaler.scheduler.policies.allocation.capability import CapabilityAllocationPolicy
+from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocationPolicy
+from scaler.scheduler.policies.allocation.mixins import TaskAllocationPolicy
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
 from scaler.scheduler.policies.scaling.waterfall import WaterfallScalingPolicy, parse_waterfall_rules
-from scaler.scheduler.policies.types import AllocatePolicyStrategy, PolicyEngineType, ScalingPolicyStrategy
+from scaler.scheduler.policies.types import AllocationPolicyStrategy, PolicyEngineType, ScalingPolicyStrategy
 from scaler.utility.identifiers import WorkerManagerID
 
-_WATERFALL_V1_ALLOCATE_POLICY = AllocatePolicyStrategy.CAPABILITY
+_WATERFALL_V1_ALLOCATION_POLICY = AllocationPolicyStrategy.CAPABILITY
 
 
-def create_allocate_policy(allocate_policy_strategy: AllocatePolicyStrategy) -> TaskAllocatePolicy:
-    if allocate_policy_strategy == AllocatePolicyStrategy.CAPABILITY:
-        return CapabilityAllocatePolicy()
-    elif allocate_policy_strategy == AllocatePolicyStrategy.EVEN_LOAD:
-        return EvenLoadAllocatePolicy()
+def create_allocation_policy(allocation_policy_strategy: AllocationPolicyStrategy) -> TaskAllocationPolicy:
+    if allocation_policy_strategy == AllocationPolicyStrategy.CAPABILITY:
+        return CapabilityAllocationPolicy()
+    elif allocation_policy_strategy == AllocationPolicyStrategy.EVEN_LOAD:
+        return EvenLoadAllocationPolicy()
 
-    raise ValueError(f"unsupported allocate policy strategy: {allocate_policy_strategy}")
+    raise ValueError(f"unsupported allocation policy strategy: {allocation_policy_strategy}")
 
 
 def create_scaling_policy(scaling: str) -> ScalingPolicy:
@@ -136,7 +136,7 @@ def _parse_count(field: str, context: str) -> int:
     return int(field)
 
 
-def create_policies(policy_engine_type: str, policy_content: str) -> Tuple[TaskAllocatePolicy, ScalingPolicy]:
+def create_policies(policy_engine_type: str, policy_content: str) -> Tuple[TaskAllocationPolicy, ScalingPolicy]:
     engine_type = PolicyEngineType(policy_engine_type)
 
     if engine_type == PolicyEngineType.SIMPLE:
@@ -149,12 +149,12 @@ def create_policies(policy_engine_type: str, policy_content: str) -> Tuple[TaskA
             raise ValueError(f"simple policy_content requires keys {required_keys}, got {set(policy_kv.keys())}")
 
         return (
-            create_allocate_policy(AllocatePolicyStrategy(policy_kv["allocate"])),
+            create_allocation_policy(AllocationPolicyStrategy(policy_kv["allocate"])),
             create_scaling_policy(policy_kv["scaling"]),
         )
 
     if engine_type == PolicyEngineType.WATERFALL_V1:
         rules = parse_waterfall_rules(policy_content)
-        return create_allocate_policy(_WATERFALL_V1_ALLOCATE_POLICY), WaterfallScalingPolicy(rules)
+        return create_allocation_policy(_WATERFALL_V1_ALLOCATION_POLICY), WaterfallScalingPolicy(rules)
 
     raise ValueError(f"Unknown policy_engine_type: {policy_engine_type}")

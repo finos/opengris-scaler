@@ -19,7 +19,7 @@ from scaler.protocol.capnp import (
 )
 from scaler.scheduler.controllers.config_controller import VanillaConfigController
 from scaler.scheduler.controllers.mixins import TaskController, WorkerController
-from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
+from scaler.scheduler.policies.allocation.mixins import TaskAllocationPolicy
 from scaler.utility.identifiers import TaskID, WorkerID, WorkerManagerID
 from scaler.utility.mixins import Looper, Reporter
 from scaler.utility.otel.semantic_conventions import (
@@ -39,7 +39,7 @@ UINT16_MAX = 2**16 - 1
 
 
 class VanillaWorkerController(WorkerController, Looper, Reporter):
-    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocatePolicy) -> None:
+    def __init__(self, config_controller: VanillaConfigController, allocation_policy: TaskAllocationPolicy) -> None:
         self._config_controller = config_controller
 
         self._binder: AsyncBinder

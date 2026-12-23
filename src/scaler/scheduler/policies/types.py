@@ -9,7 +9,7 @@ class PolicyEngineType(enum.Enum):
         return self.name
 
 
-class AllocatePolicyStrategy(enum.Enum):
+class AllocationPolicyStrategy(enum.Enum):
     CAPABILITY = "capability"
     EVEN_LOAD = "even_load"
 
