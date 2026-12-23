@@ -19,7 +19,12 @@ ConfigClass.from_args()
 import dataclasses
 from typing import Any, Dict, Optional, Type, TypeVar, get_args, get_origin
 
-from scaler.config.loading import _raise_about_unknown_keys, _toml_section_defaults, _warn_about_unknown_keys
+from scaler.config.loading import (
+    _raise_about_missing_fields,
+    _raise_about_unknown_keys,
+    _toml_section_defaults,
+    _warn_about_unknown_keys,
+)
 from scaler.config.type_utils import (
     get_list_type,
     get_optional_type,
@@ -74,34 +79,44 @@ def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any], *, st
 
     Note: this function reads ``data`` without mutating it.
     """
-    if not strict:
+    if strict:
+        if not isinstance(data, dict):
+            raise ValueError(f"{section} must be a TOML table")
+        _raise_about_unknown_keys(section, data, config_cls)
+    else:
         _warn_about_unknown_keys(section, data, config_cls)
-        return _from_args(config_cls, _section_values(config_cls, section, data))
 
-    if not isinstance(data, dict):
-        raise ValueError(f"{section} must be a TOML table")
-    _raise_about_unknown_keys(section, data, config_cls)
-    values = _section_values(config_cls, section, data)
+    values = _toml_section_defaults(data, config_cls)
+    _reconstruct_values(config_cls, section, values)
+    if not strict:
+        return _from_args(config_cls, values)
+
+    _raise_about_missing_fields(section, values, config_cls)
     try:
         return config_cls(**values)
     except (TypeError, ValueError) as error:
         raise ValueError(f"{section}: {error}") from error
 
 
-def _section_values(config_cls: type, section: str, data: Dict[str, Any]) -> Dict[str, Any]:
-    values = _toml_section_defaults(data, config_cls)
+def _reconstruct_values(config_cls: type, section: str, values: Dict[str, Any]) -> None:
+    """Reconstruct typed tables after CLI selectors and TOML defaults meet."""
     for field in dataclasses.fields(config_cls):
-        if field.name not in values:
-            continue
-        value = values[field.name]
         label = f"{section}.{field.name}"
         if "discriminator" in field.metadata and is_union(field.type):
-            member, fields = _select_tagged_config(
-                field.type, field.metadata["discriminator"], label, value, field.default_factory
-            )
+            discriminator = field.metadata["discriminator"]
+            selector = values.pop(f"{field.name}.{discriminator}", None)
+            if selector is None and field.name not in values:
+                continue
+            value = values.get(field.name, {})
+            if selector is not None and isinstance(value, dict):
+                value = {**value, discriminator: selector}
+            member, fields = _select_tagged_config(field.type, discriminator, label, value, field.default_factory)
             values[field.name] = _from_section(member, label, fields, strict=True)
             continue
 
+        if field.name not in values:
+            continue
+        value = values[field.name]
         annotation = get_optional_type(field.type) if is_optional(field.type) else field.type
         if get_origin(annotation) is not dict:
             continue
@@ -113,7 +128,6 @@ def _section_values(config_cls: type, section: str, data: Dict[str, Any]) -> Dic
         values[field.name] = {
             key: _from_section(args[1], f"{label}[{key!r}]", entry, strict=True) for key, entry in value.items()
         }
-    return values
 
 
 def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[Dict[str, Any]] = None) -> T:

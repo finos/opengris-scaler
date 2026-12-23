@@ -111,10 +111,15 @@ class SchedulerConfig(ConfigClass):
     logging_config: LoggingConfig = dataclasses.field(default_factory=LoggingConfig)
 
     allocation: AllocationUnion = dataclasses.field(
-        default_factory=EvenLoadAllocationConfig, metadata=dict(discriminator="policy")
+        default_factory=EvenLoadAllocationConfig,
+        metadata=dict(discriminator="policy", help=f"allocation policy (default: {EvenLoadAllocationConfig._tag})"),
     )
     scaling: ScalingUnion = dataclasses.field(
-        default_factory=VanillaScalingConfig, metadata=dict(discriminator="policy")
+        default_factory=VanillaScalingConfig,
+        metadata=dict(
+            discriminator="policy",
+            help=f"scaling policy (default: {VanillaScalingConfig._tag}). Waterfall requires managers in TOML.",
+        ),
     )
 
     security: SecurityConfig = dataclasses.field(default_factory=SecurityConfig)

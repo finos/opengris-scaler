@@ -41,6 +41,15 @@ def _raise_about_unknown_keys(section: str, section_data: Dict[str, Any], cls: t
         raise ValueError(f"{label}: {problem}{hint}")
 
 
+def _raise_about_missing_fields(section: str, values: Dict[str, Any], cls: type) -> None:
+    for field in dataclasses.fields(cls):
+        if not field.init or field.name in values:
+            continue
+        if field.default is dataclasses.MISSING and field.default_factory is dataclasses.MISSING:
+            tag = getattr(cls, "_tag", section)
+            raise ValueError(f"{tag} requires {section}.{field.name} in TOML")
+
+
 def _toml_key_errors(section: str, section_data: Dict[str, Any], cls: type) -> Iterable[Tuple[str, str, str]]:
     key_to_dest, nested_classes = _get_toml_keys(cls)
     for key, value in section_data.items():

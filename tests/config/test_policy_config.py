@@ -1,4 +1,5 @@
 import dataclasses
+import io
 import tempfile
 import tomllib
 import unittest
@@ -134,12 +135,81 @@ def _parse(text: str, *args: str) -> SchedulerConfig:
             return SchedulerConfig.parse("Scaler Scheduler", "scheduler")
 
 
-def _parse_all(text: str) -> ScalerAllConfig:
+def _parse_all(text: str, *args: str) -> ScalerAllConfig:
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "config.toml"
         path.write_text(_SCHEDULER_CONFIG + text, encoding="utf-8")
-        with patch("sys.argv", ["scaler", str(path)]):
+        with patch("sys.argv", ["scaler", str(path), *args]):
             return ScalerAllConfig.parse("scaler", "all", disable_config_flag=True)
+
+
+_SCHEDULER_ARGV = ["scaler_scheduler", "tcp://127.0.0.1:6378", "-osa", "tcp://127.0.0.1:6379"]
+
+
+class TestPolicyCLI(unittest.TestCase):
+    def test_independent_selectors_without_file(self) -> None:
+        for args, allocation, scaling in (
+            (list[str](), EvenLoadAllocationConfig(), VanillaScalingConfig()),
+            (["--allocation-policy", "capability"], CapabilityAllocationConfig(), VanillaScalingConfig()),
+            (["--scaling-policy", "static"], EvenLoadAllocationConfig(), StaticScalingConfig()),
+            (
+                ["--allocation-policy=capability", "--scaling-policy=static"],
+                CapabilityAllocationConfig(),
+                StaticScalingConfig(),
+            ),
+        ):
+            with self.subTest(args=args), patch("sys.argv", _SCHEDULER_ARGV + args):
+                config = SchedulerConfig.parse("Scaler Scheduler", "scheduler")
+                self.assertEqual(config.allocation, allocation)
+                self.assertEqual(config.scaling, scaling)
+
+    def test_override_only_one_selector(self) -> None:
+        text = 'allocation.policy = "capability"\nscaling.policy = "static"\nscaling.task_concurrency = 3'
+        config = _parse(text, "--allocation-policy", "even_load", "-wt", "15", "--no-protected")
+        self.assertEqual(config.allocation, EvenLoadAllocationConfig())
+        self.assertEqual(config.scaling, StaticScalingConfig(3))
+        self.assertEqual(config.worker_timeout_seconds, 15)
+        self.assertFalse(config.protected)
+        with self.assertRaisesRegex(ValueError, "scaling.*task_concurrency"):
+            _parse(text, "--scaling-policy", "vanilla")
+
+    def test_select_before_manager_validation(self) -> None:
+        args = ["--scaling-policy", "waterfall"]
+        for selector in ("", 'scaling.policy = "vanilla"'):
+            with self.subTest(selector=selector):
+                text = f'allocation.policy = "capability"\nscaling.managers.local.priority = 2\n{selector}'
+                config = _parse(text, *args)
+                self.assertEqual(config.allocation, CapabilityAllocationConfig())
+                self.assertEqual(config.scaling, WaterfallScalingConfig({"local": WaterfallManagerConfig(2)}))
+                section = tomllib.loads(_SCHEDULER_CONFIG + text)["scheduler"]
+                self.assertEqual(SchedulerConfig.parse_with_section("Scaler Scheduler", section, argv=args), config)
+                self.assertEqual(section, tomllib.loads(_SCHEDULER_CONFIG + text)["scheduler"])
+
+    def test_waterfall_requires_managers(self) -> None:
+        with (
+            patch("sys.argv", [*_SCHEDULER_ARGV, "--scaling-policy", "waterfall"]),
+            self.assertRaisesRegex(ValueError, r"waterfall requires scheduler\.scaling\.managers in TOML"),
+        ):
+            SchedulerConfig.parse("Scaler Scheduler", "scheduler")
+
+    def test_unknown_selectors_and_combined_launcher(self) -> None:
+        for flag in ("--allocation-policy", "--scaling-policy"):
+            with self.subTest(flag=flag), patch("sys.stderr", new_callable=io.StringIO) as output:
+                with self.assertRaises(SystemExit):
+                    _parse("", flag, "unknown")
+                self.assertIn(f"argument {flag}: invalid choice", output.getvalue())
+                with self.assertRaises(SystemExit):
+                    _parse_all("", flag, "capability")
+                self.assertIn(f"unrecognized arguments: {flag}", output.getvalue())
+
+    def test_help_only_exposes_selectors(self) -> None:
+        with patch("sys.stdout", new_callable=io.StringIO) as output, self.assertRaises(SystemExit) as exit_status:
+            _parse("", "--help")
+        self.assertEqual(exit_status.exception.code, 0)
+        help_text = " ".join(output.getvalue().split())
+        self.assertIn("--allocation-policy {even_load,capability}", help_text)
+        self.assertIn("--scaling-policy {static,vanilla,waterfall,capability}", help_text)
+        self.assertNotRegex(help_text, r"--[\w-]*(manager|concurrency|priority)")
 
 
 class TestPolicyTOML(unittest.TestCase):
