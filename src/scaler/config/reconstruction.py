@@ -17,9 +17,9 @@ ConfigClass.from_args()
 """
 
 import dataclasses
-from typing import Any, Dict, Optional, Type, TypeVar
+from typing import Any, Dict, Optional, Type, TypeVar, get_args, get_origin
 
-from scaler.config.loading import _toml_section_defaults, _warn_about_unknown_keys
+from scaler.config.loading import _raise_about_unknown_keys, _toml_section_defaults, _warn_about_unknown_keys
 from scaler.config.type_utils import (
     get_list_type,
     get_optional_type,
@@ -34,7 +34,7 @@ from scaler.config.type_utils import (
 T = TypeVar("T")
 
 
-def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any]) -> T:
+def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any], *, strict: bool = False) -> T:
     """Build a ConfigClass instance from a raw TOML section dict.
 
     This is the TOML-only reconstruction path.  It is called by _from_args
@@ -63,7 +63,10 @@ def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any]) -> T:
           *same* ``data`` dict.  This lets multiple composed
           classes share a single flat TOML section.
 
-    * Type coercion: the same precedence as ``_from_args`` is used - the
+    * ``strict=True`` rejects unknown keys and validates native TOML values without CLI coercion.
+      It applies to nested tagged unions and typed dictionary entries, not worker manager lists.
+
+    * By default, type coercion follows ``_from_args`` - the
       field's explicit ``type`` metadata (if any) is tried first, then the
       type derived from the field's Python type annotation.  This ensures
       e.g. enum fields with an explicit ``type`` constructor and
@@ -71,8 +74,46 @@ def _from_section(config_cls: Type[T], section: str, data: Dict[str, Any]) -> T:
 
     Note: this function reads ``data`` without mutating it.
     """
-    _warn_about_unknown_keys(section, data, config_cls)
-    return _from_args(config_cls, _toml_section_defaults(data, config_cls))
+    if not strict:
+        _warn_about_unknown_keys(section, data, config_cls)
+        return _from_args(config_cls, _section_values(config_cls, section, data))
+
+    if not isinstance(data, dict):
+        raise ValueError(f"{section} must be a TOML table")
+    _raise_about_unknown_keys(section, data, config_cls)
+    values = _section_values(config_cls, section, data)
+    try:
+        return config_cls(**values)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{section}: {error}") from error
+
+
+def _section_values(config_cls: type, section: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    values = _toml_section_defaults(data, config_cls)
+    for field in dataclasses.fields(config_cls):
+        if field.name not in values:
+            continue
+        value = values[field.name]
+        label = f"{section}.{field.name}"
+        if "discriminator" in field.metadata and is_union(field.type):
+            member, fields = _select_tagged_config(
+                field.type, field.metadata["discriminator"], label, value, field.default_factory
+            )
+            values[field.name] = _from_section(member, label, fields, strict=True)
+            continue
+
+        annotation = get_optional_type(field.type) if is_optional(field.type) else field.type
+        if get_origin(annotation) is not dict:
+            continue
+        args = get_args(annotation)
+        if len(args) != 2 or args[0] is not str or not is_config_class(args[1]):
+            continue
+        if not isinstance(value, dict):
+            raise ValueError(f"{label} must be a TOML table")
+        values[field.name] = {
+            key: _from_section(args[1], f"{label}[{key!r}]", entry, strict=True) for key, entry in value.items()
+        }
+    return values
 
 
 def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[Dict[str, Any]] = None) -> T:
@@ -140,21 +181,13 @@ def _from_args(config_cls: Type[T], kwargs: Dict[str, Any], toml_data: Optional[
                 else:
                     result_kwargs[field.name] = None
             elif is_list(field.type) and is_union(inner_type):
-                # Discriminated union: e.g. List[Union[NativeConfig, SymphonyConfig]]
-                # where each item has a "type" key that selects the concrete class.
-                discriminator = field.metadata["discriminator"]
-                tag_map = {m._tag: m for m in get_union_args(inner_type)}
                 items = raw if isinstance(raw, list) else [raw]
                 result_kwargs[field.name] = []
                 for item_i, item in enumerate(items):
-                    # The discriminator chooses the class, so it is no field of that class.
-                    fields = {key: value for key, value in item.items() if key != discriminator}
                     # Items can share a type, so a warning names the item by its position.
                     label = f"{section_name} #{item_i + 1}"
-                    tag = item.get(discriminator)
-                    if tag not in tag_map:
-                        raise ValueError(f"{label}: {discriminator} must be one of {', '.join(tag_map)}, got {tag!r}")
-                    result_kwargs[field.name].append(_from_section(tag_map[tag], label, fields))
+                    member, fields = _select_tagged_config(inner_type, field.metadata["discriminator"], label, item)
+                    result_kwargs[field.name].append(_from_section(member, label, fields))
             elif isinstance(raw, dict):
                 # Single TOML table [section]: reconstruct one instance.
                 # If the field expects a list, wrap the single instance.
@@ -243,3 +276,18 @@ def _from_args_with_subcommands(cls: Type[T], kwargs: Dict[str, Any], dest: str)
             wrapper_kwargs[field.name] = kwargs.pop(field.name)
 
     return cls(**wrapper_kwargs)
+
+
+def _select_tagged_config(
+    union: Any, discriminator: str, label: str, data: Any, default_factory: Any = dataclasses.MISSING
+) -> tuple[type, dict[str, Any]]:
+    if not isinstance(data, dict):
+        raise ValueError(f"{label} must be a TOML table")
+    if discriminator not in data and default_factory is not dataclasses.MISSING:
+        return type(default_factory()), data
+
+    tag_map = {member._tag: member for member in get_union_args(union)}
+    tag = data.get(discriminator)
+    if not isinstance(tag, str) or tag not in tag_map:
+        raise ValueError(f"{label}: {discriminator} must be one of {', '.join(tag_map)}, got {tag!r}")
+    return tag_map[tag], {key: value for key, value in data.items() if key != discriminator}

@@ -32,15 +32,25 @@ def _load_toml(config_path: str, sections: Tuple[str, ...]) -> Dict[str, Any]:
 
 def _warn_about_unknown_keys(section: str, section_data: Dict[str, Any], cls: type) -> None:
     """A misspelled key leaves the default of the right one in place, and nothing else would show it."""
+    for label, problem, hint in _toml_key_errors(section, section_data, cls):
+        _print_warning(f"ignoring {problem} in [{label}]{hint}")
+
+
+def _raise_about_unknown_keys(section: str, section_data: Dict[str, Any], cls: type) -> None:
+    for label, problem, hint in _toml_key_errors(section, section_data, cls):
+        raise ValueError(f"{label}: {problem}{hint}")
+
+
+def _toml_key_errors(section: str, section_data: Dict[str, Any], cls: type) -> Iterable[Tuple[str, str, str]]:
     key_to_dest, nested_classes = _get_toml_keys(cls)
     for key, value in section_data.items():
         name = key.replace("-", "_")
         if name in nested_classes and isinstance(value, dict):
-            _warn_about_unknown_keys(f"{section}.{key}", value, nested_classes[name])
+            yield from _toml_key_errors(f"{section}.{key}", value, nested_classes[name])
         elif name in nested_classes:
-            _print_warning(f"ignoring config key {key} in [{section}], which must be a table")
+            yield section, f"config key {key}", ", which must be a table"
         elif name not in key_to_dest:
-            _print_warning(f"ignoring unknown config key {key} in [{section}]{_suggest(name, key_to_dest)}")
+            yield section, f"unknown config key {key}", _suggest(name, key_to_dest)
 
 
 def _print_warning(message: str) -> None:
