@@ -49,11 +49,6 @@ logging_paths = ["/dev/stdout"]
 # Log level: DEBUG, INFO, WARNING, ERROR, or CRITICAL.
 logging_level = "INFO"
 
-# ── Policy ─────────────────────────────────────────────────────────────────────
-# Policy engine type (currently only "simple" is supported).
-policy_engine_type = "simple"
-
-# Scheduling policy string.
-#   allocate: how tasks are assigned to workers — "even_load"
-#   scaling:  automatic worker scaling         — "vanilla" (demand-driven)
-policy_content = "allocate=even_load; scaling=vanilla"
+# ── Task allocation and scaling policies ─────────────────────────────────────────────────────────────────────
+allocation.policy = "even_load"
+scaling.policy = "vanilla"

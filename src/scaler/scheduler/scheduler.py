@@ -40,7 +40,7 @@ from scaler.scheduler.controllers.task_controller import VanillaTaskController
 from scaler.scheduler.controllers.worker_controller import VanillaWorkerController
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.otel_metrics import EventLoopLagMonitor
-from scaler.scheduler.policies.utility import create_policies
+from scaler.scheduler.policies.utility import create_allocation_policy, create_scaling_policy
 from scaler.utility.event_loop import create_async_loop_routine
 from scaler.utility.exceptions import ClientShutdownException, ObjectStorageException
 from scaler.utility.identifiers import ClientID, WorkerID
@@ -77,9 +77,8 @@ class Scheduler:
         )
         self._binder_monitor: AsyncPublisher = self._backend.create_async_publisher(identity=self._identity)
 
-        self._allocation_policy, self._scaling_policy = create_policies(
-            config.policy.policy_engine_type, config.policy.policy_content
-        )
+        self._allocation_policy = create_allocation_policy(config.allocation)
+        self._scaling_policy = create_scaling_policy(config.scaling)
 
         self._client_manager = VanillaClientController(config_controller=self._config_controller)
         self._object_controller = VanillaObjectController(config_controller=self._config_controller)

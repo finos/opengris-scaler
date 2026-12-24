@@ -3,6 +3,8 @@ from typing import Dict, List
 
 from typing_extensions import override
 
+from scaler.config.common.policy import VanillaManagerConfig, VanillaScalingConfig
+from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -24,7 +26,7 @@ class TestVanillaScalingPolicy(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
-        self.policy = VanillaScalingPolicy({})
+        self.policy = create_scaling_policy(VanillaScalingConfig())
 
     def _single_request(
         self,
@@ -196,15 +198,17 @@ class TestFloorHeldWorkerCount(unittest.TestCase):
 
 
 class TestVanillaBounds(unittest.TestCase):
-    """Bounds reach a manager through the policy and the scaling string."""
+    """Configured bounds determine the requested worker count."""
 
     @override
     def setUp(self) -> None:
         setup_logger()
 
     def test_an_idle_pinned_pool_keeps_the_scaling_manager_at_zero_through_the_policy(self) -> None:
-        policy = VanillaScalingPolicy(
-            {WorkerManagerID(b"native"): WorkerManagerBounds(max_task_concurrency=8, min_task_concurrency=8)}
+        policy = create_scaling_policy(
+            VanillaScalingConfig(
+                managers={"native": VanillaManagerConfig(min_task_concurrency=8, max_task_concurrency=8)}
+            )
         )
         native_workers = {WorkerID(f"native-{i}".encode()): _create_mock_worker_heartbeat() for i in range(8)}
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(5)}
@@ -222,9 +226,13 @@ class TestVanillaBounds(unittest.TestCase):
 
         self.assertEqual(commands[0].setDesiredTaskConcurrencyRequests[0].taskConcurrency, 0)
 
-    def test_bounds_parse_from_the_scaling_string(self) -> None:
-        """`vanilla[id:max[:min], ...]` sets each manager's bounds; an empty max leaves the cap to the manager."""
-        policy = create_scaling_policy("vanilla[native-local:8:8, ecs-burst:100, warm::2]")
+    def test_factory_preserves_manager_bounds(self) -> None:
+        managers = {
+            "native-local": VanillaManagerConfig(min_task_concurrency=8, max_task_concurrency=8),
+            "ecs-burst": VanillaManagerConfig(max_task_concurrency=100),
+            "warm": VanillaManagerConfig(min_task_concurrency=2),
+        }
+        policy = create_scaling_policy(VanillaScalingConfig(managers=managers))
         assert isinstance(policy, VanillaScalingPolicy)
         self.assertEqual(
             policy._bounds,
@@ -235,22 +243,18 @@ class TestVanillaBounds(unittest.TestCase):
             },
         )
 
-    def test_invalid_bounds_are_refused(self) -> None:
-        for scaling in [
-            "vanilla[]",
-            "vanilla[native]",
-            "vanilla[native:8:8",
-            "vanilla[:8]",
-            "vanilla[native:4:8]",
-            "vanilla[native:-1]",
-            "vanilla[native:many]",
-            "vanilla[native:8:8:8]",
-            "vanilla[native:8, native:4]",
-            "capability[native:8]",
-        ]:
-            with self.subTest(scaling=scaling):
-                with self.assertRaises(ValueError):
-                    create_scaling_policy(scaling)
+    def test_floor_without_configured_cap_respects_advertised_maximum(self) -> None:
+        manager_id = WorkerManagerID(b"warm")
+        policy = create_scaling_policy(
+            VanillaScalingConfig(managers={"warm": VanillaManagerConfig(min_task_concurrency=2)})
+        )
+        for advertised, expected in ((NO_LIMIT, 2), (1, 1), (0, 0)):
+            with self.subTest(advertised=advertised):
+                info = _create_worker_manager_info(manager_id, max_task_concurrency=advertised)
+                state = build_cluster_state({}, {}, {manager_id: info})
+                (command,) = policy.get_scaling_commands(worker_manager_id=manager_id, cluster_state=state)
+                (request,) = command.setDesiredTaskConcurrencyRequests
+                self.assertEqual(request.taskConcurrency, expected)
 
 
 class TestVanillaDeclarativeEquivalents(unittest.TestCase):
@@ -259,7 +263,7 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
-        self.policy = VanillaScalingPolicy({})
+        self.policy = create_scaling_policy(VanillaScalingConfig())
 
     def test_drain_all_when_idle(self) -> None:
         """With workers connected and no tasks, the policy targets desired=0 and emits
