@@ -64,7 +64,10 @@ class AddressConfig(ConfigType):
 
         if socket_type_enum in _TYPES_WITH_PORT:
             authority, _, path_rest = rest.partition("/")
-            host, port_str = authority.rsplit(":", 1)
+            host, separator, port_str = authority.rpartition(":")
+            if not separator:
+                raise ValueError(f"type {socket_type} should have `port`")
+
             try:
                 port_int = int(port_str)
             except ValueError:
