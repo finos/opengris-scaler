@@ -14,6 +14,8 @@ from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.type_utils import parse_bool
+from scaler.config.types.address import AddressConfig
+from scaler.config.types.http import HTTPConfig
 
 
 class MockArgParser:
@@ -79,24 +81,21 @@ class TestConfigClass(unittest.TestCase):
         MyConfig.configure_parser(parser)  # type: ignore[arg-type]
         args = parser.args
 
+        # a ConfigType is parsed by a wrapper of its from_string()
+        for arg_i in (3, 5):
+            config_type_value = args[arg_i][1].pop("type")("value")
+            self.assertIsInstance(config_type_value, MyConfigType)
+            self.assertEqual(str(config_type_value), "value")
+
         # Q: What is the "dest" kwarg?
         # A: It sets the key returned in dict when arguments are parsed
         # it helps us be more robust, we know exactly what the key will be
         self.assertEqual(args[0], (("--my-int",), {"type": int, "dest": "my_int"}))
         self.assertEqual(args[1], (("positional_one",), {"type": str}))
         self.assertEqual(args[2], (("positional_two",), {"type": str}))
-        self.assertEqual(
-            args[3],
-            (("--config-type", "-ct"), {"type": MyConfigType.from_string, "help": "help", "dest": "config_type"}),
-        )
+        self.assertEqual(args[3], (("--config-type", "-ct"), {"help": "help", "dest": "config_type"}))
         self.assertEqual(args[4], (("--optional-int",), {"type": int, "required": False, "dest": "optional_int"}))
-        self.assertEqual(
-            args[5],
-            (
-                ("--optional-config-type",),
-                {"type": MyConfigType.from_string, "required": False, "dest": "optional_config_type"},
-            ),
-        )
+        self.assertEqual(args[5], (("--optional-config-type",), {"required": False, "dest": "optional_config_type"}))
         self.assertEqual(args[6], (("--a-bool",), {"type": parse_bool, "dest": "a_bool"}))
         self.assertEqual(args[7], (("--flag",), {"action": "store_true", "dest": "flag"}))
         self.assertEqual(args[8], (("--list-one",), {"type": int, "nargs": "*", "dest": "list_one"}))
@@ -121,6 +120,37 @@ class TestConfigClass(unittest.TestCase):
             ),
         )
         self.assertEqual(args[13], (("--new-name",), {"type": int, "default": 0, "dest": "renamed"}))
+
+    def test_the_command_line_shows_why_a_config_type_rejects_a_value(self) -> None:
+        @dataclasses.dataclass
+        class MyConfig(ConfigClass):
+            bind_address: AddressConfig = dataclasses.field(metadata=dict(positional=True))
+            monitor_address: Optional[AddressConfig] = None
+            http_address: Optional[HTTPConfig] = None
+            peers: List[AddressConfig] = dataclasses.field(default_factory=list)
+
+        address = "tcp://127.0.0.1:1234"
+        expected_format = "valid address config should be like tcp://127.0.0.1:12345"
+        cases: List[Tuple[List[str], str]] = [
+            (["invalid"], f"argument bind_address: {expected_format}"),
+            (["tcp://127.0.0.1"], "argument bind_address: type tcp should have `port`"),
+            ([address, "--monitor-address", "invalid"], f"argument --monitor-address: {expected_format}"),
+            ([address, "--peers", address, "invalid"], f"argument --peers: {expected_format}"),
+            # HTTPConfig raises a TypeError for an empty host
+            (
+                [address, "--http-address", ":80"],
+                "argument --http-address: Host should be a non-empty string, given ''",
+            ),
+        ]
+        for argv, message in cases:
+            with (
+                self.subTest(argv=argv),
+                patch("sys.argv", ["script", *argv]),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit),
+            ):
+                MyConfig.parse("script", "my_config")
+            self.assertEqual(stderr.getvalue().splitlines()[-1], f"script: error: {message}")
 
     @patch("sys.argv", ["script"])
     def test_empty(self) -> None:
