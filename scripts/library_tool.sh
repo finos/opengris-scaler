@@ -3,7 +3,7 @@ set -e
 # This script builds and installs the required 3rd party C++ libraries.
 #
 # Usage:
-#       ./scripts/library_tool.sh [capnp|libuv|openssl|emsdk|zlib|abseil|protobuf|curl|nlohmann_json|opentelemetry_cpp] [download|compile|install] [--prefix=PREFIX] [--target=native|wasm]
+#       ./scripts/library_tool.sh [capnp|libuv|openssl|emsdk|zlib|abseil|protobuf|curl|nlohmann_json|opentelemetry_cpp|googletest] [download|compile|install] [--prefix=PREFIX] [--target=native|wasm]
 #
 # --target=wasm cross-compiles capnp/libuv against the Emscripten toolchain.
 # It expects emcc/emcmake on PATH (source thirdparties/emsdk/emsdk_env.sh first)
@@ -35,6 +35,7 @@ CURL_VERSION="8.21.0"
 NLOHMANN_JSON_VERSION="3.12.0"
 OPENTELEMETRY_PROTO_VERSION="1.11.0"
 OPENTELEMETRY_CPP_VERSION="1.30.0"
+GOOGLETEST_VERSION="1.17.0"
 # emsdk version must match the Pyodide xbuildenv/kernel used for the wasm wheel build
 # (currently 5.0.3 -> Pyodide 314.0.0 -> CPython 3.14).
 EMSDK_VERSION="5.0.3"
@@ -85,7 +86,7 @@ fi
 PREFIX=$(mkdir -p "${PREFIX}" && cd "${PREFIX}" && pwd)
 
 show_help() {
-    echo "Usage: ./library_tool.sh [capnp|libuv|openssl|emsdk|zlib|abseil|protobuf|curl|nlohmann_json|opentelemetry_cpp] [download|compile|install] [--prefix=DIR] [--target=native|wasm]"
+    echo "Usage: ./library_tool.sh [capnp|libuv|openssl|emsdk|zlib|abseil|protobuf|curl|nlohmann_json|opentelemetry_cpp|googletest] [download|compile|install] [--prefix=DIR] [--target=native|wasm]"
     exit 1
 }
 
@@ -127,7 +128,7 @@ require_emscripten() {
     fi
 }
 
-# Usage: native_only <library>; the span exporter's libraries have no wasm build, like the module that uses them
+# Usage: native_only <library>; the span exporter's libraries and googletest have no wasm build, like their users
 native_only() {
     if [[ "$TARGET" == "wasm" ]]; then
         echo "$1 --target=wasm is not supported; it is built natively only."
@@ -435,6 +436,22 @@ elif [ "$1" == "opentelemetry_cpp" ]; then
             -DOPENTELEMETRY_INSTALL=ON
     elif [ "$2" == "install" ]; then
         cmake_install "${OPENTELEMETRY_CPP_FOLDER_NAME}"
+    else
+        show_help
+    fi
+elif [ "$1" == "googletest" ]; then
+    native_only googletest
+    GOOGLETEST_FOLDER_NAME="googletest-${GOOGLETEST_VERSION}"
+
+    if [ "$2" == "download" ]; then
+        download_tar_gz \
+            "https://github.com/google/googletest/archive/refs/tags/v${GOOGLETEST_VERSION}.tar.gz" \
+            "${GOOGLETEST_FOLDER_NAME}"
+    elif [ "$2" == "compile" ]; then
+        extract_tar_gz "${GOOGLETEST_FOLDER_NAME}"
+        cmake_compile "${GOOGLETEST_FOLDER_NAME}" -DBUILD_GMOCK=OFF -DINSTALL_GTEST=ON
+    elif [ "$2" == "install" ]; then
+        cmake_install "${GOOGLETEST_FOLDER_NAME}"
     else
         show_help
     fi

@@ -55,6 +55,9 @@ runs:
         ./scripts/library_tool.sh opentelemetry_cpp download
         ./scripts/library_tool.sh opentelemetry_cpp compile --prefix="$SCALER_THIRDPARTY_PREFIX"
         ./scripts/library_tool.sh opentelemetry_cpp install --prefix="$SCALER_THIRDPARTY_PREFIX"
+        ./scripts/library_tool.sh googletest download
+        ./scripts/library_tool.sh googletest compile --prefix="$SCALER_THIRDPARTY_PREFIX"
+        ./scripts/library_tool.sh googletest install --prefix="$SCALER_THIRDPARTY_PREFIX"
 
     - name: Download, Compile, And Install Libraries (Windows)
       shell: pwsh
@@ -87,6 +90,9 @@ runs:
         ./scripts/library_tool.ps1 opentelemetry_cpp download
         ./scripts/library_tool.ps1 opentelemetry_cpp compile --prefix="$env:SCALER_THIRDPARTY_PREFIX"
         ./scripts/library_tool.ps1 opentelemetry_cpp install --prefix="$env:SCALER_THIRDPARTY_PREFIX"
+        ./scripts/library_tool.ps1 googletest download
+        ./scripts/library_tool.ps1 googletest compile --prefix="$env:SCALER_THIRDPARTY_PREFIX"
+        ./scripts/library_tool.ps1 googletest install --prefix="$env:SCALER_THIRDPARTY_PREFIX"
 
     - name: Save Installed Libraries
       if: steps.installed-libraries.outputs.cache-hit != 'true'

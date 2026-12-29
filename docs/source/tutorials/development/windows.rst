@@ -32,21 +32,16 @@ From an **Administrator Developer PowerShell for VS 2022**, allow script executi
 Third-Party Libraries
 ~~~~~~~~~~~~~~~~~~~~~
 
-From the project root, download, compile, and install Cap'n Proto, libuv, and OpenSSL:
+From the project root, download, compile, and install the C++ libraries:
 
 .. code:: powershell
 
-    .\scripts\library_tool.ps1 capnp download
-    .\scripts\library_tool.ps1 libuv download
-    .\scripts\library_tool.ps1 openssl download
-
-    .\scripts\library_tool.ps1 capnp compile
-    .\scripts\library_tool.ps1 libuv compile
-    .\scripts\library_tool.ps1 openssl compile
-
-    .\scripts\library_tool.ps1 capnp install
-    .\scripts\library_tool.ps1 libuv install
-    .\scripts\library_tool.ps1 openssl install
+    $libraries = "capnp", "libuv", "openssl", "zlib", "abseil", "protobuf", "curl", "nlohmann_json", "opentelemetry_cpp", "googletest"
+    foreach ($library in $libraries) {
+        .\scripts\library_tool.ps1 $library download
+        .\scripts\library_tool.ps1 $library compile
+        .\scripts\library_tool.ps1 $library install
+    }
 
 Build C++ Components
 --------------------

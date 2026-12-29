@@ -37,6 +37,9 @@ RUN /tmp/scaler-scripts/library_tool.sh capnp download \
     && /tmp/scaler-scripts/library_tool.sh opentelemetry_cpp download \
     && /tmp/scaler-scripts/library_tool.sh opentelemetry_cpp compile \
     && /tmp/scaler-scripts/library_tool.sh opentelemetry_cpp install \
+    && /tmp/scaler-scripts/library_tool.sh googletest download \
+    && /tmp/scaler-scripts/library_tool.sh googletest compile \
+    && /tmp/scaler-scripts/library_tool.sh googletest install \
     && /tmp/scaler-scripts/library_tool.sh emsdk download \
     && /tmp/scaler-scripts/library_tool.sh emsdk compile \
     && /tmp/scaler-scripts/library_tool.sh emsdk install \
