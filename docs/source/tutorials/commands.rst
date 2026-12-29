@@ -30,6 +30,24 @@ All commands support either command line or ``--config <toml config>``/``-c <tom
 - Precedence: ``Command-line flags > TOML settings > built-in defaults``.
 - A config file can hold every argument of a command, also the required ones.
 - Key naming: long CLI flags converted to snake case (for example, ``--max-task-concurrency`` -> ``max_task_concurrency``).
+- An option with several values is a native list or table in TOML, and a comma-separated string there is an error:
+
+  .. list-table::
+     :header-rows: 1
+
+     * - Command line
+       - TOML
+     * - ``--per-worker-capabilities linux,gpu``
+       - ``per_worker_capabilities = ["linux", "gpu"]``
+     * - ``--ecs-subnets subnet-a,subnet-b``
+       - ``ecs_subnets = ["subnet-a", "subnet-b"]``
+     * - ``--security-group-ids sg-a,sg-b``
+       - ``security_group_ids = ["sg-a", "sg-b"]``
+     * - ``--instance-tags Name=my-worker,Env=prod``
+       - ``instance_tags = { Name = "my-worker", Env = "prod" }``
+     * - ``--logging-paths /dev/stdout scaler.log``
+       - ``logging_paths = ["/dev/stdout", "scaler.log"]``
+
 - A command ignores a key or a section that it does not know, and prints a warning with the name that comes closest.
 - Unified launcher: ``scaler`` reads the ``[object_storage_server]``, ``[scheduler]``, ``[[worker_manager]]``, and ``[gui]`` sections.
 
@@ -116,7 +134,7 @@ Scaler examples
             scheduler_address = "tcp://127.0.0.1:6378"
             object_storage_address = "tcp://127.0.0.1:6379"
             worker_manager_id = "wm-ecs"
-            ecs_subnets = "subnet-0abc123,subnet-0def456"
+            ecs_subnets = ["subnet-0abc123", "subnet-0def456"]
             ecs_cluster = "scaler-cluster"
             ecs_task_definition = "scaler-task-definition"
             ecs_task_image = "public.ecr.aws/v4u8j8r6/scaler:latest"
@@ -710,7 +728,7 @@ AWS ECS (Fargate) worker manager.
             scheduler_address = "tcp://127.0.0.1:6378"
             object_storage_address = "tcp://127.0.0.1:6379"
             worker_manager_id = "wm-ecs"
-            ecs_subnets = "subnet-0abc123,subnet-0def456"
+            ecs_subnets = ["subnet-0abc123", "subnet-0def456"]
             ecs_cluster = "scaler-cluster"
             ecs_task_definition = "scaler-task-definition"
             aws_region = "us-east-1"

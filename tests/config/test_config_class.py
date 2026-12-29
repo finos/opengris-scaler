@@ -1,9 +1,10 @@
 import contextlib
 import dataclasses
 import io
+import tomllib
 import unittest
 from enum import Enum
-from typing import Any, Dict, List, Optional, Self, Tuple
+from typing import Any, Dict, List, Optional, Self, Tuple, Type
 from unittest.mock import mock_open, patch
 
 from typing_extensions import override
@@ -13,9 +14,19 @@ from scaler.config.mixins import ConfigType
 from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.scheduler import SchedulerConfig
-from scaler.config.type_utils import parse_bool
+from scaler.config.type_utils import parse_bool, parse_comma_separated_dict, parse_comma_separated_list
 from scaler.config.types.address import AddressConfig
+from scaler.config.types.capability import CapabilitiesConfig
 from scaler.config.types.http import HTTPConfig
+
+
+@dataclasses.dataclass
+class _MultipleValuesConfig(ConfigClass):
+    capabilities: CapabilitiesConfig = dataclasses.field(default_factory=CapabilitiesConfig)
+    subnets: List[str] = dataclasses.field(default_factory=list, metadata=dict(type=parse_comma_separated_list))
+    paths: Tuple[str, ...] = dataclasses.field(default=(), metadata=dict(type=str, nargs="*"))
+    tags: Dict[str, str] = dataclasses.field(default_factory=dict, metadata=dict(type=parse_comma_separated_dict))
+    monitor_address: Optional[AddressConfig] = None
 
 
 class MockArgParser:
@@ -151,6 +162,65 @@ class TestConfigClass(unittest.TestCase):
             ):
                 MyConfig.parse("script", "my_config")
             self.assertEqual(stderr.getvalue().splitlines()[-1], f"script: error: {message}")
+
+    def _parse_toml(self, config_class: Type[ConfigClass], toml: str) -> Any:
+        return config_class.parse_with_section("script", tomllib.loads(toml), argv=[])
+
+    def test_toml_takes_native_lists_and_tables(self) -> None:
+        config = self._parse_toml(
+            _MultipleValuesConfig,
+            """
+            capabilities = ["linux", "gpu"]
+            subnets = ["subnet-a", "subnet-b"]
+            paths = ["a.log"]
+            tags = { Name = "my-worker" }
+            """,
+        )
+        self.assertEqual(config.capabilities, CapabilitiesConfig.from_set({"linux", "gpu"}))
+        self.assertEqual(config.subnets, ["subnet-a", "subnet-b"])
+        self.assertEqual(config.paths, ["a.log"])
+        self.assertEqual(config.tags, {"Name": "my-worker"})
+
+    def test_toml_takes_empty_lists_and_tables(self) -> None:
+        config = self._parse_toml(_MultipleValuesConfig, "capabilities = []\nsubnets = []\ntags = {}")
+        self.assertEqual(config, _MultipleValuesConfig())
+
+    def test_toml_rejects_a_value_of_the_wrong_shape(self) -> None:
+        cases: List[Tuple[str, str]] = [
+            (
+                'capabilities = "linux, gpu"',
+                """capabilities must be a list, such as ["linux", "gpu"], got 'linux, gpu'""",
+            ),
+            ('subnets = "subnet-a"', """subnets must be a list, such as ["subnet-a"], got 'subnet-a'"""),
+            ('paths = "a.log"', """paths must be a list, such as ["a.log"], got 'a.log'"""),
+            (
+                'tags = "Name=my-worker"',
+                """tags must be a table of strings, such as { key = "value" }, got 'Name=my-worker'""",
+            ),
+            ("tags = { N = 1 }", """tags must be a table of strings, such as { key = "value" }, got {'N': 1}"""),
+            ("subnets = [1]", "subnets must be a list of strings, got [1]"),
+            ("capabilities = [1]", "capabilities: Capability names must be strings"),
+            (
+                'capabilities = ["linux,gpu"]',
+                "capabilities: Invalid capability name 'linux,gpu'. "
+                "Use one or more letters, digits, dots, underscores or hyphens only.",
+            ),
+            (
+                'monitor-address = ["tcp://127.0.0.1:1234"]',
+                "monitor-address must be a single value, got ['tcp://127.0.0.1:1234']",
+            ),
+        ]
+        for toml, message in cases:
+            with self.subTest(toml=toml), self.assertRaises(ValueError) as context:
+                self._parse_toml(_MultipleValuesConfig, toml)
+            self.assertEqual(str(context.exception), message)
+
+    def test_the_command_line_takes_comma_separated_values(self) -> None:
+        argv = ["--capabilities", "linux,gpu", "--subnets", "subnet-a,subnet-b", "--tags", "Name=my-worker,Env=prod"]
+        config = _MultipleValuesConfig.parse_with_section("script", {"capabilities": ["cpu"]}, argv=argv)
+        self.assertEqual(config.capabilities, CapabilitiesConfig.from_set({"linux", "gpu"}))
+        self.assertEqual(config.subnets, ["subnet-a", "subnet-b"])
+        self.assertEqual(config.tags, {"Name": "my-worker", "Env": "prod"})
 
     @patch("sys.argv", ["script"])
     def test_empty(self) -> None:

@@ -172,7 +172,7 @@ function buildWorkerManagerTable(wm, cfg, ctx) {
       aws_region: cfg.region,
       ecs_cluster: wm.ecsCluster || "scaler-cluster",
       ecs_task_image: wm.ecsTaskImage || "",
-      ecs_subnets: wm.ecsSubnets || "",
+      ecs_subnets: TOML.inline((wm.ecsSubnets || "").split(",").map((s) => s.trim()).filter(Boolean)),
       ecs_task_definition: wm.ecsTaskDefinition || "scaler-task-definition",
       ecs_task_cpu: wm.ecsTaskCpu || 4,
       ecs_task_memory_gb: wm.ecsTaskMemory || 30,
@@ -354,7 +354,7 @@ function configFromToml(toml) {
       return Object.assign(base, {
         ecsCluster: wm.ecs_cluster || "",
         ecsTaskImage: wm.ecs_task_image || "",
-        ecsSubnets: wm.ecs_subnets || "",
+        ecsSubnets: (wm.ecs_subnets || []).join(","),
         ecsTaskDefinition: wm.ecs_task_definition || "",
         ecsTaskCpu: wm.ecs_task_cpu || 4,
         ecsTaskMemory: wm.ecs_task_memory_gb || 30,

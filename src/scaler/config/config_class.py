@@ -67,6 +67,13 @@ class ConfigClass:
     level = "DEBUG"           # will NOT be recognised
     ```
 
+    A list or `Dict` field takes a native TOML list or table, never the comma-separated string of the command line:
+    ```
+    [my_section]
+    my_list = ["a", "b"]
+    my_dict = { key = "value" }
+    ```
+
     ## Environment Variables
 
     Any parameter can be configured to read from an environment variable by adding `env_var="NAME"` to the field
@@ -187,6 +194,7 @@ class ConfigClass:
     Special handling is implemented for several common types:
     - `bool`: parses from "true" and "false", and all upper/lower case variants
     - subclasses of `ConfigType`: uses the `.from_string()` method
+    - subclasses of `ListConfigType`: also uses the `.from_list()` method, for a list in a config file
     - `Optional[T]`, `T | None`: parsed as `T` and sets `required=False`
     - `List[T]`, `list[T]`: parsed as `T`, and sets `nargs="*"`
     - sublcasses of `enum.Enum`: values are parsed by name

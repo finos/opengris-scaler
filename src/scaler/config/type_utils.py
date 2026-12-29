@@ -3,7 +3,7 @@ import enum
 import typing
 from typing import Any, Dict, List, Tuple, Type
 
-from scaler.config.mixins import ConfigType
+from scaler.config.mixins import ConfigType, ListConfigType
 
 
 def parse_bool(s: str) -> bool:
@@ -68,6 +68,16 @@ def is_list(ty: Any) -> bool:
     return typing.get_origin(ty) is list or ty is list
 
 
+def is_tuple(ty: Any) -> bool:
+    """determines if `ty` is typing.Tuple or tuple"""
+    return typing.get_origin(ty) is tuple or ty is tuple
+
+
+def is_dict(ty: Any) -> bool:
+    """determines if `ty` is typing.Dict or dict"""
+    return typing.get_origin(ty) is dict or ty is dict
+
+
 def get_list_type(ty: Any) -> type:
     """get the generic type of a typing.List[T] or list[T]"""
     return typing.get_args(ty)[0]
@@ -79,6 +89,11 @@ def is_config_type(ty: Any) -> bool:
         return issubclass(ty, ConfigType)
     except TypeError:
         return False
+
+
+def is_list_config_type(ty: Any) -> bool:
+    """determines if ty is a subclass of ListConfigType"""
+    return is_config_type(ty) and issubclass(ty, ListConfigType)
 
 
 def is_config_class(ty: Any) -> bool:

@@ -28,7 +28,7 @@ policy_content = "allocate=even_load; scaling=vanilla"
 type = "native"
 max_task_concurrency = 8
 worker_manager_id = "my-manager"
-per_worker_capabilities = "linux,cpu"
+per_worker_capabilities = ["linux", "cpu"]
 death_timeout_seconds = 600
 logging_level = "INFO"
 logging_paths = ["/dev/stdout", "/var/log/scaler/worker.log"]

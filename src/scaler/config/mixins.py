@@ -1,5 +1,5 @@
 import abc
-from typing import Self
+from typing import List, Self
 
 
 class ConfigType(metaclass=abc.ABCMeta):
@@ -12,4 +12,13 @@ class ConfigType(metaclass=abc.ABCMeta):
 
     @abc.abstractmethod
     def __str__(self) -> str:
+        pass
+
+
+class ListConfigType(ConfigType):
+    """A ConfigType that holds several names: a string on the command line, a list in a config file."""
+
+    @classmethod
+    @abc.abstractmethod
+    def from_list(cls, values: List[str]) -> Self:
         pass

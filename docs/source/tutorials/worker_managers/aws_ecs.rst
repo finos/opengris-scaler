@@ -137,7 +137,7 @@ services:
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
          worker_manager_id = "wm-ecs"
-         ecs_subnets = "subnet-0abc1234def56789a"
+         ecs_subnets = ["subnet-0abc1234def56789a"]
          aws_region = "us-east-1"
          max_task_concurrency = 4
          ecs_task_cpu = 4
@@ -237,7 +237,7 @@ Step 3: Start the AWS ECS Worker Manager
          advertised_children_address = "tcp://<PUBLIC_IP>:8519"
          object_storage_address = "tcp://<PUBLIC_IP>:8517"
          worker_manager_id = "wm-ecs"
-         ecs_subnets = "subnet-0abc1234def56789a"
+         ecs_subnets = ["subnet-0abc1234def56789a"]
          aws_region = "us-east-1"
          max_task_concurrency = 4
          ecs_task_cpu = 4
