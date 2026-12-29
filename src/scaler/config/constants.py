@@ -14,6 +14,9 @@ CLUSTER_SHUTDOWN_TIMEOUT_SECONDS = 10
 RESOURCE_CPU_UNITS_PER_PERCENT = 10
 RESOURCE_CPU_MAX = 2**16 - 1
 
+# how often the `scaler` launcher looks for a stop signal whose KeyboardInterrupt Python dropped
+LAUNCHER_STOP_SIGNAL_CHECK_INTERVAL_SECONDS = 1
+
 # the monitor binds next to the scheduler unless configured otherwise
 DEFAULT_MONITOR_PORT_OFFSET = 2
 
