@@ -302,7 +302,7 @@ class ConfigClass:
         argcomplete.autocomplete(parser)
 
         # Load TOML and inject section values as defaults (below CLI, above hardcoded).
-        config_path = cls.find_config_path(disable_config_flag=disable_config_flag)
+        config_path = cls.find_config_path(program_name, disable_config_flag=disable_config_flag)
         toml_data: Dict[str, Any] = {}  # type: ignore[no-redef]
         injected_dests: Dict[str, Any] = {}
         if config_path:
@@ -339,12 +339,14 @@ class ConfigClass:
         return _from_args(cls, kwargs, full_toml)
 
     @classmethod
-    def find_config_path(cls, argv: Optional[List[str]] = None, disable_config_flag: bool = False) -> Optional[str]:
+    def find_config_path(
+        cls, program_name: str, argv: Optional[List[str]] = None, disable_config_flag: bool = False
+    ) -> Optional[str]:
         """Return the path of the config file, which may hold required arguments and the defaults that --help prints.
 
         The parser knows every option of the class: argparse reads a -ca that it does not know as -c with the value "a".
         """
-        parser = argparse.ArgumentParser(add_help=False)
+        parser = argparse.ArgumentParser(prog=program_name, add_help=False)
         parser.add_argument("--help", "-h", action="store_true")
         if not disable_config_flag:
             parser.add_argument("--config", "-c")

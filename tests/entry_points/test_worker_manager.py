@@ -1279,6 +1279,17 @@ class TestORBAWSEC2CreateUserData(unittest.TestCase):
 class TestWorkerManagerMain(unittest.TestCase):
     """Tests for the main() entry point dispatch and error handling."""
 
+    def test_a_rejected_argument_names_the_command(self) -> None:
+        from scaler.entry_points.worker_manager import main
+
+        with (
+            patch("sys.argv", ["other_name", "native", "invalid"]),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(SystemExit),
+        ):
+            main()
+        self.assertIn("scaler_worker_manager: error: argument scheduler_address:", stderr.getvalue())
+
     def test_no_matching_type_exits(self) -> None:
         """When --config is provided but has no matching type, exit with error."""
         toml_content = b"""
