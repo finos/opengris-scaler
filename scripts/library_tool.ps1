@@ -14,6 +14,7 @@ $CURL_VERSION = "8.21.0"
 $NLOHMANN_JSON_VERSION = "3.12.0"
 $OPENTELEMETRY_PROTO_VERSION = "1.11.0"
 $OPENTELEMETRY_CPP_VERSION = "1.30.0"
+$GOOGLETEST_VERSION = "1.17.0"
 
 $THIRD_PARTY_DIRECTORY = ".\thirdparties"
 
@@ -23,7 +24,7 @@ $THIRD_PARTY_COMPILED = "$THIRD_PARTY_DIRECTORY\compiled"
 $PREFIX = "C:\Program Files"
 
 function showHelp {
-    Write-Host "Usage: .\library_tool.ps1 [capnp|libuv|openssl|zlib|abseil|protobuf|curl|nlohmann_json|opentelemetry_cpp] [download|compile|install] [--prefix=DIR]"
+    Write-Host "Usage: .\library_tool.ps1 [capnp|libuv|openssl|zlib|abseil|protobuf|curl|nlohmann_json|opentelemetry_cpp|googletest] [download|compile|install] [--prefix=DIR]"
     exit 1
 }
 
@@ -348,6 +349,13 @@ elseif ($dependency -eq "opentelemetry_cpp")
         Write-Host "Argument needs to be download or compile or install"
         showHelp
     }
+}
+
+elseif ($dependency -eq "googletest")
+{
+    # gtest_force_shared_crt: googletest links the static runtime by default, unlike the tests
+    cmakeLibrary "googletest-$GOOGLETEST_VERSION" "https://github.com/google/googletest/archive/refs/tags/v$GOOGLETEST_VERSION.tar.gz" `
+        @("-DBUILD_GMOCK=OFF", "-DINSTALL_GTEST=ON", "-Dgtest_force_shared_crt=ON")
 }
 
 else {

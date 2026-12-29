@@ -1,15 +1,4 @@
-include(FetchContent)
-FetchContent_Declare(
-  googletest
-  URL https://github.com/google/googletest/archive/155b337c938a2953e5675f9dc18c99f05f4c85d0.zip
-)
-# For Windows: Prevent overriding the parent project's compiler/linker settings
-set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-
-set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-set(BUILD_GTEST ON CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(googletest)
+find_package(GTest CONFIG REQUIRED)
 
 find_package(Python3 COMPONENTS Development REQUIRED)
 
@@ -37,8 +26,7 @@ function(add_test_executable test_name source_file)
 
     add_test(NAME ${test_name} COMMAND ${test_name})
 
-    # Post build: We need to copy if dll is not present, otherwise the test program won't find gtest.dll
-    # See https://stackoverflow.com/questions/69978314/cmake-with-gtest-on-windows-build-starts-test-but-shared-libs-cannot-be-found
+    # Copy the DLLs that the test program links next to it, so that it finds them.
     if (WIN32)
         add_custom_command(TARGET ${test_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
