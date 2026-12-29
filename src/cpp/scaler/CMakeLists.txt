@@ -17,6 +17,6 @@ if(NOT EMSCRIPTEN)
   add_subdirectory(utility)
 endif()
 
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND SCALER_BUILD_OBJECT_STORAGE_SERVER)
   add_subdirectory(object_storage)
 endif()

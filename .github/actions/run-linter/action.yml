@@ -21,7 +21,7 @@ runs:
       shell: bash
       run: |
         uv pip install --system --group lint
-        uv pip install --system -r pyproject.toml --extra graphblas
+        uv pip install --system -r pyproject.toml --extra graphblas --extra otel
 
     - name: Lint with ruff
       shell: bash

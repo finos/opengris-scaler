@@ -7,6 +7,7 @@ from scaler.config.common.security import SecurityConfig
 from scaler.config.types.address import AddressConfig
 from scaler.object_storage.object_storage_server import ObjectStorageServer
 from scaler.utility.logging.utility import get_logger_info
+from scaler.utility.otel import object_storage_otel
 from scaler.utility.process_bootstrap import bootstrap_process
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ class ObjectStorageServerProcess(multiprocessing.get_context("spawn").Process): 
         logging_level: str,
         logging_config_file: Optional[str],
         security_config: Optional[SecurityConfig] = None,
+        otel_endpoint: Optional[str] = None,
     ) -> None:
         super().__init__(name="ObjectStorageServer")
 
@@ -32,6 +34,7 @@ class ObjectStorageServerProcess(multiprocessing.get_context("spawn").Process): 
 
         self._bind_address = bind_address
         self._security_config = security_config
+        self._otel_endpoint = otel_endpoint
 
         self._ready_receiver, self._ready_sender = multiprocessing.get_context("spawn").Pipe(duplex=False)
         # the process reports once, so later waits return this first report
@@ -73,6 +76,7 @@ class ObjectStorageServerProcess(multiprocessing.get_context("spawn").Process): 
                 tls_cert,
                 tls_key,
                 send_bound_address,
+                object_storage_otel(self._otel_endpoint),
             )
         except KeyboardInterrupt:
             logger.info("ObjectStorageServer: received KeyboardInterrupt, shutting down")

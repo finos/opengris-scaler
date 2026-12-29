@@ -10,6 +10,10 @@ from contextlib import suppress
 from types import TracebackType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
+from opentelemetry import baggage, trace
+from opentelemetry.context import Context, attach, detach, get_current
+from opentelemetry.trace import Span, SpanKind
+
 from scaler.client.agent.bridge import ClientAgentBridge, check_browser_runtime, create_default_bridge
 from scaler.client.agent.future_manager import ClientFutureManager
 from scaler.client.future import ScalerFuture
@@ -31,13 +35,24 @@ from scaler.utility.graph.topological_sorter import TopologicalSorter
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID
 from scaler.utility.metadata.profile_result import ProfileResult
 from scaler.utility.metadata.task_flags import TaskFlags, retrieve_task_flags_from_task
+from scaler.utility.otel import trace_context_field
+from scaler.utility.otel.semantic_conventions import (
+    CLIENT_GRAPH_SPAN,
+    CLIENT_ID_ATTRIBUTE,
+    CLIENT_TASK_SPAN,
+    TASK_ID_ATTRIBUTE,
+)
 
 if sys.platform != "emscripten":
     from scaler.worker.agent.processor.processor import Processor
 else:
     Processor = None  # type: ignore[assignment]
 
+
 logger = logging.getLogger(__name__)
+
+tracer = trace.get_tracer(__name__)
+
 
 _T = TypeVar("_T")
 
@@ -427,7 +442,7 @@ class Client:
         node_name_to_argument, call_graph = self.__split_data_and_graph(graph, call_cache)
         self.__check_graph(node_name_to_argument, call_graph, keys)
 
-        graph_task, compute_futures, finished_futures = self.__construct_graph(
+        graph_task, graph_span, compute_futures, finished_futures = self.__construct_graph(
             node_name_to_argument, call_graph, keys, call_cache, block, task_capabilities
         )
 
@@ -446,6 +461,7 @@ class Client:
                 ),
                 is_delayed=not block,
                 group_task_id=graph_task.taskId,
+                span=graph_span,
             )
         )
         for future in compute_futures.values():
@@ -585,6 +601,8 @@ class Client:
 
         task_flags_bytes = self.__get_task_flags().serialize()
 
+        span, span_context = self.__start_span(CLIENT_TASK_SPAN, task_id)
+
         task = Task(
             taskId=task_id,
             source=self._identity,
@@ -592,10 +610,11 @@ class Client:
             funcObjectId=function_object_id,
             functionArgs=function_args,
             capabilities=capabilities,
+            **trace_context_field(span_context),
         )
 
         # the caller registers the future, once every task of the call is built
-        return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None)
+        return task, self._future_factory(task=task, is_delayed=delayed, group_task_id=None, span=span)
 
     def __get_object_id(self, arg: Any, name: Optional[str], call_cache: Dict[int, ObjectCache]) -> ObjectID:
         """Buffers the argument for the next upload, unless it refers to an object that the client has sent already."""
@@ -661,7 +680,7 @@ class Client:
         call_cache: Dict[int, ObjectCache],
         block: bool,
         capabilities: list[str],
-    ) -> Tuple[GraphTask, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
+    ) -> Tuple[GraphTask, Span, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
         graph_task_id = TaskID.generate_task_id()
 
         node_name_to_task_id = {node_name: TaskID.generate_task_id() for node_name in call_graph.keys()}
@@ -669,6 +688,7 @@ class Client:
         task_flags_bytes = self.__get_task_flags().serialize()
 
         task_id_to_tasks = dict()
+        graph_span, graph_context = self.__start_span(CLIENT_GRAPH_SPAN, graph_task_id)
 
         for node_name, node in call_graph.items():
             task_id = node_name_to_task_id[node_name]
@@ -696,6 +716,7 @@ class Client:
                 funcObjectId=function_cache.object_id,
                 functionArgs=arguments,
                 capabilities=capabilities,
+                **trace_context_field(graph_context),
             )
 
         result_task_ids = [node_name_to_task_id[key] for key in keys if key in call_graph]
@@ -708,7 +729,10 @@ class Client:
         for key in keys:
             if key in call_graph:
                 compute_futures[key] = self._future_factory(
-                    task=task_id_to_tasks[node_name_to_task_id[key]], is_delayed=not block, group_task_id=graph_task_id
+                    task=task_id_to_tasks[node_name_to_task_id[key]],
+                    is_delayed=not block,
+                    group_task_id=graph_task_id,
+                    span=trace.INVALID_SPAN,  # the graph's span covers its tasks
                 )
 
             elif key in node_name_to_arguments:
@@ -724,6 +748,7 @@ class Client:
                     ),
                     is_delayed=False,
                     group_task_id=graph_task_id,
+                    span=trace.INVALID_SPAN,
                 )
                 future.set_result(data, ProfileResult())
                 ready_futures[key] = future
@@ -731,7 +756,24 @@ class Client:
             else:
                 raise ValueError(f"cannot find {key=} in graph")
 
-        return graph_task, compute_futures, ready_futures
+        return graph_task, graph_span, compute_futures, ready_futures
+
+    def __start_span(self, name: str, task_id: TaskID) -> Tuple[Span, Context]:
+        """Start the span a task or graph's future ends, and the context its tasks carry: the span, with the baggage.
+
+        The span starts under the current context, not with it as an argument: its own context takes its baggage from
+        the current one.
+        """
+        token = attach(self.__submit_context())
+        try:
+            span = tracer.start_span(name, kind=SpanKind.PRODUCER, attributes={TASK_ID_ATTRIBUTE: task_id.hex()})
+            return span, trace.set_span_in_context(span)
+        finally:
+            detach(token)
+
+    def __submit_context(self) -> Context:
+        """The current context, with this client's ID in its baggage over a parent client's."""
+        return baggage.set_baggage(CLIENT_ID_ATTRIBUTE, self._identity.decode(), get_current())
 
     def __task_capabilities(self, capabilities: Optional[Capabilities]) -> list[str]:
         if capabilities is None:

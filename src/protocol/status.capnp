@@ -84,10 +84,12 @@ struct WorkerManagerStatus {
 
 # The units of a worker manager by state: a unit is a worker, or a resource that runs a child manager.
 struct UnitCounts {
-    pending @0 :UInt32;   # created, no heartbeat yet
-    active @1 :UInt32;    # takes new tasks
-    draining @2 :UInt32;  # finishes its running tasks, takes no new one
-    stopping @3 :UInt32;  # being destroyed; a failed destroy retries
+    pending @0 :UInt32;    # created, not admitted yet
+    active @1 :UInt32;     # takes new tasks
+    draining @2 :UInt32;   # finishes its running tasks, takes no new one
+    stopping @3 :UInt32;   # being destroyed; a failed destroy retries
+    creating @4 :UInt32;   # create call in flight
+    abandoned @5 :UInt32;  # shed while its create call was in flight, destroyed once it returns
 }
 
 struct ScalingManagerStatus {

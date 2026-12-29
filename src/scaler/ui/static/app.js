@@ -452,7 +452,7 @@ function renderManagers() {
     if (!managers || managers.length === 0) {
         var tr = document.createElement("tr");
         var td = document.createElement("td");
-        td.colSpan = 16;
+        td.colSpan = 18;
         td.style.color = "#64748b";
         td.textContent = "No worker managers connected";
         tr.appendChild(td);
@@ -490,7 +490,14 @@ function renderManagers() {
         tdWC.textContent = m.worker_count != null ? m.worker_count : "0";
         tr.appendChild(tdWC);
 
-        ["pending_units", "active_units", "draining_units", "stopping_units"].forEach(function (field) {
+        [
+            "creating_units",
+            "pending_units",
+            "active_units",
+            "draining_units",
+            "abandoned_units",
+            "stopping_units",
+        ].forEach(function (field) {
             var tdUnits = document.createElement("td");
             tdUnits.textContent = m[field] != null ? m[field] : "—";
             tr.appendChild(tdUnits);

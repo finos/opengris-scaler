@@ -23,6 +23,14 @@ def parse_enum(s: str, enumm: Type[enum.Enum]) -> Any:
         raise argparse.ArgumentTypeError(f"'{s}' is not a valid {enumm.__name__}") from e
 
 
+def parse_config_type(s: str, config_type: Type[ConfigType]) -> ConfigType:
+    """parse a ConfigType, argparse shows the message of an ArgumentTypeError but hides that of any other exception"""
+    try:
+        return config_type.from_string(s)
+    except (TypeError, ValueError) as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
 def parse_comma_separated_list(s: str) -> List[str]:
     """parse "a,b" into ["a", "b"], skipping empty items"""
     return [x for x in s.split(",") if x]
@@ -111,7 +119,7 @@ def get_type_args(ty: Any) -> Dict[str, Any]:
 
     # for subclasses of ConfigType, we use the .from_string() method
     if is_config_type(ty):
-        return {"type": ty.from_string}
+        return {"type": lambda value: parse_config_type(value, ty)}
 
     # recursing handles the case where e.g. the inner type is a bool
     # or a subclass of ConfigType, both of which need special handling

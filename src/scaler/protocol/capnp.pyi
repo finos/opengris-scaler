@@ -1,5 +1,5 @@
 from enum import IntEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, List
 
 from typing_extensions import Buffer
 
@@ -48,6 +48,11 @@ class WorkerState(IntEnum):
     active = 0
     disconnected = 1
     draining = 2
+
+class OtelTraceContext(CapnpStruct):
+    traceparent: str
+    tracestate: str
+    baggage: str
 
 class ObjectMetadata(CapnpStruct):
     class ObjectContentType(IntEnum):
@@ -139,6 +144,8 @@ class UnitCounts(CapnpStruct):
     active: int
     draining: int
     stopping: int
+    creating: int
+    abandoned: int
 
 class ScalingManagerStatus(CapnpStruct):
     class Pair(CapnpStruct):
@@ -171,6 +178,7 @@ class Task(BaseMessage):
     funcObjectId: ScalerObjectID
     functionArgs: Any
     capabilities: list[str]
+    traceContext: OtelTraceContext
 
     class Argument(CapnpStruct):
         type: Any
@@ -258,10 +266,12 @@ class WorkerManagerHeartbeat(BaseMessage):
     assignedTasks: int
     units: UnitCounts
 
-class WorkerManagerHeartbeatEcho(BaseMessage): ...
+class WorkerManagerHeartbeatEcho(BaseMessage):
+    forwardsOtelBatches: bool
 
 class WorkerManagerCommand(BaseMessage):
     setDesiredTaskConcurrencyRequests: Any
+    traceContext: OtelTraceContext
 
     class DesiredTaskConcurrencyRequest(CapnpStruct):
         taskConcurrency: int
@@ -283,6 +293,15 @@ class UnitHello(BaseMessage): ...
 class UnitAdmit(BaseMessage): ...
 class UnitDraining(BaseMessage): ...
 class WorkerManagerDisconnectNotification(BaseMessage): ...
+
+class OtelBatch(BaseMessage):
+    signal: OtelBatch.Signal
+    payload: bytes
+
+    class Signal(IntEnum):
+        traces = 0
+        metrics = 1
+        logs = 2
 
 class ClientDisconnect(BaseMessage):
     disconnectType: "ClientDisconnect.DisconnectType"
@@ -391,13 +410,15 @@ class Message(CapnpUnionStruct):
     unitHello: UnitHello
     unitAdmit: UnitAdmit
     unitDraining: UnitDraining
+    otelBatch: OtelBatch
 
 class ObjectRequestHeader(CapnpStruct):
     MESSAGE_LENGTH: ClassVar[int]
     objectID: Any
     payloadLength: int
     requestID: int
-    requestType: "ObjectRequestHeader.ObjectRequestType"
+    requestType: ObjectRequestHeader.ObjectRequestType
+    traceContext: OtelTraceContext
 
     class ObjectRequestType(IntEnum):
         setObject = 0
@@ -405,6 +426,7 @@ class ObjectRequestHeader(CapnpStruct):
         deleteObject = 2
         duplicateObjectID = 3
         infoGetTotal = 4
+        otelGet = 5
 
 class ObjectID(CapnpStruct):
     field0: int
@@ -426,6 +448,11 @@ class ObjectResponseHeader(CapnpStruct):
         delNotExists = 3
         duplicateOK = 4
         infoGetTotalOK = 5
+        otelGetOK = 6
+
+class OtelBatchList(CapnpStruct):
+    batches: List[OtelBatch]
+    relays: bool
 
 def get_module_descriptor(module_name: str) -> Any: ...
 def message_to_bytes(variant_name: str, inner: Any) -> bytes: ...

@@ -16,6 +16,7 @@ if grep -qE 'git\+|@ git\+' /tmp/requirements.txt; then
         libuv1-dev
     update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
     update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100
+    export SCALER_BUILD_OBJECT_STORAGE_SERVER=OFF  # a unit never runs it, and it needs opentelemetry-cpp
     rm -rf /var/lib/apt/lists/*
 
     # Ubuntu's libssl-dev lacks the OpenSSL CMake package scaler needs, so build OpenSSL with the repo's library_tool.sh

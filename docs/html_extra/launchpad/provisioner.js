@@ -485,7 +485,7 @@ function buildUserData(cfg, creds) {
       : `git clone --depth 1 ${cloneUrl} /opt/scaler-src`;
 
     gitBuildLines = `# C++ build deps: GCC 14 (required for C++23 <expected>) + Cap'n Proto toolchain
-dnf install -y git gcc14 gcc14-c++ gcc14-libstdc++-devel autoconf automake libtool libuv-devel perl
+dnf install -y git gcc14 gcc14-c++ gcc14-libstdc++-devel autoconf automake libtool libuv-devel perl cmake
 
 # Clone repo to access build scripts
 ${cloneCmd}
@@ -500,6 +500,13 @@ bash scripts/library_tool.sh capnp install
 CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh openssl download
 CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh openssl compile
 bash scripts/library_tool.sh openssl install
+
+# opentelemetry-cpp and its dependencies, which the object storage server this instance runs links
+for library in zlib abseil protobuf curl nlohmann_json opentelemetry_cpp; do
+    CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh $library download
+    CC=/usr/bin/gcc14-gcc CXX=/usr/bin/gcc14-g++ bash scripts/library_tool.sh $library compile
+    bash scripts/library_tool.sh $library install
+done
 cd /
 
 # AL2023 excludes /usr/local/lib from ldconfig by default

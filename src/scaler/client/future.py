@@ -4,6 +4,7 @@ import sys
 import time
 from typing import Any, Callable, Generator, Optional, TypeVar, assert_never, cast
 
+from opentelemetry.trace import Span, Status, StatusCode
 from typing_extensions import override
 
 from scaler.client.agent.mixins import ClientAgentBridge
@@ -41,6 +42,7 @@ class ScalerFuture(concurrent.futures.Future[_T]):
         connector_agent: SyncConnector,
         object_buffer: ObjectBuffer,
         bridge: ClientAgentBridge,
+        span: Span,
     ) -> None:
         super().__init__()
 
@@ -54,6 +56,7 @@ class ScalerFuture(concurrent.futures.Future[_T]):
         self._connector_agent: SyncConnector = connector_agent
         self._object_buffer: ObjectBuffer = object_buffer
         self._bridge: ClientAgentBridge = bridge
+        self._span: Span = span  # from submit to the outcome reaching the client, ended once when the future is done
 
         # Set when the task ends. `_state` is FINISHED only with a result: the standard library reads both directly.
         self._task_result_type: Optional[TaskResultType] = None
@@ -114,6 +117,8 @@ class ScalerFuture(concurrent.futures.Future[_T]):
                 self.set_result(cast(_T, None), profile_result)
                 return
 
+            self.__end_span(StatusCode.OK if task_result_type == TaskResultType.success else StatusCode.ERROR)
+
             self._object_buffer.add_result_object(object_id)
             self._result_object_id = object_id
 
@@ -141,6 +146,8 @@ class ScalerFuture(concurrent.futures.Future[_T]):
             if super().done():
                 return
 
+            if not self.done():
+                self.__end_span(StatusCode.UNSET)
             self._state = "CANCELLED_AND_NOTIFIED"
             self._cancel_requested = True
 
@@ -154,11 +161,17 @@ class ScalerFuture(concurrent.futures.Future[_T]):
     @override
     def set_result(self, result: _T, profiling_info: Optional[ProfileResult] = None) -> None:
         self._set_profiling_info(profiling_info)
+        with self._condition:
+            if not self.done():
+                self.__end_span(StatusCode.OK)
         super().set_result(result)
 
     @override
     def set_exception(self, exception: Optional[BaseException], profiling_info: Optional[ProfileResult] = None) -> None:
         self._set_profiling_info(profiling_info)
+        with self._condition:
+            if not self.done():
+                self.__end_span(StatusCode.ERROR)
         super().set_exception(exception)
 
     def _set_profiling_info(self, profiling_info: Optional[ProfileResult]) -> None:
@@ -355,6 +368,10 @@ class ScalerFuture(concurrent.futures.Future[_T]):
 
         if not self._condition.wait(timeout):
             raise TimeoutError
+
+    def __end_span(self, status_code: StatusCode) -> None:
+        self._span.set_status(Status(status_code))
+        self._span.end()
 
     def _is_simple_task(self) -> bool:
         return self._group_task_id is None and self._task_id is not None

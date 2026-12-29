@@ -9,8 +9,10 @@ from scaler.config.section.aws_ecs_worker_manager import ECSWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.worker_manager.cloud.child_command import (
     CHILD_DRAIN_TIMEOUT_MARGIN_SECONDS,
+    check_unit_requirements_support_otel,
     child_link_arguments,
     load_requirements_content,
+    unit_environment,
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitLiveness, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
@@ -37,6 +39,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
         self._hard_processor_suspend = config.worker_config.hard_processor_suspend
+        self._otel_relay = config.worker_manager_config.otel_relay
         self._preload = config.worker_config.preload
         self._event_loop = config.worker_config.event_loop
 
@@ -45,6 +48,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         requirements_txt = config.python_worker_environment.requirements_txt
         assert requirements_txt is not None
         self._requirements_content = load_requirements_content(requirements_txt)
+        check_unit_requirements_support_otel(self._requirements_content, config.worker_manager_config)
         self._python_version = config.python_worker_environment.python_version
         self._ecs_task_definition = config.ecs_task_definition
         self._ecs_task_cpu = config.ecs_task_cpu
@@ -52,6 +56,7 @@ class ECSWorkerProvisioner(UnitProvisioner):
         self._ecs_subnets = config.ecs_subnets
         self._worker_manager_id = config.worker_manager_config.worker_manager_id
         self._cloud_children_config = config.cloud_children_config
+        self._worker_manager_config = config.worker_manager_config
         self._drain_timeout_seconds = config.worker_manager_config.drain_timeout_seconds
 
         aws_session = boto3.Session(
@@ -126,6 +131,9 @@ class ECSWorkerProvisioner(UnitProvisioner):
         if self._hard_processor_suspend:
             command += " --hard-processor-suspend"
 
+        if not self._otel_relay:
+            command += " --otel-relay false"
+
         if self._object_storage_address:
             command += f" --object-storage-address {self._object_storage_address!r}"
 
@@ -154,6 +162,10 @@ class ECSWorkerProvisioner(UnitProvisioner):
                             {"name": "COMMAND", "value": self._build_task_command(unit_id)},
                             {"name": "PYTHON_REQUIREMENTS", "value": self._requirements_content},
                             {"name": "PYTHON_VERSION", "value": self._python_version},
+                            *(
+                                {"name": name, "value": value}
+                                for name, value in unit_environment(self._worker_manager_config).items()
+                            ),
                         ],
                     }
                 ]
@@ -216,6 +228,7 @@ class ECSWorkerManager:
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,
+            otel_relay=config.worker_manager_config.otel_relay,
         )
 
     def run(self) -> None:

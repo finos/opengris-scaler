@@ -131,6 +131,9 @@ endif()
 # Include Python-related utilities
 include(cmake/ScalerPythonModule.cmake)
 
+# OFF on a host that never runs the server, such as a cloud unit installing from git: no opentelemetry-cpp needed
+option(SCALER_BUILD_OBJECT_STORAGE_SERVER "Build the object storage server" ON)
+
 find_package(CapnProto CONFIG REQUIRED)
 get_target_property(CAPNP_INCLUDE_DIRS CapnProto::capnp INTERFACE_INCLUDE_DIRECTORIES)
 message(STATUS "Found Capnp includes in ${CAPNP_INCLUDE_DIRS}")

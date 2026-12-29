@@ -37,8 +37,8 @@ class TestFormatUnitCounts(unittest.TestCase):
         """Zero states are left out, so a steady fleet reads as one state."""
         self.assertEqual(format_unit_counts(_received(active=4)), "4 active")
         self.assertEqual(
-            format_unit_counts(_received(pending=1, active=2, draining=3, stopping=4)),
-            "1 pending, 2 active, 3 draining, 4 stopping",
+            format_unit_counts(_received(creating=5, pending=1, active=2, draining=3, abandoned=6, stopping=4)),
+            "5 creating, 1 pending, 2 active, 3 draining, 6 abandoned, 4 stopping",
         )
 
     def test_reads_none_when_every_state_is_zero(self) -> None:

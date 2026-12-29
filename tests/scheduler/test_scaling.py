@@ -7,6 +7,9 @@ import unittest
 from typing import List, Optional, Tuple
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from typing_extensions import override
 
 from scaler import Client
@@ -43,6 +46,7 @@ from scaler.protocol.capnp import (
     WorkerManagerHeartbeat,
     WorkerState,
 )
+from scaler.scheduler.controllers import worker_manager_controller
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
@@ -54,6 +58,7 @@ from scaler.scheduler.policies.utility import create_scaling_policy
 from scaler.scheduler.types import WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
+from scaler.utility.otel.semantic_conventions import DESIRED_TASK_CONCURRENCY_ATTRIBUTE, SCHEDULER_SCALING_DECISION_SPAN
 from tests.utility.utility import logging_test_name
 
 
@@ -500,6 +505,48 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
                 (detail,) = ScalingManagerStatus.from_bytes(controller.get_status().to_bytes()).workerManagerDetails
                 self.assertEqual(detail.workerManagerID, manager_id)
                 self.assertEqual((request.taskConcurrency, detail.maxTaskConcurrency), (desired, advertised_max))
+
+
+class TestScalingDecisionSpan(unittest.IsolatedAsyncioTestCase):
+    async def test_desired_concurrency_counts_only_the_requests_the_manager_serves(self) -> None:
+        """The scaling decision span sums the requests whose capability names are a subset of the manager's."""
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        patcher = patch.object(worker_manager_controller, "tracer", provider.get_tracer(__name__))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        scaling_policy = MagicMock()
+        scaling_policy.get_scaling_commands.return_value = [
+            WorkerManagerCommand(
+                setDesiredTaskConcurrencyRequests=[
+                    WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=3, capabilities=[]),
+                    WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=5, capabilities=["gpu"]),
+                    WorkerManagerCommand.DesiredTaskConcurrencyRequest(taskConcurrency=7, capabilities=["fpga"]),
+                ]
+            )
+        ]
+        controller = WorkerManagerController(MagicMock(), scaling_policy)
+        worker_controller = MagicMock()
+        worker_controller._worker_alive_since = dict[WorkerID, Tuple[float, WorkerHeartbeat]]()
+        worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
+        task_controller = MagicMock()
+        task_controller._task_id_to_task = dict[TaskID, Task]()
+        controller.register(AsyncMock(), task_controller, worker_controller)
+
+        heartbeat = WorkerManagerHeartbeat(
+            maxTaskConcurrency=NO_LIMIT,
+            capabilities=["gpu", "linux"],
+            workerManagerID=WorkerManagerID(b"mgr"),
+            units=UnitCounts(),
+        )
+        await controller.on_heartbeat(b"mgr-src", heartbeat)
+
+        (span,) = exporter.get_finished_spans()
+        self.assertEqual(span.name, SCHEDULER_SCALING_DECISION_SPAN)
+        assert span.attributes is not None
+        self.assertEqual(span.attributes[DESIRED_TASK_CONCURRENCY_ATTRIBUTE], 3 + 5)
 
 
 class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
