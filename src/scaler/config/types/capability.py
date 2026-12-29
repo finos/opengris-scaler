@@ -1,13 +1,13 @@
 import collections.abc
 import dataclasses
-from typing import Self
+from typing import List, Self
 
-from scaler.config.mixins import ConfigType
+from scaler.config.mixins import ListConfigType
 from scaler.utility.capability import Capabilities, FrozenCapabilities, validate_capabilities
 
 
 @dataclasses.dataclass(frozen=True)
-class CapabilitiesConfig(ConfigType):
+class CapabilitiesConfig(ListConfigType):
     """An immutable snapshot of capability names."""
 
     capabilities: FrozenCapabilities = frozenset()
@@ -22,6 +22,10 @@ class CapabilitiesConfig(ConfigType):
         if not isinstance(capabilities, collections.abc.Set):
             raise TypeError("Capabilities must be a set of names")
         return cls(frozenset(capabilities))
+
+    @classmethod
+    def from_list(cls, values: List[str]) -> Self:
+        return cls(frozenset(values))
 
     @classmethod
     def from_string(cls, value: str) -> Self:

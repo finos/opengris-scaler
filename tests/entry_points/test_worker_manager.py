@@ -1107,7 +1107,7 @@ class TestORBAWSEC2WorkerManagerSubcommand(unittest.TestCase):
             "children_address": "tcp://203.0.113.10:6390",
             "aws_region": "us-east-1",
             "image_id": "ami-0528819f94f4f5fa5",
-            "instance_tags": "Name=my-worker,Env=prod",
+            "instance_tags": {"Name": "my-worker", "Env": "prod"},
         }
         config = ORBAWSEC2WorkerManagerConfig.parse_with_section("scaler_worker_manager", section_data, argv=[])
         self.assertEqual(config.instance_tags, {"Name": "my-worker", "Env": "prod"})
