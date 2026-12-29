@@ -35,7 +35,7 @@ class TestConfigTypes(unittest.TestCase):
         """Test AddressConfig.from_string raises ValueError for malformed strings."""
         with self.assertRaises(ValueError):
             AddressConfig.from_string("this-is-not-a-valid-address")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "type tcp should have `port`"):
             AddressConfig.from_string("tcp://127.0.0.1")
         with self.assertRaises(ValueError):
             AddressConfig.from_string("badprotocol://127.0.0.1:1234")
