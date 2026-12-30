@@ -6,10 +6,10 @@ import multiprocessing
 from scaler import Client
 from scaler.cluster.combo import SchedulerClusterCombo
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.policy import CapabilityAllocationConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.capability import CapabilitiesConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
@@ -24,9 +24,7 @@ def cpu_task(x: float) -> float:
 
 
 def main() -> None:
-    cluster = SchedulerClusterCombo(
-        n_workers=2, scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static")
-    )
+    cluster = SchedulerClusterCombo(n_workers=2, allocation=CapabilityAllocationConfig())
 
     base_config = cluster._worker_manager.config
     base_worker_config = base_config.worker_config

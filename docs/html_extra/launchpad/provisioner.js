@@ -249,13 +249,11 @@ function buildSchedulerConfigToml(cfg, addr) {
   var wsSlash = proto === "ws" || proto === "wss" ? "/" : "";
   var ctx = Object.assign({ proto: proto, sp: sp, op: op, wsSlash: wsSlash }, addr);
 
-  var policyEngineType = cfg.policy || "simple";
-  var policySection = { policy_engine_type: policyEngineType };
-  if (policyEngineType === "waterfall_v1" && cfg.workerManagers && cfg.workerManagers.length > 0) {
-    var policyLines = cfg.workerManagers.map(function (wm, idx) {
-      return (idx + 1) + "," + wm.id;
-    }).join("\n");
-    policySection.policy_content = TOML.multiline.basic(policyLines + "\n");
+  var scaling = { policy: cfg.policy || "vanilla" };
+  if (scaling.policy === "waterfall") {
+    scaling.managers = Object.fromEntries(cfg.workerManagers.map(function (wm, idx) {
+      return [wm.id, { priority: idx + 1 }];
+    }));
   }
 
   // wss:// binds (scheduler + object storage server + GUI's HTTP server) need a certificate;
@@ -273,7 +271,9 @@ function buildSchedulerConfigToml(cfg, addr) {
       bind_address: `${proto}://0.0.0.0:${sp}${wsSlash}`,
       object_storage_address: `${proto}://127.0.0.1:${op}${wsSlash}`,
       advertised_object_storage_address: `${proto}://${ctx.publicIp}:${op}${wsSlash}`,
-    }, tlsSection, policySection)),
+      allocation: { policy: cfg.allocationPolicy || "even_load" },
+      scaling: scaling,
+    }, tlsSection)),
   };
 
   var workerManagers = (cfg.workerManagers || []).map(function (wm) {
@@ -426,24 +426,14 @@ function configFromToml(toml) {
     if (rawWms[k].aws_region) { region = rawWms[k].aws_region; break; }
   }
 
-  var policy = scheduler.policy_engine_type || "simple";
-  var policyContent = scheduler.policy_content || "";
-
-  if (policy === "waterfall_v1" && policyContent) {
-    var priorityMap = {};
-    policyContent.split("\n").forEach(function(line) {
-      line = line.split("#")[0].trim();
-      if (!line) return;
-      var parts = line.split(",");
-      if (parts.length >= 2) {
-        var pri = parseInt(parts[0].trim(), 10);
-        var wmId = parts[1].trim();
-        if (!isNaN(pri) && wmId) priorityMap[wmId] = pri;
-      }
-    });
+  var scaling = scheduler.scaling || { policy: "vanilla" };
+  if (scaling.policy !== "vanilla" && scaling.policy !== "waterfall") {
+    throw new Error("Launchpad supports vanilla and waterfall scaling only.");
+  }
+  if (scaling.policy === "waterfall") {
+    var managers = scaling.managers || {};
     workerManagers.sort(function(a, b) {
-      return (priorityMap[a.id] !== undefined ? priorityMap[a.id] : 999) -
-             (priorityMap[b.id] !== undefined ? priorityMap[b.id] : 999);
+      return (managers[a.id]?.priority ?? Infinity) - (managers[b.id]?.priority ?? Infinity);
     });
   }
 
@@ -460,7 +450,8 @@ function configFromToml(toml) {
     pythonVersion: pyVer,
     region: region,
     workerManagers: workerManagers.length ? workerManagers : null,
-    policy: policy,
+    policy: scaling.policy,
+    allocationPolicy: scheduler.allocation?.policy || "even_load",
     networkBackend: networkBackend,
   };
 }

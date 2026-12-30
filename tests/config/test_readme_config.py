@@ -10,6 +10,7 @@ import tomllib
 import unittest
 from unittest.mock import mock_open, patch
 
+from scaler.config.common.policy import EvenLoadAllocationConfig, VanillaScalingConfig
 from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.section.webgui import WebGUIConfig
 from scaler.utility.identifiers import WorkerManagerID
@@ -21,8 +22,8 @@ object_storage_address = "tcp://127.0.0.1:6379"
 monitor_address = "tcp://127.0.0.1:6380"
 logging_level = "INFO"
 logging_paths = ["/dev/stdout", "/var/log/scaler/scheduler.log"]
-policy_engine_type = "simple"
-policy_content = "allocate=even_load; scaling=vanilla"
+allocation.policy = "even_load"
+scaling.policy = "vanilla"
 
 [[worker_manager]]
 type = "native"
@@ -62,8 +63,8 @@ class TestReadmeConfig(unittest.TestCase):
         self.assertEqual(config.logging_config.level, "INFO")
         self.assertIn("/dev/stdout", config.logging_config.paths)
         self.assertIn("/var/log/scaler/scheduler.log", config.logging_config.paths)
-        self.assertEqual(config.policy.policy_engine_type, "simple")
-        self.assertEqual(config.policy.policy_content, "allocate=even_load; scaling=vanilla")
+        self.assertEqual(config.allocation, EvenLoadAllocationConfig())
+        self.assertEqual(config.scaling, VanillaScalingConfig())
 
     def test_native_section(self) -> None:
         from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig

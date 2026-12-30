@@ -94,8 +94,6 @@ Scaler examples
             # optional public endpoint advertised to clients/workers
             # advertised_object_storage_address = "tcp://203.0.113.10:6379"
             monitor_address = "tcp://127.0.0.1:6380"
-            policy_engine_type = "simple"
-            policy_content = "allocate=even_load; scaling=vanilla"
             logging_level = "INFO"
 
             [gui]
@@ -216,8 +214,7 @@ Scheduler examples
             # optional public endpoint advertised to clients/workers
             # advertised_object_storage_address = "tcp://203.0.113.10:6379"
             monitor_address = "tcp://127.0.0.1:6380"
-            policy_engine_type = "simple"
-            policy_content = "allocate=even_load; scaling=static"
+            scaling.policy = "static"
             logging_level = "INFO"
 
         Run command:
@@ -234,8 +231,7 @@ Scheduler examples
                 --object-storage-address tcp://127.0.0.1:6379 \
                 --advertised-object-storage-address tcp://203.0.113.10:6379 \
                 --monitor-address tcp://127.0.0.1:6380 \
-                --policy-engine-type simple \
-                --policy-content "allocate=even_load; scaling=static" \
+                --scaling-policy static \
                 --logging-level INFO
 
 Scheduler arguments
@@ -315,14 +311,16 @@ Scheduler arguments
      - Required
      - Default
      - Description
-   * - ``-et``, ``--policy-engine-type``
+   * - ``--allocation-policy``
      - No
-     - ``simple``
-     - Policy engine type selector.
-   * - ``-pc``, ``--policy-content``
+     - ``even_load``
+     - ``even_load`` or ``capability``.
+   * - ``--scaling-policy``
      - No
-     - ``allocate=even_load; scaling=vanilla``
-     - Policy definition string.
+     - ``vanilla``
+     - ``vanilla``, ``static``, ``waterfall`` or ``capability``.
+
+``waterfall`` requires at least one manager priority in TOML, for example ``scaling.managers.local.priority = 1``.
 
 .. list-table:: Logging options
    :header-rows: 1

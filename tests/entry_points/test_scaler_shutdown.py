@@ -70,7 +70,8 @@ bind_address = "tcp://127.0.0.1:0"
 [scheduler]
 bind_address = "tcp://127.0.0.1:0"
 object_storage_address = "tcp://127.0.0.1:0"
-policy_content = "allocate=even_load; scaling=static"
+allocation.policy = "even_load"
+scaling.policy = "static"
 protected = false
 event_loop = "builtin"
 

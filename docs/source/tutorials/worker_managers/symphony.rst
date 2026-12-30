@@ -27,8 +27,8 @@ Step 2: Start the Scheduler
 .. code-block:: bash
 
    scaler_object_storage_server tcp://127.0.0.1:8517
-   scaler_scheduler tcp://0.0.0.0:8516 --object-storage-address tcp://127.0.0.1:8517 \
-       --policy-content "allocate=even_load; scaling=vanilla"
+   scaler_scheduler tcp://0.0.0.0:8516 \
+       --object-storage-address tcp://127.0.0.1:8517
 
 
 Step 3: Start the Symphony Worker Manager

@@ -14,8 +14,8 @@ import psutil
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
+from scaler.config.common.policy import CapabilityAllocationConfig
 from scaler.config.defaults import DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.utility.identifiers import WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker_manager.native.worker_manager import NativeWorkerManager
@@ -222,7 +222,7 @@ class TestBalance(unittest.TestCase):
         This complements test_balance_cancel_worker_death: that one SIGSTOPs the worker, so its socket
         stays open and the send succeeds (the task orphans until a timeout); this one SIGKILLs the whole
         process tree, so the socket closes and the send itself fails -- the case that killed the
-        scheduler. Uses the capability allocate policy.
+        scheduler. Uses the capability allocation policy.
         """
 
         TASK_SLEEP_SECONDS = 5
@@ -245,7 +245,7 @@ class TestBalance(unittest.TestCase):
             heartbeat_interval_seconds=HEARTBEAT_INTERVAL_SECONDS,
             load_balance_interval_seconds=DEFAULT_LOAD_BALANCE_INTERVAL_SECONDS,
             load_balance_trigger_times=1,
-            scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
+            allocation=CapabilityAllocationConfig(),
             logging_paths=(log_path,),
         )
         assert combo._worker_manager_process is not None

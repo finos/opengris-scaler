@@ -44,7 +44,7 @@ your deployment style:
 * **Local elastic workers managed by a worker manager:** run scheduler +
   ``native`` worker manager and let scheduler policies
   scale workers up/down. See :doc:`quickstart`, :doc:`worker_managers/index`,
-  and :doc:`policy_engine`.
+  and :doc:`policies`.
 
 * **Remote elastic workers managed by cloud worker managers:** keep the scheduler
   on one machine and attach one or more remote managers (for example,

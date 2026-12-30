@@ -2532,7 +2532,8 @@ function App() {
   const [transport, setTransport] = useState(() => (IS_DEV && DEV_CONFIG.transport) || "wss");
   const [networkBackend, setNetBack] = useState(() => (IS_DEV && DEV_CONFIG.networkBackend) || "ymq");
   const [pythonVersion, setPyVer] = useState(() => (IS_DEV && DEV_CONFIG.pythonVersion) || "3.14");
-  const [policy, setPolicy] = useState(() => (IS_DEV && DEV_CONFIG.policy) || "simple");
+  const [policy, setPolicy] = useState(() => (IS_DEV && DEV_CONFIG.policy) || "vanilla");
+  const [allocationPolicy, setAllocationPolicy] = useState(() => (IS_DEV && DEV_CONFIG.allocationPolicy) || "even_load");
   const [schedulerRequirements, setSchedulerReqs] = useState(
     () => (IS_DEV && DEV_CONFIG.schedulerRequirements) || "opengris-scaler[all]",
   );
@@ -2684,6 +2685,7 @@ function App() {
           networkBackend,
           pythonVersion,
           policy,
+          allocationPolicy,
           schedulerRequirements,
           schedulerType,
           schedulerPort,
@@ -2700,6 +2702,7 @@ function App() {
     networkBackend,
     pythonVersion,
     policy,
+    allocationPolicy,
     schedulerRequirements,
     schedulerType,
     schedulerPort,
@@ -2904,6 +2907,7 @@ function App() {
       objectStoragePort,
       pythonVersion,
       policy,
+      allocationPolicy,
       scalerPackage: schedulerRequirements,
       instanceProfileName: null,
       pollTimeout: 600,
@@ -3094,6 +3098,7 @@ function App() {
       objectStoragePort,
       pythonVersion,
       policy,
+      allocationPolicy,
       workerManagers: workerManagers.map((wm) => ({
         ...wm,
         requirements: wm.requirements,
@@ -3108,6 +3113,7 @@ function App() {
     objectStoragePort,
     pythonVersion,
     policy,
+    allocationPolicy,
     workerManagers,
   ]);
 
@@ -3126,6 +3132,7 @@ function App() {
         if (cfg.pythonVersion) setPyVer(cfg.pythonVersion);
         if (cfg.region) setRegion(cfg.region);
         if (cfg.policy) setPolicy(cfg.policy);
+        setAllocationPolicy(cfg.allocationPolicy);
         if (cfg.networkBackend) setNetBack(cfg.networkBackend);
         if (cfg.workerManagers && cfg.workerManagers.length) {
           const wms = cfg.workerManagers.map((wm) => ({ ...wm, _uid: ++uidCounterRef.current }));
@@ -3826,11 +3833,11 @@ function App() {
 
               <PanelBox title="Policy">
                 <div>
-                  <Label help="Policy engine that controls task allocation and worker scaling.">
-                    Engine
+                  <Label help="Controls how worker managers scale up and down.">
+                    Scaling
                   </Label>
                   <PolicyDropdown value={policy} onChange={setPolicy} />
-                  {policy === "waterfall_v1" && (
+                  {policy === "waterfall" && (
                     <div
                       style={{
                         marginTop: 8,
@@ -3988,7 +3995,7 @@ function App() {
                             overflow: "hidden",
                           }}
                         >
-                          {policy === "waterfall_v1" && (
+                          {policy === "waterfall" && (
                             <span
                               style={{
                                 fontSize: 8,

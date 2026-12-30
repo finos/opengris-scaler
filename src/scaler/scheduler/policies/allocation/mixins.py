@@ -5,7 +5,7 @@ from scaler.protocol.capnp import Task
 from scaler.utility.identifiers import TaskID, WorkerID
 
 
-class TaskAllocatePolicy(metaclass=abc.ABCMeta):
+class TaskAllocationPolicy(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def add_worker(self, worker: WorkerID, capabilities: set[str], queue_size: int) -> bool:
         """add worker to worker collection"""

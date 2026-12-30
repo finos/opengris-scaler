@@ -3,8 +3,9 @@ import multiprocessing
 from typing import Callable, Optional, Tuple
 
 from scaler.cluster.readiness import wait_for_ready_report
+from scaler.config.common.policy import AllocationUnion, ScalingUnion
 from scaler.config.common.security import SecurityConfig
-from scaler.config.section.scheduler import PolicyConfig, SchedulerConfig
+from scaler.config.section.scheduler import SchedulerConfig
 from scaler.config.types.address import AddressConfig
 from scaler.scheduler.scheduler import BoundSchedulerAddresses, Scheduler
 from scaler.utility.event_loop import register_event_loop, run_task_forever
@@ -60,7 +61,8 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
         load_balance_interval_seconds: int,
         load_balance_trigger_times: int,
         protected: bool,
-        policy: PolicyConfig,
+        allocation: AllocationUnion,
+        scaling: ScalingUnion,
         event_loop: str,
         logging_paths: Tuple[str, ...],
         logging_config_file: Optional[str],
@@ -83,7 +85,8 @@ class SchedulerProcess(multiprocessing.get_context("spawn").Process):  # type: i
             load_balance_trigger_times=load_balance_trigger_times,
             event_loop=event_loop,
             io_threads=io_threads,
-            policy=policy,
+            allocation=allocation,
+            scaling=scaling,
             security=security_config,
         )
 

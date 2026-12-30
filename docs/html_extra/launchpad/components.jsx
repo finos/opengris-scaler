@@ -2159,12 +2159,12 @@ function WorkerManagerTypeSelect({ value, onChange }) {
 /* ── PolicyDropdown ── */
 const POLICY_OPTIONS = [
   {
-    value: "simple",
+    value: "vanilla",
     label: "Load Balancer",
-    desc: "Distributes tasks evenly across all configured worker managers.",
+    desc: "Scales workers up and down based on the task-to-worker ratio.",
   },
   {
-    value: "waterfall_v1",
+    value: "waterfall",
     label: "Waterfall",
     desc: "Fills worker managers in priority order, spilling to the next only when the current is saturated.",
   },

@@ -4,16 +4,16 @@ from typing import Callable, List
 from typing_extensions import override
 
 from scaler.protocol.capnp import Task
-from scaler.scheduler.policies.allocation.capability import CapabilityAllocatePolicy
-from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocatePolicy
-from scaler.scheduler.policies.allocation.mixins import TaskAllocatePolicy
+from scaler.scheduler.policies.allocation.capability import CapabilityAllocationPolicy
+from scaler.scheduler.policies.allocation.even_load import EvenLoadAllocationPolicy
+from scaler.scheduler.policies.allocation.mixins import TaskAllocationPolicy
 from scaler.utility.identifiers import ClientID, TaskID, WorkerID
 from scaler.utility.logging.utility import setup_logger
 from tests.utility.utility import logging_test_name
 
 QUEUE_SIZE = 10
 
-POLICY_FACTORIES: List[Callable[[], TaskAllocatePolicy]] = [CapabilityAllocatePolicy, EvenLoadAllocatePolicy]
+POLICY_FACTORIES: List[Callable[[], TaskAllocationPolicy]] = [CapabilityAllocationPolicy, EvenLoadAllocationPolicy]
 
 
 def _task(name: str) -> Task:
@@ -27,7 +27,7 @@ def _task(name: str) -> Task:
     )
 
 
-class TestAllocatePolicyDrain(unittest.TestCase):
+class TestAllocationPolicyDrain(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()

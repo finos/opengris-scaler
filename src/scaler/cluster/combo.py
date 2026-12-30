@@ -9,6 +9,7 @@ import psutil
 from scaler.cluster.object_storage_server import ObjectStorageServerProcess
 from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.common.logging import LoggingConfig
+from scaler.config.common.policy import AllocationUnion, EvenLoadAllocationConfig, ScalingUnion, StaticScalingConfig
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
@@ -30,7 +31,6 @@ from scaler.config.defaults import (
     DEFAULT_WORKER_TIMEOUT_SECONDS,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
-from scaler.config.section.scheduler import PolicyConfig
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.config.types.capability import CapabilitiesConfig
 from scaler.io.mixins import ConnectorRemoteType, NetworkBackend, SyncConnector
@@ -86,7 +86,8 @@ class SchedulerClusterCombo:
         drain_timeout_seconds: int = DEFAULT_WORKER_MANAGER_DRAIN_TIMEOUT_SECONDS,
         otel_relay: bool = True,
         protected: bool = True,
-        scaler_policy: PolicyConfig = PolicyConfig(policy_content="allocate=even_load; scaling=static"),
+        allocation: Optional[AllocationUnion] = None,
+        scaling: Optional[ScalingUnion] = None,
         event_loop: str = "builtin",
         logging_paths: Tuple[str, ...] = DEFAULT_LOGGING_PATHS,
         logging_level: str = DEFAULT_LOGGING_LEVEL,
@@ -164,7 +165,8 @@ class SchedulerClusterCombo:
                 logging_paths=logging_paths,
                 logging_config_file=logging_config_file,
                 logging_level=logging_level,
-                policy=scaler_policy,
+                allocation=allocation if allocation is not None else EvenLoadAllocationConfig(),
+                scaling=scaling if scaling is not None else StaticScalingConfig(),
                 security_config=self._security_config,
             )
 

@@ -6,7 +6,7 @@ from typing import Optional
 from typing_extensions import override
 
 from scaler import Client, SchedulerClusterCombo
-from scaler.config.section.scheduler import PolicyConfig
+from scaler.config.common.policy import CapabilityAllocationConfig
 from scaler.utility.logging.utility import setup_logger
 from scaler.worker.agent.processor.processor import Processor
 from tests.utility.utility import logging_test_name
@@ -45,7 +45,7 @@ class TestClientCapabilities(unittest.TestCase):
             n_workers=3,
             per_worker_capabilities={"gpu", "linux"},
             event_loop="builtin",
-            scaler_policy=PolicyConfig(policy_content="allocate=capability; scaling=static"),
+            allocation=CapabilityAllocationConfig(),
         )
         self.address = self.combo.scheduler_address
 

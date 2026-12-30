@@ -12,11 +12,11 @@ from scaler.config.loading import (
     _toml_section_defaults,
     _warn_about_unknown_keys,
 )
-from scaler.config.reconstruction import _from_args, _from_args_with_subcommands
+from scaler.config.reconstruction import _from_args, _from_args_with_subcommands, _reconstruct_values
 from scaler.config.section import SECTIONS
 
 # Re-export parse_bool so existing imports from this module continue to work.
-from scaler.config.type_utils import get_optional_type, get_type_args, is_config_class, is_optional
+from scaler.config.type_utils import get_optional_type, get_type_args, get_union_args, is_config_class, is_optional
 
 
 class ConfigClass:
@@ -228,6 +228,17 @@ class ConfigClass:
             if "subcommand" in field.metadata or "section" in field.metadata:
                 continue  # handled by parse()
 
+            if "discriminator" in field.metadata:
+                discriminator = field.metadata["discriminator"]
+                parser.add_argument(
+                    f"--{field.name}-{discriminator}".replace("_", "-"),
+                    dest=f"{field.name}.{discriminator}",
+                    choices=[member._tag for member in get_union_args(field.type)],
+                    default=argparse.SUPPRESS,
+                    help=field.metadata.get("help"),
+                )
+                continue
+
             if is_config_class(field.type):
                 field.type.configure_parser(parser)  # type: ignore[union-attr]
                 continue
@@ -331,6 +342,7 @@ class ConfigClass:
         kwargs = vars(parser.parse_args())
         if not disable_config_flag:
             kwargs.pop("config", None)
+        _reconstruct_values(cls, section, kwargs)
 
         # Populate section= fields from the raw TOML (not from parsed args).
         section_fields = [f for f in dataclasses.fields(cls) if "section" in f.metadata]  # type: ignore[arg-type]
@@ -391,6 +403,7 @@ class ConfigClass:
 
         kwargs = vars(parser.parse_args(argv))
         kwargs.pop("config")
+        _reconstruct_values(cls, program_name, kwargs)
         return _from_args(cls, kwargs)
 
 

@@ -3,7 +3,7 @@ Native Worker Manager
 
 The native worker manager spawns worker subprocesses on the local machine. It is the simplest way to run Scaler across multiple CPU cores and is the recommended starting point for most users.
 
-The scheduler's scaling policy decides how many workers it runs. For a fixed pool, pair it with ``scaling=static``, which always asks for ``--max-task-concurrency`` workers.
+The scheduler's scaling policy decides how many workers it runs. For a fixed pool, pair it with ``--scaling-policy static``, which always asks for ``--max-task-concurrency`` workers.
 
 Quick Start (Python API)
 ------------------------
@@ -33,7 +33,7 @@ Quick Start (CLI — Static Scaling)
 
 Scaler has three components that must run together: a **scheduler**, **workers**, and your **client** code.
 
-Start the scheduler with ``scaling=static``, then start a worker manager, then submit work from a client.
+Start the scheduler with ``--scaling-policy static``, then start a worker manager, then submit work from a client.
 
 **Terminal 1 — Object storage server:**
 
@@ -45,8 +45,9 @@ Start the scheduler with ``scaling=static``, then start a worker manager, then s
 
 .. code-block:: bash
 
-   scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 \
-       --policy-content "allocate=even_load; scaling=static"
+   scaler_scheduler tcp://127.0.0.1:8516 \
+       --object-storage-address tcp://127.0.0.1:8517 \
+       --scaling-policy static
 
 .. note::
    The scheduler monitor endpoint defaults to scheduler port + 2 (for example, ``tcp://127.0.0.1:8518``), or port 0 when the scheduler binds port 0.
@@ -73,7 +74,7 @@ Start the scheduler with ``scaling=static``, then start a worker manager, then s
 Quick Start (CLI — Elastic Scaling)
 ------------------------------------
 
-With ``scaling=vanilla``, the scheduler's scaling policy starts and stops workers as the load changes.
+The default ``vanilla`` scaling policy starts and stops workers as the load changes.
 
 **Terminal 1 — Object storage server:**
 
@@ -86,8 +87,7 @@ With ``scaling=vanilla``, the scheduler's scaling policy starts and stops worker
 .. code-block:: bash
 
    scaler_scheduler tcp://127.0.0.1:8516 \
-       --object-storage-address tcp://127.0.0.1:8517 \
-       --policy-content "allocate=even_load; scaling=vanilla"
+       --object-storage-address tcp://127.0.0.1:8517
 
 
 **Terminal 3 — Native Worker Manager:**
