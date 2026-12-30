@@ -176,7 +176,8 @@ Native Parameters
 * ``--preload``: Python module path to preload in each worker before it accepts tasks (e.g., ``my_package.preload``).
 * ``--parent-address`` (``-pa``) and ``--unit-id``: Set by a cloud worker manager in the command that starts this one in each resource it provisions. This worker manager then takes its desired task concurrency from that parent instead of the scheduler. On SIGTERM it sends the parent ``UnitDraining``, lets its workers finish their running tasks, and exits. SIGINT, or a SIGTERM before it has reached the parent, stops it at once.
   A container platform sends SIGTERM to the container's first process only: a shell script there must start this worker manager with ``exec``.
-  The parent starts a replacement at once, and drains the unit as one it shed, within ``--drain-timeout-seconds`` (see :doc:`common_parameters`).
+  An ECS, EC2 or OCI parent starts a replacement at once, and drains the unit as one it shed, within ``--drain-timeout-seconds`` (see :doc:`common_parameters`).
+  An EKS parent leaves the pod and its replacement to Kubernetes.
 * ``--ready-file``: Path of a file that holds the pid of the manager while it is in service. It lets a platform that hosts the manager, such as a Kubernetes pod, tell a retired manager from one in service. See `Ready File`_.
 
 Common Parameters
