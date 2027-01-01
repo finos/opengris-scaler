@@ -145,7 +145,7 @@ class TestConfigClass(unittest.TestCase):
         for argv, message in cases:
             with (
                 self.subTest(argv=argv),
-                patch("sys.argv", ["script", *argv]),
+                patch("sys.argv", ["other_name", *argv]),
                 contextlib.redirect_stderr(io.StringIO()) as stderr,
                 self.assertRaises(SystemExit),
             ):

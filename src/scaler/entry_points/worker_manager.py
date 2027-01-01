@@ -67,7 +67,7 @@ def main() -> None:
 
     # Load TOML and find the matching [[worker_manager]] entry.
     section_data: Dict[str, Any] = {}
-    config_path = config_cls.find_config_path(argv)
+    config_path = config_cls.find_config_path("scaler_worker_manager", argv)
     if config_path:
         toml_data = _load_toml(config_path, SECTIONS)
         entries = toml_data.get(WORKER_MANAGER_SECTION, [])
